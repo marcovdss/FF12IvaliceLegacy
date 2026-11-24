@@ -16,6 +16,7 @@
 #include "input/input_service.h"
 #include "patch/patch_engine.h"
 #include "patch/site_table.h"
+#include "runtime/log.h"
 #include "session/reader.h"
 
 namespace ilc::hud::battle_log {
@@ -32,6 +33,8 @@ constexpr uint32_t RESOLVED = 32;          // record -> actor cache (per epoch)
 constexpr uint32_t SETTINGS_EVERY = 25;    // beats between two looks at the seat colours
 constexpr uint32_t OBS_MAX = SNAP_MEMBERS + SNAP_TARGETS + EXTRAS;
 constexpr uint16_t NO_ACTION = 0xFFFF;
+constexpr uint32_t UNNAMED_LOGGED = 8;     // distinct (template, item) pairs the unnamed-item log line reports
+uint64_t g_unnamed[UNNAMED_LOGGED] = {};   // 0 = free slot; written once per pair on the co-op thread
 
 // Seat colours (ilc_colour order), 0x80 = full: the canvas's own palette (canvas.cpp), restated here.
 constexpr rgba scaled(uint8_t r, uint8_t g, uint8_t b)
@@ -673,9 +676,43 @@ void feed(game_reader& r, const hud_snapshot& snap, uint64_t now)
         if (g_msg.action == f::ACTION_ATTACK) {
             copy_text(g_msg.action_name, ACTION_NAME, "Attack");
         }
-        if (g_msg.item > 0 && g_msg.item <= 0xFFFF &&
-            !target_info::item_name_now(static_cast<uint16_t>(g_msg.item), g_msg.item_name, ACTION_NAME)) {
+        uint8_t why = target_info::NM_OK;
+        // The item templates name their item; id 0 is the Potion (0.1.64: `item > 0` left every Potion as "?").
+        const bool names_item = (e.msg >= f::MSG_OBTAIN_FIRST && e.msg <= f::MSG_OBTAIN_LAST) ||
+                                (e.msg >= f::MSG_STOLE_FIRST && e.msg <= f::MSG_STOLE_LAST) ||
+                                e.msg == f::MSG_POACHED ||
+                                (e.msg >= f::MSG_ADDED_FIRST && e.msg <= f::MSG_ADDED_LAST);
+        if (g_msg.item >= (names_item ? 0 : 1) && g_msg.item <= 0xFFFF &&
+            !target_info::item_name_now(static_cast<uint16_t>(g_msg.item), g_msg.item_name, ACTION_NAME, &why)) {
             g_msg.item_name[0] = '\0';
+            // 0.1.63: the model names gil-marked and key-item slots itself; a "?" that still escapes gets one
+            // hook.log line per (message, item) pair, so the next session's "sometimes" becomes exact ids.
+            const uint32_t item = static_cast<uint32_t>(g_msg.item);
+            if ((item & 0xF000u) != 0xE000u && item < 0x8000u) {
+                uint64_t key = (static_cast<uint64_t>(e.msg) << 32) | item;
+                bool seen = false;
+                for (uint32_t u = 0; u < UNNAMED_LOGGED && g_unnamed[u] != 0; ++u) {
+                    seen = seen || g_unnamed[u] == key;
+                }
+                if (!seen && patch::current_mode() == patch::MODE_LIVE) {
+                    for (uint32_t u = 0; u < UNNAMED_LOGGED; ++u) {
+                        uint64_t expected = 0;
+                        if (__atomic_compare_exchange_n(&g_unnamed[u], &expected, key, false, __ATOMIC_ACQ_REL,
+                                                        __ATOMIC_ACQUIRE)) {
+                            log::line l;
+                            l.s("battle log: unnamed item ");
+                            l.x(item);
+                            l.s(" on template ");
+                            l.u(static_cast<uint32_t>(e.msg));
+                            l.s(" (the name lookup missed at stage ");
+                            l.u(why);
+                            l.s(")");
+                            log::post(log::WARNING, l);
+                            break;
+                        }
+                    }
+                }
+            }
         }
         note_extra(g_msg.a, e.time_ms);
         note_extra(g_msg.b, e.time_ms);
@@ -854,6 +891,7 @@ void reset_state()
     zero_bytes(g_resolved, sizeof(g_resolved));
     g_resolved_next = 0;
     zero_bytes(g_extras, sizeof(g_extras));
+    zero_bytes(const_cast<uint64_t*>(g_unnamed), sizeof(g_unnamed));
     g_beat_count = 0;
 }
 

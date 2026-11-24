@@ -14,6 +14,7 @@
 #include "hud/snapshot.h"
 #include "hud/snapshot_facts.h"
 #include "hud/target_info_native.h"
+#include "isolation/isolation.h"
 #include "session/game_facts.h"
 #include "hud/battle_log.h"
 #include "hud/party_rows.h"
@@ -23,6 +24,7 @@
 #include "overlay/gpu.h"
 #include "overlay/hide.h"
 #include "overlay/hud_scene.h"
+#include "overlay/icons.h"
 #include "overlay/scene.h"
 #include "overlay/states.h"
 #include "overlay/font.h"
@@ -80,7 +82,7 @@ constexpr bool gates_of_ov()
 static_assert(gates_of_ov(), "OV-V1..OV-V3 gate OV-01: the wrapper, its Present call and the renderer's fields");
 
 // A UI window's flags (+0x40, u32): the draw at 0x245e88 runs only while (flags & 0x405) == 5 (bit 0 drawn, bit 2
-// updated once, bit 10 being destroyed) [verified live and static, workspace hud-hide study 2026-11-16].
+// updated once, bit 10 being destroyed) [verified live and static].
 constexpr uint32_t WINDOW_FLAGS = 0x40;
 constexpr uint32_t WINDOW_DRAW_MASK = 0x405;
 constexpr uint32_t WINDOW_DRAWN = 0x005;
@@ -195,6 +197,9 @@ void run_job(void* arg)
         const space sp = make_space(gs.last_w, gs.last_h);
         font::set_pixel_scale(sp.scale > 0.0f ? sp.scale : 1.0f);
     }
+    // The status icon set this frame draws with: frame() binds its texture; SPRITE quads only once it is held.
+    const uint32_t icon_id = icons::active();
+    gpu::want_icons(icon_id);
     g_batch.clear();
     g_batch.alpha = j.alpha;
     // The seat windows claim the batch first (a full batch then leaves out the card, never a window, P1's least of
@@ -216,6 +221,8 @@ void run_job(void* arg)
         in.now = j.now;
         in.boss_gauge = j.boss_gauge;
         in.party_on = j.party_on;
+        in.theme_icons = icons::choice() == ILC_STATUS_ICONS_OURS ? 1 : 0;
+        in.icon_set = gpu::icons_ready(icon_id) ? icons::get(icon_id) : nullptr;
         if ((j.hud & HAVE_TI) != 0 && g_ti.handle != g_ti_handle) {
             g_ti_handle = g_ti.handle;
             g_ti_since = j.now;
@@ -514,6 +521,17 @@ void report(uint64_t now)
         .u(r.missed).s("; prompt ").s(firewall::p1_prompt_ready() ? "ready" : "not ready").s(", why ")
         .x(firewall::p1_prompt_why()).s(" (1 off, 2 driver, 4 vanilla, 8 menu, 0x10 none, 0x20 foe)");
     log::post(log::INFO, f);
+    // 0.1.63 B4 instrumentation: cumulative totals (consecutive reports give the deltas across a window). The
+    // isolation counters were diag-only before; they decide the "P1's pad neutral-blocked" hypothesis.
+    const firewall::counters* fw = firewall::stats();
+    const isolation::counters* iso = isolation::stats();
+    log::line g;
+    g.s("input path: fw masked ").u(load(fw->masked)).s(", pulsed ").u(load(fw->pulsed))
+        .s("; gates refused FG-01/03/05 ").u(load(fw->refused[0])).s("/").u(load(fw->refused[2])).s("/")
+        .u(load(fw->refused[4])).s("; iso masked ").u(load(iso->masked))
+        .s(", passed ").u(load(iso->passed)).s(", subst ").u(load(iso->substituted))
+        .s(", host ").u(load(iso->host_changes));
+    log::post(log::INFO, g);
 }
 
 }  // namespace
@@ -544,6 +562,7 @@ bool attach(uintptr_t image_base)
 void configure_from_settings(const ilc_settings& s)
 {
     theme::configure_from_settings(s);   // the HUD theme (hud_theme): read on the co-op thread, applied at a frame boundary
+    icons::configure_from_settings(s);   // the Status icons option (hud_status_icons): the set is loaded in step()
     // Generation 0 is the native defaults record: the test card stays off until the player's settings say otherwise.
     const bool dev = s.header.generation != 0 && s.developer != 0;
     __atomic_store_n(&g_developer, dev ? 1u : 0u, __ATOMIC_RELEASE);
@@ -603,7 +622,7 @@ uint64_t presented_ms()
 void note_hud(uint64_t manager, uint64_t context)
 {
     if (__atomic_load_n(&g_attached, __ATOMIC_ACQUIRE) == 0 || manager == 0 || context == 0 || !field_open_now()) {
-        return;   // item 1: a menu or the pause screen is up while the HUD fades out under it
+        return;   // A menu or the pause screen is up while the HUD fades out under it
     }
     uint32_t ready = 0;
     uint32_t flags = 0;
@@ -711,7 +730,7 @@ int32_t frame_hook(patch::ctx* c, uint32_t epoch)
     const uint64_t hud = __atomic_load_n(&g_counters.hud_ms, __ATOMIC_ACQUIRE);
     if (!fresh(hud, now, HUD_FRESH_MS) || !field_open_now()) {
         // The game hides its HUD (menu, map, cutscene, fade), or a menu or the pause screen is up while the HUD still
-        // fades under it (item 1: read here, so the overlay leaves the very frame the game's flag says so).
+        // fades under it (read here, so the overlay leaves the very frame the game's flag says so).
         bump(g_counters.hidden);
         frontend::presenter::break_run();
         return patch::RUN_ORIGINAL;
@@ -726,7 +745,7 @@ int32_t frame_hook(patch::ctx* c, uint32_t epoch)
     j.menus = menus_presentable(epoch, now) ? 1u : 0u;
     j.p1 = frontend::p1_native() ? 0u : 1u;   // read once: the co-op thread may flip it between frames
     j.hud = hud_presentable(epoch, now, j.menus != 0, j.menus != 0, &j.boss_gauge);
-    // The party list element's switch (review 2): off, the list draws nothing, so the vanilla panel is never hidden.
+    // The party list element's switch: off, the list draws nothing, so the vanilla panel is never hidden.
     j.party_on = hud::party_rows::enabled() ? 1 : 0;
     if (j.test_card == 0 && j.menus == 0 && j.hud == 0) {
         bump(g_counters.idle);
@@ -804,6 +823,7 @@ int32_t frame_hook(patch::ctx* c, uint32_t epoch)
 void step(uint64_t now_ms)
 {
     theme::step(now_ms);   // the themes folder scan, the selected theme read and handed over, retired themes freed
+    icons::step(now_ms);   // the status icon sets: the improved file, the game's own page, the chain, its hook.log lines
     log_events();
     if (g_hook_logged == 0 && patch::current_mode() == patch::MODE_LIVE &&
         control::current_state() == control::STATE_ON) {

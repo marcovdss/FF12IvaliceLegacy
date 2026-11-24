@@ -1092,7 +1092,7 @@ class CoopThreadTest(unittest.TestCase):
         return fn(EPOCH)
 
     def test_a_confirm_that_finds_nothing_opens_the_guests_menu(self):
-        """Together's order (0.1.58, Marco's playtest): an interaction first, then NPC talk, then the menu. A guest's
+        """Together's order (0.1.58, from play): an interaction first, then NPC talk, then the menu. A guest's
         CONFIRM whose request finds nothing (no object, no NPC, or no NPC scan possible) asks for that guest's menu;
         anything the guest could use, or a busy character, never does."""
         self.publish()

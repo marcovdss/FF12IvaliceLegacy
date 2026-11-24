@@ -249,7 +249,7 @@ void gauge(batch& b, float x, float y, float w, float h, uint32_t value, uint32_
             }
         }
         gradient_v(b, x, y, fw, h, fill[0], fill[1]);
-        // Integer-bounded (review ★1): n = floor(1 / ticks) inner ticks at most, never more than GAUGE_TICKS_DRAWN,
+        // Integer-bounded: n = floor(1 / ticks) inner ticks at most, never more than GAUGE_TICKS_DRAWN,
         // whatever the tokens hold (the reader refuses 0 < ticks_every < 0.02; this holds without it).
         if (t.gauge_ticks > 0.0f) {
             const float per = 1.0f / t.gauge_ticks;

@@ -119,6 +119,7 @@ SIGNATURES = {
     'ILCT_BlModelUnits': ([u64, P(UnitObs), u32, i32], None), 'ILCT_BlModelHint': ([u32, u32, u64], None),
     'ILCT_BlModelLines': ([P(Line), u32], u32),
     'ILCT_BlLineText': ([P(Line), ctypes.c_char_p, u32], u32), 'ILCT_BlTimeAlpha': ([P(Line), u64], u32),
+    'ILCT_BlLineRuns': ([P(Line), ctypes.c_char_p, u32], u32),
     'ILCT_BlPasses': ([P(Line), u32, u32], i32), 'ILCT_BlSelect': ([P(View), u64, P(u8), P(u8), u32], u32),
     'ILCT_BlHeaderShown': ([P(View), u64], i32),
     'ILCT_BlCompose': ([P(View), u64, P(Frame), u32, u32], u32),
@@ -241,6 +242,13 @@ def make_line(id_, cls=LK_DAMAGE, touched=T0, flags=0, categories=CAT_PARTY, sea
         line.icons[k] = i
     line.icon_count = len(icons)
     return line
+
+
+def runs(d, line) -> list[tuple[str, int]]:
+    """The line's coloured pieces as (text, tone)."""
+    buf = ctypes.create_string_buffer(400)
+    d.ILCT_BlLineRuns(ctypes.byref(line), buf, 400)
+    return [(p[:-2], ord(p[-1]) - ord('A')) for p in buf.value.decode().split(chr(10)) if p]
 
 
 def make_view(lines, flags=0, filter_=FILTER_ALL, seat=1, epoch=EPOCH, built=T0) -> View:
@@ -650,14 +658,30 @@ class ModelTest(unittest.TestCase):
         line = s.lines()[0]
         self.assertEqual((line.cls, line.dot), (LK_HEAL, DOT_GAMBIT))
 
-    def test_poison_and_regen_name_an_unattributed_change(self):
+    def test_poison_and_regen_ticks_make_no_line(self):
+        """0.1.64 trim: the HP bar and the status icon show Poison, Sap and Regen; their ticks were most of a long
+        fight's log."""
         s = Scene(self.d).unit(FRAN, 1000, status=1 << POISON).sample(T0)
         s.set(FRAN, hp=988).sample(T0 + 1000)
         s.set(FRAN, hp=976).sample(T0 + 2000)
-        self.assertEqual(s.texts(), ['Fran: Poison x2  -12, -12'])
+        self.assertEqual(s.texts(), [])
         s = Scene(self.d).unit(ASHE, 900, status=1 << REGEN).sample(T0)
         s.set(ASHE, hp=940).sample(T0 + 500)
-        self.assertEqual(s.texts(), ['Ashe: Regen  +40'])
+        self.assertEqual(s.texts(), [])
+        s = Scene(self.d).unit(ASHE, 900, status=1 << REGEN).sample(T0)
+        s.set(ASHE, hp=800).sample(T0 + 500)
+        self.assertEqual(s.texts(), ['Ashe  -100'], 'damage under Regen is not a Regen tick')
+        s = Scene(self.d).unit(FRAN, 1000, status=1 << POISON).sample(T0)
+        s.set(FRAN, hp=600).sample(T0 + 1000)
+        self.assertEqual(s.texts(), ['Fran  -400'], 'a hit too big for a tick (over 1/8 of max HP) still shows, unnamed')
+
+    def test_a_foe_losing_a_buff_still_logs_its_ailments_do_not(self):
+        """0.1.64 trim: a foe's ailment wearing off is not news; a foe losing a buff is (a Dispel landing)."""
+        s = Scene(self.d).unit(HYENA_A, 900, status=(1 << PROTECT) | (1 << POISON)).sample(T0)
+        s.set(HYENA_A, status=1 << PROTECT).sample(T0 + 100)
+        self.assertEqual(s.texts(), [], 'Poison fading from a foe makes no line')
+        s.set(HYENA_A, status=0).sample(T0 + 200)
+        self.assertEqual(s.texts(), ['Hyena A Protect off'])
         s = Scene(self.d).unit(ASHE, 900).sample(T0)
         s.set(ASHE, hp=800).sample(T0 + 500)
         self.assertEqual(s.texts(), ['Ashe  -100'], 'nobody known: the victim line alone')
@@ -709,14 +733,19 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(s.texts()[-1], 'Obtained Fire Stone x2', 'too late for the kill line: its own line')
 
     def test_every_note_the_blocked_vanilla_log_shows_has_a_line(self):
-        """0.1.60 item 7: the vanilla log is blocked, so the Libra line (59), key items, the reserve restores (30..35),
-        the out-of-reach notes (8..10) and the Magick Pot / Zalera notes (93..96) must reach our log."""
+        """The vanilla log is blocked, so the Libra line (59), key items and the Magick Pot / Zalera notes (93..96)
+        must reach our log. 0.1.64 trim: the reserve restores (30..35), the out-of-reach notes (8..10) and the
+        out-of-time / out-of-range cancels (5, 7) make no line; an interruption (6) still does."""
         s = Scene(self.d)
         t = T0
+        for msg, kw in ((33, {}), (30, {}), (9, dict(a=FRAN)), (8, dict(a=FRAN)), (5, dict(a=FRAN, action=FIRA)),
+                        (7, dict(a=FRAN, action=FIRA))):
+            t += REWARD_MS + 10
+            with self.subTest(trimmed=msg):
+                self.assertEqual(s.msg(t, msg, **kw), 0, f'message {msg} is trimmed')
         for msg, kw, want in ((59, dict(a=FRAN, action=FIRA), None),
                               (36, dict(item=0x8001, count=1), 'a key item'),
-                              (33, {}, 'Reserve HP fully healed'),
-                              (9, dict(a=FRAN), 'cannot reach the target'),
+                              (6, dict(a=FRAN, action=FIRA), 'interrupted'),
                               (95, {}, 'Zalera braces itself'),
                               (93, {}, 'Magick Pot wants elixir'),
                               (91, {}, 'Magnetic field falls')):
@@ -806,6 +835,21 @@ class ModelTest(unittest.TestCase):
                                      'Fran Fira (interrupted)', 'Hyena C Paling: physical immune'])
         self.assertTrue(s.lines()[0].flags & LF_IMPORTANT)
 
+    def test_unnamed_items_name_themselves(self):
+        # The game passes the raw steal slot: gil rides as 0xE000 | amount (0x46a940), key items are 0x8000+.
+        # 0.1.63: the gil amount is stripped, gil-marked values on item templates say "N gil", key items name
+        # themselves in every item branch, and only a true unknown stays "?".
+        s = Scene(self.d)
+        s.msg(T0, 49, a=BALTHIER, b=HYENA_C, item=0xE320)
+        s.msg(T0 + 1, 36, item=0xE0FA)
+        s.msg(T0 + 2, 45, a=BALTHIER, b=HYENA_C, item=0x8001)
+        s.msg(T0 + 3, 55, a=BALTHIER, b=HYENA_C, item=0x614)
+        s.msg(T0 + 4, 36, item=0x615)
+        self.assertEqual(s.texts(), ['Balthier stole 800 gil from Hyena C',
+                                     'Obtained 250 gil, ?',
+                                     'Balthier stole a key item from Hyena C',
+                                     'Balthier poached ? from Hyena C'])
+
 
 # ---- presentation -------------------------------------------------------------------------------------------------------
 @unittest.skipUnless(NATIVE, 'requires the pinned MSYS2 g++ (ILC_REQUIRE_NATIVE=1 makes this a failure)')
@@ -824,6 +868,33 @@ class PresentationTest(unittest.TestCase):
         idx, al = (u8 * 20)(), (u8 * 20)()
         n = self.d.ILCT_BlSelect(ctypes.byref(v), now, idx, al, 20)
         return list(idx[:n]), list(al[:n])
+
+    def test_colours_tell_healing_damage_buffs_and_ailments_apart(self):
+        """0.1.64: each kind of event in its own colour (tones: battle_log.h; the overlay maps them to the theme)."""
+        TEXT, DAMAGE, HURT, HEAL, REWARD, DIM, BUFF, AILMENT = 0, 7, 8, 9, 10, 11, 17, 18
+        heal = make_line(1, cls=LK_HEAL, body=b'Cure', amounts=(348,))
+        heal.target_name, heal.target_count, heal.target, heal.actor = b'Fran', 1, 2, 1
+        got = runs(self.d, heal)
+        self.assertIn(('Cure', HEAL), got, 'a heal names its action in the healing colour')
+        self.assertIn(('+348', HEAL), got)
+        hit = make_line(2, cls=LK_DAMAGE, body=b'Fire', amounts=(-120,))
+        hit.count, hit.flags = 3, LF_SINGLE
+        got = runs(self.d, hit)
+        self.assertIn(('120', DAMAGE), got, 'damage dealt in its own colour')
+        self.assertIn((' x3', DIM), got, 'the repeat count stays quiet')
+        taken = make_line(3, cls=LK_DAMAGE, body=b'Bite', amounts=(-45,), flags=LF_PARTY_HIT)
+        self.assertIn(('-45', HURT), runs(self.d, taken))
+        buff = make_line(4, cls=LK_STATUS, body=b'Protect', icons=(PROTECT, SHELL))
+        got = runs(self.d, buff)
+        self.assertIn(('Protect', BUFF), got)
+        self.assertIn(('Shell', BUFF), got)
+        ail = make_line(5, cls=LK_STATUS, body=b'Poison', icons=(POISON, PROTECT | ICON_OFF))
+        got = runs(self.d, ail)
+        self.assertIn(('Poison', AILMENT), got)
+        self.assertIn(('Protect off', DIM), got, 'a wear-off is dim')
+        loot = make_line(6, cls=LK_REWARD, body=b'Obtained', actor=b'')
+        loot.extra = b'Wolf Pelt'
+        self.assertTrue(all(t == REWARD for text_, t in runs(self.d, loot) if text_.strip()), runs(self.d, loot))
 
     def compose(self, v, now=T0, prefill=0, prefill_text=0) -> tuple[Frame, int]:
         f = Frame()

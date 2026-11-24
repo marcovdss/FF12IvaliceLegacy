@@ -1,6 +1,6 @@
 // Ivalice Legacy co-op overlay: the HUD elements around the seat windows, composed into the quad batch (pure).
 //
-// The HUD mockup v2 (workspace hud-redesign-20261116, Marco 2026-11-16 "Check the mockup thats our goal"), authored
+// The HUD layout (mockup v2), authored
 // at 1920x1080 (the mockup's 1366x768 times 1.406). Outlined text straight on the world, thin bars, no panels. Every
 // face, size, colour and mark comes from the active theme (theme.h, marks.h); the geometry below is the engine's.
 //
@@ -21,8 +21,8 @@
 //    dot (seat colour, silver gambit ally, copper foe, green reward) and the seat numeral, the line in runs coloured as
 //    number_colors.lua colours numbers (dealt white, taken red, HP healed green), tags (CRIT, WEAK, ..., the proc tag
 //    from the script channel) in gold. Faster fading than the old layer (style::LOG_LIFE_MS).
-// (The top-centre Wait line, "Wait" and the holders' diamonds, was removed on Marco's word, 2026-11-16: "not needed,
-// its only holding screen space". The Wait rule itself is unchanged: wait/wait.h.)
+// (The top-centre Wait line, "Wait" and the holders' diamonds, was removed: it only held screen space. The Wait rule
+// itself is unchanged: wait/wait.h.)
 //
 // Geometry: the constants below. The party list starts at PARTY_X, right of the seat slots (P4's window ends at 1172:
 // scene.h), so the slots and the list never meet in either party size (host tests: HudLayoutTest). Target Info and
@@ -38,6 +38,7 @@
 #include "hud/target_info.h"
 #include "overlay/batch.h"
 #include "overlay/feed.h"
+#include "overlay/icons.h"
 #include "overlay/states.h"
 
 namespace ilc::overlay::hud_scene {
@@ -111,8 +112,10 @@ struct input {
     uint64_t now;
     uint8_t boss_gauge;                          // the native boss gauge shows
     uint8_t party_on;                            // the party list element is switched on (0: it draws nothing)
-    uint8_t reserved[6];
+    uint8_t theme_icons;                         // the Status icons option is OURS: the theme's icons before tokens
+    uint8_t reserved[5];
     uint64_t ti_since;                           // when Target Info's target last changed (its name's carousel)
+    const icons::set* icon_set;                  // the status icon set drawn (its texture bound), or null: tokens
 };
 
 struct output {

@@ -5,6 +5,7 @@
 
 #include "hud/snapshot_facts.h"
 #include "overlay/font.h"
+#include "overlay/icons.h"
 #include "overlay/marks.h"
 #include "overlay/marquee.h"
 #include "overlay/theme.h"
@@ -31,7 +32,7 @@ constexpr float TI_STATUS_BOX = 22.0f;       // Target Info's status icon
 constexpr float ELEMENT_BOX = 16.0f;
 constexpr float LOG_DOT = 12.0f;
 constexpr float TI_EDGE_W = 3.0f;
-constexpr float GAP_K = 0.35f;               // HUD text: extra advance per glyph = GAP_K x the outline (review 4)
+constexpr float GAP_K = 0.35f;               // HUD text: extra advance per glyph = GAP_K x the outline
 constexpr float LOW_HP_TROUGH = 0.6f;        // the critical glow's pulse floor
 constexpr float WORD_STEP_DIM = 0.35f;
 constexpr const char* DOT_SEP = "\xC2\xB7";  // U+00B7, between the parts of a line
@@ -149,15 +150,20 @@ void seat_mark(batch& b, float x, float y, float size, uint32_t colour, uint32_t
     text(b, FACE_BODY, x + size * 0.5f, y + (size - lh) * 0.5f, numeral_em, num, 1, theme::active().numeral, 0.0f, 2);
 }
 
-// A status icon (the theme's own, else the stand-in token) and its seconds; returns the width used.
-float draw_status(batch& b, float x, float y, uint32_t id, int32_t seconds, bool immune, float size)
+// A status icon and its seconds; returns the width used. The Status icons option: a set (vanilla or
+// improved vanilla, its cell at the level nearest the box's pixels, greyed when immune), else the theme's own icon
+// (OURS only), else the stand-in token.
+float draw_status(batch& b, const input& in, float x, float y, uint32_t id, int32_t seconds, bool immune, float size)
 {
     const theme::tokens& T = theme::active();
     const float a0 = b.alpha;
     if (immune) {
         b.alpha = a0 * 0.6f;
     }
-    if (!marks::status_icon(b, x, y, size, id & 31u)) {
+    float uv[4];
+    if (in.icon_set != nullptr && icons::cell_uv(*in.icon_set, id & 31u, size * font::pixel_scale(), uv)) {
+        sprite(b, x, y, size, size, uv, immune ? rgba(153, 153, 153, 255) : rgba(255, 255, 255, 255));
+    } else if (in.theme_icons == 0 || !marks::status_icon(b, x, y, size, id & 31u)) {
         const status_token& tok = STATUS_TOKENS[id & 31u];
         const uint32_t c = immune ? mix(tok.colour, rgba(110, 110, 110, 255), 0.7f) : tok.colour;
         glass(b, x, y, size, size, light(c, 0.15f), mix(c, rgba(0, 0, 0, 255), 0.25f), T.status_token_rim, 3.0f);
@@ -285,7 +291,7 @@ void party_row(batch& b, const input& in, const hud::hud_unit& u, float top)
     }
     // HP big (right-aligned, the numerals face), the max small after it. Warning steps: hp_warn at half or less (number
     // and gauge), hp_critical with the pulsing glow at the game's critical state (and still at 0 HP / KO). One
-    // effective max everywhere: doubled under Bubble (review 13).
+    // effective max everywhere: doubled under Bubble.
     const uint32_t status = u.status_timed | u.status_lasting;
     const uint32_t max = effective_max(u.hp_max, status);
     const uint8_t step = hp_step_of(u.hp, u.hp_max, status);
@@ -306,10 +312,14 @@ void party_row(batch& b, const input& in, const hud::hud_unit& u, float top)
     line mx;
     mx.t("/").u(max);
     text(b, FACE_NUMERALS, x0 + ROW_MAX_X, top + 8.0f, T.max_em, mx.s, sizeof(mx.s), hud(T.party_max));
-    // The name: what is left left of the HP number.
+    // The name: what is left left of the HP number. Red while a foe targets this member (the native party list does
+    // this). 0.1.64: the snapshot marks the row from a walk of every hostile unit; the targets list held only the units
+    // the party itself aims at (a second foe on the healer stayed white) and allies (an ally's aim turned a name red).
     const float name_room = (x0 + ROW_HP_RIGHT - hp_w - 10.0f) - (x0 + ROW_NAME_X);
     if (fr != nullptr && fr->name[0] != '\0') {
-        marquee::text(b, FACE_BODY, x0 + ROW_NAME_X, top + 1.0f, T.party_name_em, fr->name, feed::NAME, hud(T.row),
+        const bool targeted = (u.flags & hud::UNIT_FOE_TARGETED) != 0;
+        marquee::text(b, FACE_BODY, x0 + ROW_NAME_X, top + 1.0f, T.party_name_em, fr->name, feed::NAME,
+                      targeted ? hud(T.hp_critical) : hud(T.row),
                       name_room > 30.0f ? name_room : 30.0f, in.now, 0, true);   // an overflowing name glides
     }
     if (fr != nullptr && (fr->flags & feed::RF_MP) != 0) {
@@ -340,7 +350,7 @@ void party_row(batch& b, const input& in, const hud::hud_unit& u, float top)
         x += text(b, FACE_BODY, x, ly, T.act_em, "Choosing...", 12, hud(light(colour, 0.45f))) + 10.0f;
     } else if (fr != nullptr && (fr->flags & feed::RF_ACTING) != 0) {
         const char* act = fr->action_name[0] != '\0' ? fr->action_name : "Attack";
-        // The action only, never its target (Marco, 2026-11-16: the target lines show who targets what).
+        // The action only, never its target (the target lines show who targets what).
         x += text(b, FACE_BODY, x, ly, T.act_em, act, feed::NAME, hud(T.row), 150.0f);
         if (fr->gauge != feed::GAUGE_UNKNOWN) {
             const float by = ly + (llh - ACTION_BAR_H) * 0.5f;
@@ -359,7 +369,8 @@ void party_row(batch& b, const input& in, const hud::hud_unit& u, float top)
         if (x + STATUS_BOX > limit) {
             break;
         }
-        x += draw_status(b, x, ly + (llh - STATUS_BOX) * 0.5f, picks[k].id, picks[k].seconds, false, STATUS_BOX) + 8.0f;
+        x += draw_status(b, in, x, ly + (llh - STATUS_BOX) * 0.5f, picks[k].id, picks[k].seconds, false, STATUS_BOX) +
+             8.0f;
     }
     // The weapon-state word, only while live (the script channel).
     if (in.states != nullptr) {
@@ -532,16 +543,21 @@ uint32_t tone_rgba(const bl::view& v, uint8_t tone)
     (void)v;
     const theme::tokens& T = theme::active();
     switch (tone) {
+    case bl::TONE_DAMAGE: return T.log_dealt;
     case bl::TONE_HURT: return T.dmg;
     case bl::TONE_HEAL: return T.heal;
-    case bl::TONE_REWARD: return T.heal;
+    case bl::TONE_REWARD: return T.gold;      // loot, gil, EXP and level-ups (0.1.64: gold, so healing stays apart)
+    case bl::TONE_FOE: return T.log_foe;
+    case bl::TONE_GAMBIT: return T.gambit_ally;
+    case bl::TONE_BUFF: return T.log_buff;
+    case bl::TONE_AILMENT: return T.log_ailment;
     case bl::TONE_DIM: return T.dim;
     case bl::TONE_IMPORTANT: return T.log_important;
     case bl::TONE_CRIT:
     case bl::TONE_WEAK: return T.gold;
     case bl::TONE_MISS: return T.log_miss;
     case bl::TONE_HOLDING: return T.log_holding;
-    default: return T.core;   // plain text, names (the numeral carries the seat colour), damage dealt (white)
+    default: return T.core;   // plain text and the party's names (the numeral carries the seat colour)
     }
 }
 
@@ -590,7 +606,7 @@ uint32_t format_u(uint32_t v, char* out, uint32_t cap)
 // ---- the elements -------------------------------------------------------------------------------------------------------------
 bool party_list(batch& b, const input& in, uint32_t budget)
 {
-    // The party list element off (review 2): nothing drawn, so nothing is stamped and the vanilla panel stays.
+    // The party list element off: nothing drawn, so nothing is stamped and the vanilla panel stays.
     if (in.party_on == 0 || in.snap == nullptr || (in.snap->head.flags & hud::SNAP_PARTY) == 0 ||
         in.snap->member_count == 0) {
         return false;
@@ -716,7 +732,7 @@ bool target_info(batch& b, const input& in, uint32_t budget)
             const int32_t secs = (v.status_flags[k] & ti::STATUS_TIMED) != 0 && (v.head.flags & ti::VIEW_TIMERS) != 0
                                      ? static_cast<int32_t>(v.status_secs[k])
                                      : -1;
-            sx += draw_status(b, sx, y + 2.0f, v.status_id[k], secs, immune, TI_STATUS_BOX) + 12.0f;
+            sx += draw_status(b, in, sx, y + 2.0f, v.status_id[k], secs, immune, TI_STATUS_BOX) + 12.0f;
         }
         y += TI_LINE;
     }
@@ -770,7 +786,7 @@ bool target_info(batch& b, const input& in, uint32_t budget)
 
 bool battle_log(batch& b, const input& in, uint32_t budget)
 {
-    // The chain header replaces the native chain counter (item 5, 0.1.60): drawn whenever the chain is above 0, with or
+    // The chain header replaces the native chain counter: drawn whenever the chain is above 0, with or
     // without log lines (0.1.59 drew it only while the log had lines, so the blocked native counter left a gap).
     const bool chain_on = in.feed != nullptr && in.feed->chain_known != 0 && in.feed->chain != 0;
     if (in.log == nullptr && !chain_on) {
@@ -786,7 +802,7 @@ bool battle_log(batch& b, const input& in, uint32_t budget)
     scope sc(b, budget);
     const float dy = in.boss_gauge != 0 ? BOSS_DY : 0.0f;
     const float w = LOG_RIGHT - LOG_X;
-    // "Battle Log" on the left, the chain on the right ("Chain 12 . Lv 2"), as the mockup (review 5).
+    // "Battle Log" on the left, the chain on the right ("Chain 12 . Lv 2"), as the mockup.
     corner_header(b, LOG_X, LOG_TOP + dy, w, "Battle Log", false);
     if (chain_on) {
         line t;
@@ -800,7 +816,7 @@ bool battle_log(batch& b, const input& in, uint32_t budget)
     }
     const bl::view& v = *in.log;
     // The lines, newest first from the bottom row up, each kept only while the element stays within its budget: an
-    // expanded log too long for the budget drops its oldest lines (review 3), never the whole element. The kept lines
+    // expanded log too long for the budget drops its oldest lines, never the whole element. The kept lines
     // then move up to start at the first row.
     const float a0 = b.alpha;
     const uint32_t lines_from = b.count();

@@ -357,6 +357,13 @@
     X(ILC_WAIT_PAUSE_, ALL, 0, "only while every playing seat has its battle menu open")                   \
     X(ILC_WAIT_PAUSE_, ANY, 1, "while any playing seat has its battle menu open")
 
+// The status icons the overlay draws (settings hud_status_icons; overlay/icons.h). The chain: IMPROVED -> VANILLA ->
+// letter tokens; VANILLA -> letter tokens.
+#define ILC_STATUS_ICON_SETS(X)                                                                             \
+    X(ILC_STATUS_ICONS_, OURS, 0, "the HUD theme's own status icons, letter tokens where it has none")      \
+    X(ILC_STATUS_ICONS_, VANILLA, 1, "the game's own status icons, read from the game at run time")        \
+    X(ILC_STATUS_ICONS_, IMPROVED, 2, "Ivalice Legacy's redrawn set in the vanilla look (from the package)")
+
 // Battle log filters (settings log_filter).
 #define ILC_LOG_FILTERS(X)                                                                                  \
     X(ILC_LOG_FILTER_, ALL, 0, "every line")                                                                \
@@ -470,6 +477,7 @@
     E(log_filter, ilc_log_filter, uint8_t, ILC_LOG_FILTERS)                                                 \
     E(town_view, ilc_town_view, uint8_t, ILC_TOWN_VIEWS)                                                    \
     E(wait_pause, ilc_wait_pause, uint8_t, ILC_WAIT_PAUSES)                                                 \
+    E(status_icons, ilc_status_icons, uint8_t, ILC_STATUS_ICON_SETS)                                        \
     E(hud_report, ilc_hud_report_bit, uint8_t, ILC_HUD_REPORTS)                                             \
     E(pairing_outcome, ilc_pairing_outcome, uint8_t, ILC_PAIRING_OUTCOMES)                                  \
     E(capture_outcome, ilc_capture_outcome, uint8_t, ILC_CAPTURE_OUTCOMES)                               \
@@ -567,7 +575,9 @@
     X(VAL, uint8_t, log_lines_compact, 1, 1, ILC_LOG_LINES_COMPACT_MAX, "battle log lines in the compact view; at most log_lines_expanded") \
     X(VAL, uint8_t, log_lines_expanded, 1, 5, ILC_LOG_LINES_MAX, "battle log lines in the expanded view") \
     X(VAL, uint8_t, log_fade_s, 1, 3, 15, "seconds an ordinary battle log line holds before it fades (important lines twice as long)") \
-    X(BYTES, uint8_t, hud_theme, ILC_THEME_ID_MAX, 0, 0, "HUD theme id: lower-case letters, digits, '-' or '_', zero after it; all zero = the built-in default (legacy-bold). A theme that is missing or broken at run time draws the default")
+    X(BYTES, uint8_t, hud_theme, ILC_THEME_ID_MAX, 0, 0, "HUD theme id: lower-case letters, digits, '-' or '_', zero after it; all zero = the built-in default (legacy-bold). A theme that is missing or broken at run time draws the default") \
+    X(VAL, uint8_t, hud_status_icons, 1, 0, ILC_ENUM_MAX(ILC_STATUS_ICON_SETS), "status icons, ilc_status_icons; a set that cannot be used draws the next one down (IMPROVED, VANILLA, letter tokens)") \
+    X(PAD, uint8_t, reserved_icons, 3, 0, 0, "")
 
 #define ILC_SETTINGS_ACK_FIELDS(X)                                                                          \
     X(REC, ilc_header, header, 1, 0, 0, "generation = the generation sent")                                 \
@@ -1004,6 +1014,9 @@ static_assert(ILC_ENUM_MIN(ILC_LOG_FILTERS) == 0 && ILC_ENUM_MAX(ILC_LOG_FILTERS
 static_assert(ILC_ENUM_MIN(ILC_TOWN_VIEWS) == 0 && ILC_ENUM_MAX(ILC_TOWN_VIEWS) + 1 == ILC_ENUM_COUNT(ILC_TOWN_VIEWS) &&
                   ILC_ENUM_MIN(ILC_WAIT_PAUSES) == 0 && ILC_ENUM_MAX(ILC_WAIT_PAUSES) + 1 == ILC_ENUM_COUNT(ILC_WAIT_PAUSES),
               "town views and Wait pause rules are dense from 0");
+static_assert(ILC_ENUM_MIN(ILC_STATUS_ICON_SETS) == 0 &&
+                  ILC_ENUM_MAX(ILC_STATUS_ICON_SETS) + 1 == ILC_ENUM_COUNT(ILC_STATUS_ICON_SETS),
+              "status icon sets are dense from 0");
 static_assert(ILC_ACTIVE_SEATS_MAX >= 2 && ILC_ACTIVE_SEATS_MAX <= ILC_SEATS, "active seats fit the seat arrays");
 
 #define ILC_DECL_VAL(type, name, count) type name;
@@ -1031,7 +1044,7 @@ static_assert(sizeof(ilc_seat_device) == 140, "ilc_seat_device");
 static_assert(sizeof(ilc_seat_settings) == 308, "ilc_seat_settings");
 static_assert(sizeof(ilc_device_alias) == 140, "ilc_device_alias");
 static_assert(sizeof(ilc_economy) == 8, "ilc_economy");
-static_assert(sizeof(ilc_settings) == 3572, "ilc_settings");
+static_assert(sizeof(ilc_settings) == 3576, "ilc_settings");
 static_assert(sizeof(ilc_settings_ack) == 32, "ilc_settings_ack");
 static_assert(sizeof(ilc_command) == 32, "ilc_command");
 static_assert(sizeof(ilc_hello_reply) == 96, "ilc_hello_reply");

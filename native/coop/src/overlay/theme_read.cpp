@@ -937,6 +937,10 @@ void base_tokens(tokens* t)
     t->log_important = rgba(255, 228, 184, 255);
     t->log_miss = rgba(196, 200, 210, 255);
     t->log_holding = rgba(160, 228, 192, 255);
+    t->log_dealt = rgba(255, 200, 128, 255);     // amber: damage the party deals (taken stays dmg red)
+    t->log_foe = rgba(236, 156, 112, 255);       // copper, like the foe dot
+    t->log_buff = rgba(132, 196, 255, 255);      // blue
+    t->log_ailment = rgba(206, 152, 255, 255);   // violet
     t->log_dot_system = rgba(150, 154, 166, 255);
     t->status_token_rim = rgba(255, 255, 255, 115);
     t->ti_fill_left = rgba(216, 236, 255, 255);
@@ -1507,7 +1511,7 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                 ok = false;
                 break;
             }
-            // 0 = no ticks; anything finer than GAUGE_TICKS_MIN would draw a tick per pixel or less (review ★1).
+            // 0 = no ticks; anything finer than GAUGE_TICKS_MIN would draw a tick per pixel or less.
             if (t.gauge_ticks > 0.0f && t.gauge_ticks < GAUGE_TICKS_MIN) {
                 ok = refuse(r, BAD_VALUE, "gauge.ticks_every must be 0 (no ticks) or 0.02 to 0.5");
                 break;

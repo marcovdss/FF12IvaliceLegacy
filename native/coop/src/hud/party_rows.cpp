@@ -477,8 +477,7 @@ void draw_row(emitter& em, const anchor& a, const hud_unit& u, const row_extra* 
         }
     }
     // Action line: "Choosing..." in the ACTION label's place while the seat's menu is open and nothing is performed.
-    // Never the action's target (Marco, 2026-11-16: "Having the name of the target only brings visual polution.
-    // There are target lines for that just as in vanilla.").
+    // Never the action's target: it only adds clutter, and the target lines show it, as in vanilla.
     if (ex == nullptr || (pieces & PART_ACTION) == 0) {
         return;
     }

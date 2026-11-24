@@ -40,6 +40,7 @@
 #include "isolation/isolation.h"
 #include "overlay/feed.h"
 #include "overlay/hide.h"
+#include "overlay/icons.h"
 #include "overlay/overlay.h"
 #include "overlay/theme.h"
 #include "overlay/states.h"
@@ -413,8 +414,8 @@ void log_beat(log_watch& w)
         log::line l;
         l.s("guest prompt: IX-21 ").s(ps.attached != 0 ? "armed" : "NOT armed (marker pins differ)").s(", gate ")
             .s(ps.gate_open != 0 ? "open" : "closed").s(", labels ")
-            .s(ps.label_pins != 0 ? "on" : "off (another mod rewrote the label setter)").s(", first pin mismatch ")
-            .x(ps.first_mismatch);
+            .s(ps.label_pins != 0 ? "on" : "off (another mod changed code the label relies on)")
+            .s(", first pin mismatch ").x(ps.first_mismatch).s(" bytes ").x(ps.first_bytes);
         log::post(ps.attached != 0 && ps.gate_open != 0 ? log::INFO : log::WARNING, l);
     }
     hud_lines(w, patch::now_ms());
@@ -692,6 +693,7 @@ bool run_steps()
     // The HUD theme first: the built-in default made active (its atlas is what the overlay's texture is made from) and
     // the player themes folder under x64/scripts/config/IvaliceLegacy/themes, scanned later on the co-op thread.
     overlay::theme::attach(g_host.x64_dir[0] != 0 ? g_host.x64_dir : nullptr);
+    overlay::icons::attach(g_host.x64_dir[0] != 0 ? g_host.x64_dir : nullptr, g_host.image_base);
     overlay::attach(g_host.image_base);
     // The vanilla HUD pieces the overlay's elements replace (draw-bit hides behind the HH-V rows), the elements' feed
     // and the Legacy script states (PUSH_HUD_STATES): data only, nothing to arm.

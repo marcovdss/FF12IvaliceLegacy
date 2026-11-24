@@ -46,6 +46,10 @@ struct pin {
     uint8_t n;
     uint8_t bytes[40];
 };
+// A function we only CALL: another mod's jump at its entry still matches (0.1.64). FN_MESSAGE is called by the label
+// setter and by us, so a detour there is the path the game's own setter takes too; in 0.1.63 every session lost the
+// guests' labels to it.
+constexpr bool entry_jump_ok(uint64_t va) { return va == FN_MESSAGE; }
 constexpr pin PINS[] = {
     // the drawer's arguments before the call: lea rdx,[rsi+0x1b80] (P1's widget); mov [rsp+0x20],rbp (list D);
     // mov r9,r14 (pool); mov r8,r15 (list B); mov rcx,rsi (manager). The call itself is the row's own (the patch
@@ -88,7 +92,7 @@ constexpr pin PINS[] = {
                     0x00, 0x00, 0xE8, 0x99, 0xE6, 0xF8, 0xFF, 0x4C, 0x8B, 0x44, 0x24, 0x48, 0x48, 0x8D, 0x96, 0x30,
                     0x01, 0x00, 0x00, 0x48, 0x8B, 0xCE}},
     {FN_MESSAGE, 16, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0xB8, 0xD3, 0x4D, 0x62, 0x10, 0x8B, 0xD9, 0xF7, 0xE9,
-                      0xC1}},
+                      0xC1}},   // only called: a jump at its entry still matches (entry_jump_ok)
     {FN_TEXT_INIT, 16, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20,
                         0x49}},
     {FN_TEXT_MEASURE, 16, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B, 0xC2, 0x0F, 0x29, 0x74, 0x24, 0x30, 0x48,
@@ -109,6 +113,7 @@ volatile uint32_t g_attached = 0;
 volatile uint32_t g_marker_pins = 0;      // attach: the marker's pins matched
 volatile uint32_t g_label_pins = 0;       // attach: the label's pins matched (labels drawn only then)
 volatile uint64_t g_first_mismatch = 0;   // attach: VA of the first pin that did not match
+volatile uint64_t g_first_bytes = 0;      // attach: the first 8 bytes found there (little-endian), for the log
 volatile uintptr_t g_base = PINNED_BASE;
 const game_fns* volatile g_test_fns = nullptr;
 patch::record_slot<prompt_record> g_record = {};
@@ -574,18 +579,33 @@ bool attach(uintptr_t image_base)
     for (uint32_t i = 0; i < sizeof(PINS) / sizeof(PINS[0]); ++i) {
         const pin& p = PINS[i];
         uint8_t now[sizeof(p.bytes)];
-        bool same = r.read(r.global(p.va), now, p.n);
+        const bool readable = r.read(r.global(p.va), now, p.n);
+        bool same = readable;
         for (uint32_t k = 0; same && k < p.n; ++k) {
             same = now[k] == p.bytes[k];
         }
+        // jmp rel32 (E9) or jmp [rip+disp32] (FF 25): the shapes a detour library writes at an entry.
+        if (!same && readable && entry_jump_ok(p.va) && (now[0] == 0xE9 || (now[0] == 0xFF && now[1] == 0x25))) {
+            same = true;
+        }
         if (!same) {
-            first = first != 0 ? first : p.va;
+            if (first == 0) {
+                first = p.va;
+                uint64_t got = 0;
+                for (uint32_t k = 0; readable && k < 8 && k < p.n; ++k) {
+                    got |= static_cast<uint64_t>(now[k]) << (8 * k);
+                }
+                __atomic_store_n(&g_first_bytes, got, __ATOMIC_RELEASE);
+            }
             (i < LABEL_PINS_FROM ? marker : label) = false;
         }
     }
     __atomic_store_n(&g_marker_pins, marker ? 1u : 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_label_pins, label ? 1u : 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_first_mismatch, first, __ATOMIC_RELEASE);
+    if (first == 0) {
+        __atomic_store_n(&g_first_bytes, 0ull, __ATOMIC_RELEASE);
+    }
     const uint32_t row = static_cast<uint32_t>(ROW_PROMPT);
     bool ok = marker && patch::set_handler(row, prompt_call) && patch::set_after(row, prompt_after) &&
               patch::set_site_armed(row, true);
@@ -610,6 +630,7 @@ status_view status()
     v.row = static_cast<uint32_t>(ROW_PROMPT);
     v.gate_open = patch::gate(v.row) != 0 ? 1 : 0;
     v.first_mismatch = __atomic_load_n(&g_first_mismatch, __ATOMIC_ACQUIRE);
+    v.first_bytes = __atomic_load_n(&g_first_bytes, __ATOMIC_ACQUIRE);
     return v;
 }
 
@@ -645,6 +666,7 @@ void test_reset()
     __atomic_store_n(&g_label_pins, 1u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_marker_pins, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_first_mismatch, 0ull, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_first_bytes, 0ull, __ATOMIC_RELEASE);
 }
 
 void test_set_image_base(uintptr_t base)

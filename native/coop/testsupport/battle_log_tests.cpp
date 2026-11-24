@@ -103,6 +103,28 @@ uint32_t ILCT_BlModelLines(bl::line* out, uint32_t cap) { return bl::model_lines
 
 // ---- presentation ------------------------------------------------------------------------------------------------------
 uint32_t ILCT_BlLineText(const bl::line* l, char* out, uint32_t cap) { return bl::line_text(*l, out, cap); }
+// The line's coloured pieces: "text|tone" pairs joined by '\n' (status words on, as the overlay draws them).
+uint32_t ILCT_BlLineRuns(const bl::line* l, char* out, uint32_t cap)
+{
+    bl::runs r;
+    bl::build_runs(*l, r, true);
+    uint32_t n = 0;
+    for (uint32_t j = 0; j < r.n; ++j) {
+        for (uint32_t c = 0; c < r.len[j] && n + 1 < cap; ++c) {
+            out[n++] = r.text[r.start[j] + c];
+        }
+        const char tail[] = {'|', static_cast<char>('A' + r.tone[j]), '\n'};
+        for (char t : tail) {
+            if (n + 1 < cap) {
+                out[n++] = t;
+            }
+        }
+    }
+    if (cap != 0) {
+        out[n] = '\0';
+    }
+    return r.n;
+}
 uint32_t ILCT_BlTimeAlpha(const bl::line* l, uint64_t now) { return bl::time_alpha(*l, now); }
 int32_t ILCT_BlPasses(const bl::line* l, uint32_t filter, uint32_t seat)
 {

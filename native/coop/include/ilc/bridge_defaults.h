@@ -131,6 +131,9 @@ constexpr ilc_settings default_settings()
     s.log_lines_compact = 5;
     s.log_lines_expanded = 20;
     s.log_fade_s = 6;
+    // Status icons: Ivalice Legacy's improved set, shipped in the package; a set that
+    // cannot be used draws the game's own icons, then the letter tokens.
+    s.hud_status_icons = ILC_STATUS_ICONS_IMPROVED;
     s.kill_switch[0].kind = ILC_BIND_KEY;
     s.kill_switch[0].code = 0x77;  // F8
 

@@ -139,7 +139,7 @@ struct entry {
     uint8_t page;             // EK_PAGE: the page it opens; else PG_NONE
     uint8_t groups;           // target groups (bit = target_group)
     uint16_t action;          // EK_ACTION: action id
-    uint16_t display;         // the action whose name/help to show (items), = action otherwise
+    uint16_t display;         // the action whose name/help to show; = action (items too: their +8 is a text link)
     uint16_t quantity;        // items: available (owned minus what is held back)
     int16_t cost;             // MP the action takes (the game's price plus Legacy's surcharge), Mist charges for
                               // kinds 5/6; -1 unknown

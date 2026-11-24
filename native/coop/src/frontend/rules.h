@@ -267,7 +267,7 @@ bool recovery_step(recovery* r, bool party_down, bool native_open, uint64_t now)
 // ---- Player 1's menu on the overlay: arming and give-back -------------------------------------------------------------
 // Player 1's battle menu, leader select and KO selector are co-op menus drawn by our overlay only while P1 is "armed";
 // disarmed, P1 is on the game's own frontends (frontend::set_p1_native on). The frontend runs this every beat.
-//  * Arming follows overlay_live (overlay.h; 0.1.60 item 7) with P1_LIVE_HOLD_MS of hysteresis both ways. Arm once the
+//  * Arming follows overlay_live (overlay.h) with P1_LIVE_HOLD_MS of hysteresis both ways. Arm once the
 //    overlay has been live for at least P1_ARM_MS without a gap longer than the hysteresis (overlay::live_track) and
 //    was live within P1_LIVE_FRESH_MS, while the layer runs (record, world, tables), the presenter is live, no stock
 //    frontend or pause screen is up (P1's open vanilla menu is never pulled away), no refused frame is recent, a frame
@@ -276,7 +276,7 @@ bool recovery_step(recovery* r, bool party_down, bool native_open, uint64_t now)
 //    pause screen, co-op off, RENDER faulted or disarmed, nothing presented), or the presenter is not live, a refused
 //    frame is within P1_FAILED_MS, a fault (presenter::note_drawn(0)), the layer idle, or Player 1's menu not wanted.
 //    The 0.1.59 run-continuity disarms (two missed frames, a stale run) are gone: a native focus panel or Target Info
-//    request that silenced HD-01 for a moment disarmed P1 and brought the vanilla HUD back (0.1.60 bug 2). The player
+//    request that silenced HD-01 for a moment disarmed P1 and brought the vanilla HUD back. The player
 //    is never left without a menu: disarmed, P1's buttons are the game's.
 //  * A give-back (an overlay failure) holds P1 on the vanilla menu: P1's window left out of a presented frame
 //    (frontend P1_GIVEBACK_MS), or a refused frame while P1's co-op menu was open (frontend). Holds escalate:

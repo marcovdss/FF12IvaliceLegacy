@@ -168,7 +168,7 @@ const counters* stats();
 // frontend (SCREEN_P1_BATTLE) up is never an external screen for the guests' menus and never driven by the guests'
 // pulses, on or off: while the layer owns P1 the gate refuses it, so one that is up is P1's own. Any thread.
 //
-// Since 0.1.59 (Marco, 2026-11-16: "Both: P1 menu + party list", one uniform window per seat) the switch follows the
+// Since 0.1.59 (the overlay draws P1's menu and the party list too, one uniform window per seat) the switch follows the
 // arming rule (rules.h p1_arm_step) every beat: off (P1's menu drawn by our overlay) only after a run of presented
 // frames, back on at once whenever the overlay stops presenting. The module starts with it on. test_reset() turns the
 // arming off and the switch off (the host tests of P1's co-op menu); set_p1_arming(true) brings the rule back.

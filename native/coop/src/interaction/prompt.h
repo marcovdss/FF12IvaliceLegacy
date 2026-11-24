@@ -202,6 +202,7 @@ struct status_view {
     uint8_t gate_open;        // the patch layer's gate for IX-21 is open now (installed, armed, live, MOVEMENT)
     uint32_t row;             // IX-21's site row
     uint64_t first_mismatch;  // VA of the first pin that did not match (0 = none)
+    uint64_t first_bytes;     // the first 8 bytes found there, little-endian (0 = none or unreadable)
 };
 status_view status();
 // Co-op thread: publish this beat's record (interaction::step composes it); withdraw() on stop or a lost world.

@@ -107,7 +107,7 @@ PORTED_BY_DECISION = {
     'IX-19': 'guest NPC talk: the exact-NPC scan runs inside the consumer window with this guard armed per call',
     'IX-20': 'guest interactions (objects, NPC talk, shops) run in one window at the consumer call',
     'LT-01': 'walk-over loot: the ownership query answers party for a seat-controlled actor at this call only',
-    'TL-01': 'chests without a pause (Marco, 2026-11-16, as Together): the treasure notice takes the combat-log '
+    'TL-01': 'chests without a pause (as Together): the treasure notice takes the combat-log '
              'presentation (mode 1) instead of the modal one (0x10000)',
     'TL-02': 'chests without a pause: the treasure record is written with pending 0 and the begin call (the open '
              'animation on the controlled actor) skipped',

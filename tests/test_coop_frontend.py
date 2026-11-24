@@ -97,6 +97,7 @@ REOPEN_QUIET_MS = 80
 LIVE_MS = 250   # presenter.h
 P1_GIVEBACK_MS = 4 * LIVE_MS   # frontend.h: P1's stock frontends after its own window was left out
 SCREEN_PAUSED, SCREEN_TREE, SCREEN_QUICKENING = 0x1, 0x2, 0x4
+SCREEN_P1_LEADER = 0x10   # frontend.h: P1's own leader select (3) is up (the automatic KO path included)
 SEM_PARTY = 0x0E
 ATTACK = 0x96
 TG_FOES, TG_NEUTRALS, TG_PARTY = 0, 1, 2
@@ -1256,6 +1257,31 @@ class KoRecoveryLayerTest(LayerCase):
         self.beat()
         st = self.state()
         self.assertEqual((st.p1_ko, st.ko_live, self.seat(0).selector_kind), (0, 0, SEL_NONE))
+
+    def test_the_ko_selector_that_cannot_be_drawn_releases_p1(self):
+        """0.1.63 B4 (the stock "Select a new party leader" would not take input): the stock select opens the
+        frame the leader falls and hides the field HUD, so the overlay cannot draw the co-op selector while it is up.
+        One that slipped in closes on the beat the stock select appears, and every mask it held goes with it."""
+        self.press(1, A_CONFIRM)  # P1's menu open when the character falls
+        self.ko([(0, 0, ST_KO), (1, 100, 0), (2, 100, 0), (3, 100, 0)])
+        st = self.state()
+        self.assertEqual((st.p1_ko, st.ko_live, self.seat(0).selector_kind), (1, 1, SEL_KO),
+                         'instrument: ours is up and owns P1')
+        self.assertTrue(self.fw().refused & (1 << LEADER_ID))
+        self.d.ILCT_FeSetScreen(SCREEN_P1_LEADER)   # the stock select won the race this frame
+        self.beat()
+        st = self.state()
+        self.assertEqual((st.ko_live, st.owns_p1, st.report.leader_gate, st.report.leader_pending), (0, 0, 0, 0))
+        self.assertEqual(self.seat(0).selector_kind, SEL_NONE, 'the undrawable selector is closed')
+        fw = self.fw()
+        self.assertFalse(fw.refused & (1 << LEADER_ID), 'stock id 3 passes: it owns the screen')
+        self.assertEqual(fw.p1_mask, 0, "P1's buttons drive the stock leader select")
+        self.d.ILCT_FeSetScreen(0)   # the pick happened: the co-op tries again (the designed retry, every PICK_EVERY_MS)
+        for _ in range(6):           # 120 ms of 20 ms beats: past the 100 ms retry timer set when ours first opened
+            self.beat()
+        st = self.state()
+        self.assertEqual((st.ko_live, self.seat(0).selector_kind), (1, SEL_KO))
+        self.assertTrue(self.fw().refused & (1 << LEADER_ID))
 
     def test_with_nobody_to_offer_the_stock_leader_select_runs(self):
         self.ko([(0, 0, ST_KO), (1, 100, 0), (2, 100, 0)])

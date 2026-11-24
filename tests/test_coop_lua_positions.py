@@ -25,7 +25,7 @@ EXPECT = {  # (schema struct, POSITIONS key): name -> (kind, min, max); containe
         'hudElements': ('VAL', 0, 0x1FFF), 'sharedCamera': ('VAL', 0, 1), 'guestInteractions': ('VAL', 0, 1),
         'townView': ('VAL', 0, 1), 'waitPause': ('VAL', 0, 1), 'guestPause': ('VAL', 0, 1),
         'logLinesCompact': ('VAL', 1, 8), 'logLinesExpanded': ('VAL', 5, 20), 'logFadeSeconds': ('VAL', 3, 15),
-        'hudTheme': ('BYTES',)},
+        'hudTheme': ('BYTES',), 'hudStatusIcons': ('VAL', 0, 2)},
     ('ilc_seat_settings', 'seat'): {
         'character': ('VAL', 0, 255), 'colour': ('VAL', 0, 6), 'uiSounds': ('VAL', 0, 1), 'parked': ('VAL', 0, 1),
         'device': ('REC',), 'bindings': ('RECS',)},

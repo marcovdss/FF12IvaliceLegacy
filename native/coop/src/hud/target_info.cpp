@@ -25,6 +25,7 @@ view_slot g_view = {};
 volatile uint32_t g_enabled = 1;
 volatile uint32_t g_attached = 0;
 volatile uint64_t g_last_drawn = 0;   // game thread writes (the pass), any thread reads
+volatile uint64_t g_shown_drawn = 0;  // the last pass that drew a shown view (TI-01's our-card-covers-it rule)
 volatile int32_t g_test_owned = -1;   // host tests: P1's ownership instead of the firewall record (-1 = the record)
 volatile uint64_t g_test_stamp = 0;   // host tests: the menu layer's stamp instead of the driver's (0 = the driver)
 counters g_counters = {};
@@ -314,40 +315,58 @@ void header(canvas& cv, side s, int16_t y, const char* label, uint8_t alpha)
 // ---- pure rules ---------------------------------------------------------------------------------------------------
 int32_t select_seat(const hud_snapshot& snap, int32_t* target_index)
 {
-    int32_t best = -1;
-    int32_t best_target = -1;
-    uint64_t best_since = 0;
-    for (uint32_t k = 0; k < SNAP_SEATS; ++k) {
-        const seat_target& s = snap.seats[k];
-        if (s.handle == 0) {
-            continue;
-        }
-        int32_t index = -1;
-        for (uint32_t t = 0; t < snap.target_count && t < SNAP_TARGETS; ++t) {
-            if (snap.targets[t].handle == s.handle && (snap.targets[t].flags & UNIT_PRESENT) != 0) {
-                index = static_cast<int32_t>(t);
+    // Foes first (0.1.63: the card kept flipping to party members mid-fight): a seat cycling targets passes
+    // through allies, and those land in the target list flagged UNIT_PARTY. The party view stays, but only when no
+    // seat aims at a foe (a deliberately targeted ally: heals, raises).
+    for (int32_t party_ok = 0; party_ok <= 1; ++party_ok) {
+        int32_t best = -1;
+        int32_t best_target = -1;
+        uint64_t best_since = 0;
+        for (uint32_t k = 0; k < SNAP_SEATS; ++k) {
+            const seat_target& s = snap.seats[k];
+            if (s.handle == 0) {
+                continue;
+            }
+            // Pass 2 only while the seat is aiming now (a stale "last pointed-at" ally must not pull the card off
+            // the faced enemy); pass 1 needs no page state, the handle naming a present foe is aim enough.
+            if (party_ok != 0 && s.on_page == 0 && !(k == 0 && s.native_aim != 0)) {
+                continue;
+            }
+            int32_t index = -1;
+            for (uint32_t t = 0; t < snap.target_count && t < SNAP_TARGETS; ++t) {
+                const uint32_t flags = snap.targets[t].flags;
+                if (snap.targets[t].handle == s.handle && (flags & UNIT_PRESENT) != 0 &&
+                    (party_ok != 0 || (flags & UNIT_PARTY) == 0)) {
+                    index = static_cast<int32_t>(t);
+                    break;
+                }
+            }
+            if (index < 0) {
+                continue;
+            }
+            if (k == 0 && s.native_aim != 0) {
+                // P1 aims with the native target mode: its aim wins while it lasts (the old TI-01 p1_owned rule).
+                best = 0;
+                best_target = index;
                 break;
             }
+            if (best < 0 || s.since_ms > best_since) {
+                best = static_cast<int32_t>(k);
+                best_target = index;
+                best_since = s.since_ms;
+            }
         }
-        if (index < 0) {
-            continue;
-        }
-        if (k == 0 && s.native_aim != 0) {
-            // P1 aims with the native target mode: its aim wins while it lasts (the old TI-01 p1_owned rule, review 11).
-            best = 0;
-            best_target = index;
-            break;
-        }
-        if (best < 0 || s.since_ms > best_since) {
-            best = static_cast<int32_t>(k);
-            best_target = index;
-            best_since = s.since_ms;
+        if (best >= 0) {
+            if (target_index != nullptr) {
+                *target_index = best_target;
+            }
+            return best;
         }
     }
     if (target_index != nullptr) {
-        *target_index = best_target;
+        *target_index = -1;
     }
-    return best;
+    return -1;
 }
 
 bool engaged(const hud_snapshot& snap, uint32_t stance_mask)
@@ -541,7 +560,7 @@ uint32_t build_drops(const uint8_t* loot, const uint8_t* known, uint16_t steal_l
                 d.flags |= DROP_TAKEN;
             }
             // The five drop slots follow the chain drop table's tiers (bpack section06 dropRate +0x00..+0x04: common,
-            // uncommon, rare, veryRare, guaranteed; review 14): rare and very rare are slots 2 and 3, never the
+            // uncommon, rare, veryRare, guaranteed): rare and very rare are slots 2 and 3, never the
             // guaranteed slot 4. [U: slot n of the loot record is tier n; the tier order is the table's.]
             if (p.kind == DROP && (slot == RARE_SLOT || slot == VERY_RARE_SLOT)) {
                 d.flags |= DROP_RARE;
@@ -843,6 +862,9 @@ void draw(canvas& cv, const driver::pass_input& in)
         return;
     }
     __atomic_store_n(&g_last_drawn, in.now_ms != 0 ? in.now_ms : uint64_t{1}, __ATOMIC_RELEASE);
+    if ((v.head.flags & VIEW_SHOWN) != 0) {
+        __atomic_store_n(&g_shown_drawn, in.now_ms != 0 ? in.now_ms : uint64_t{1}, __ATOMIC_RELEASE);
+    }
     if ((v.head.flags & VIEW_SHOWN) == 0) {
         return;
     }
@@ -863,7 +885,17 @@ bool native_hidden_now(uint64_t now)
     in.now = now;
     in.last_drawn = __atomic_load_n(&g_last_drawn, __ATOMIC_ACQUIRE);
     in.last_stamp = test_stamp != 0 ? test_stamp : driver::stats()->last_stamp_ms;
-    return hide_native(in);
+    if (!hide_native(in)) {
+        return false;
+    }
+    // 0.1.63 (D-pad left still showed the vanilla Target Info over our card): the old rule closed the native
+    // request only while the co-op menus own P1. Our card covers the same screen area whenever it is drawn, with
+    // P1 on the vanilla menu just as much, so a shown card of ours suppresses the native request too.
+    if (in.p1_owned != 0) {
+        return true;
+    }
+    const uint64_t shown = __atomic_load_n(&g_shown_drawn, __ATOMIC_ACQUIRE);
+    return shown != 0 && shown <= in.now + LIVE_MS && in.now <= shown + LIVE_MS;
 }
 
 int32_t ti01(patch::ctx* c, uint32_t epoch)

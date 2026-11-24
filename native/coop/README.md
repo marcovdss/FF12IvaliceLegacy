@@ -794,8 +794,8 @@ latch, the log lines) and the frontend with Player 1 on the game's own frontends
   does not fit. Every face, size, colour and icon comes from the active HUD theme's tokens (`theme.h`). The party row's action line
   names the action only, never its target (the target lines show who targets what).
 - `feed`: the co-op thread's record of what the snapshot lacks: names, MP and MP max (PH-V1), the action gauge as the
-  native row fills it (PH-V2..PH-V4), the damage ghost, the chain. (The top-centre Wait line and its holders are gone:
-  Marco, 2026-11-16, "not needed"; the Wait rule itself is unchanged.)
+  native row fills it (PH-V2..PH-V4), the damage ghost, the chain. (The top-centre Wait line and its holders are gone;
+  the Wait rule itself is unchanged.)
 - `hide`: the hard blocker of the vanilla battle HUD. While overlay_live holds (and for 250 ms after, the fail-safe's
   hysteresis) every piece is hidden by the window draw bit: the party panel (not under P1's vanilla leader select or an
   Esper), the two help-line slots (while the field gate is open and P1's menu is ours), the TARGET INFO window (with
@@ -807,6 +807,16 @@ latch, the log lines) and the frontend with Player 1 on the game's own frontends
 - `states`: the Legacy script states (PUSH_HUD_STATES, op 10): validated by the bridge, resolved from battle-record
   addresses to handles each beat, drawn while at most 1.5 s old. Producer: `family_identities.hudStates` read by
   `coop/hud_states.lua` every 250 ms from a timer.
+- `icons` (0.1.61): the Mod Menu's "Status icons" option (settings `hud_status_icons`, `ilc_status_icons`): OURS (the
+  theme's icons, letter tokens where it has none), VANILLA (the game's own icons, decoded on the co-op thread from the
+  partytop_4_c sprite page the game has loaded: `[0x209ac30] + 0x360` -> entry, `+0x20` -> TIM2 picture, page 3 sheet 0,
+  cell = status bit; fault-safe reads, retried every 3 s until the page is there; no vanilla art in the package) and
+  IMPROVED (Ivalice Legacy's own set, `x64/scripts/config/IvaliceLegacy/icons/improved-vanilla/status-icons.atlas`, ILSI
+  v1: 8 x 4 cells, levels largest first, premultiplied RGBA8, zero-run RLE, SHA-256 of the raw bytes). The chain is
+  IMPROVED -> VANILLA -> tokens; a refused file, an unreadable page or a GPU texture that could not be made drops that set
+  (one hook.log line). Both sets are packed into one RGBA8 texture (levels one under the other, a 1-pixel gutter per
+  cell), bound at t1 and drawn as SPRITE quads (shader mode 5) at the level nearest the box's pixels. The default is
+  IMPROVED (the set ships in the package); "Restore Legacy settings" puts it back.
 
 ## HUD canvas (`src/hud/`, RENDER)
 

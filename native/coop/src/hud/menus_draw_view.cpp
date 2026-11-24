@@ -403,9 +403,9 @@ void entry_help(const menu::entry& e, uint32_t page, const names& n, char* out, 
         } else if ((e.flags & menu::EF_ENABLED) == 0) {
             copy_text(out, cap, HELP_SEALED);
         } else if (n.help != nullptr && n.help(n.ctx, e.display, out, cap)) {
-            // The game's own help line, keyed like the row's name: the action the row SHOWS (an item's +8), never the
-            // action it uses (+7). 0.1.60 bug 9: Legacy reorders the motes' +8 against +7 (item rows 46..60), so
-            // Balance Mote showed Reflectga Mote's help. Magicks, technicks and the Mist rows have display == action.
+            // The game's own help line, keyed like the row's name. display == action for every row since 0.1.64:
+            // an item's +8 is its name TEXT link, not an action, so reading it as one named and described the motes
+            // (rows 46..60) after a different mote than the one used.
             return;
         } else if ((e.flags & menu::EF_SELF_ONLY) != 0) {
             copy_text(out, cap, HELP_SELF);
@@ -415,7 +415,7 @@ void entry_help(const menu::entry& e, uint32_t page, const names& n, char* out, 
             copy_text(out, cap, foes && party ? HELP_FOES_PARTY : (party ? HELP_PARTY : HELP_FOES));
         }
         // No "  MP n" after the target line any more (0.1.60): the row's MP column already shows the cost Legacy charges
-        // (one number, Marco's answer 5), and with it the line did not fit the window footer in the themes.
+        // (one number), and with it the line did not fit the window footer in the themes.
         (void)page;
         return;
     default:

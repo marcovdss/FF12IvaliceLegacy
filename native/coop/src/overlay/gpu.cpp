@@ -7,6 +7,7 @@
 
 #include "overlay/font.h"
 #include "overlay/gpu.h"
+#include "overlay/icons.h"
 #include "overlay/shaders.inc"
 #include "overlay/theme.h"
 #include "runtime/probe.h"
@@ -57,6 +58,10 @@ struct resources {
     uint32_t failed;
     uint32_t atlas_gen;               // the theme atlas generation the texture holds
     uint32_t atlas_failed_gen;        // a generation whose texture could not be created (not tried again)
+    ID3D11Texture2D* icons;           // the status icon set's texture (t1), or none
+    ID3D11ShaderResourceView* icons_srv;
+    uint32_t icons_id;                // the icons::set_id it holds (0 none)
+    uint32_t icons_failed;            // bit per set id whose texture could not be made (not tried again)
 };
 resources g_res = {};
 uint64_t g_pair_device = 0;   // the renderer's device and swap chain last proven to belong together
@@ -70,6 +75,8 @@ void release_all()
     drop(g_res.raster);
     drop(g_res.blend);
     drop(g_res.sampler);
+    drop(g_res.icons_srv);
+    drop(g_res.icons);
     drop(g_res.srv);
     drop(g_res.atlas);
     drop(g_res.vb);
@@ -81,6 +88,8 @@ void release_all()
     g_res.failed = 0;
     g_res.atlas_gen = 0;
     g_res.atlas_failed_gen = 0;
+    g_res.icons_id = 0;
+    g_res.icons_failed = 0;
 }
 
 // A creation failure is final for that device: g_res.device keeps it, so frame() does not try again every frame.
@@ -156,6 +165,53 @@ bool refresh_atlas(ID3D11Device* d)
     g_res.srv = srv;
     g_res.atlas_gen = gen;
     return true;
+}
+
+uint32_t g_want_icons = 0;   // render thread: the set this frame draws with (want_icons)
+
+// The status icon set's texture: made when the wanted set is not the one held (both or neither). A set whose texture
+// cannot be made is reported once (the co-op thread drops it from the chain) and draws nothing meanwhile.
+void refresh_icons(ID3D11Device* d)
+{
+    const uint32_t id = g_want_icons;
+    if (id == g_res.icons_id && (id == 0 || g_res.icons_srv != nullptr)) {
+        return;
+    }
+    drop(g_res.icons_srv);
+    drop(g_res.icons);
+    g_res.icons_id = 0;
+    const icons::set* s = icons::get(id);
+    if (s == nullptr || s->rgba == nullptr || (g_res.icons_failed & (1u << id)) != 0) {
+        return;
+    }
+    D3D11_TEXTURE2D_DESC td = {};
+    td.Width = s->w;
+    td.Height = s->h;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_IMMUTABLE;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init = {};
+    init.pSysMem = s->rgba;
+    init.SysMemPitch = s->w * 4;
+    ID3D11Texture2D* tex = nullptr;
+    ID3D11ShaderResourceView* srv = nullptr;
+    HRESULT hr = d->CreateTexture2D(&td, &init, &tex);
+    if (SUCCEEDED(hr) && tex != nullptr) {
+        hr = d->CreateShaderResourceView(tex, nullptr, &srv);
+    }
+    if (FAILED(hr) || tex == nullptr || srv == nullptr) {
+        drop(srv);
+        drop(tex);
+        g_res.icons_failed |= 1u << id;
+        icons::note_texture_failed(id);
+        return;
+    }
+    g_res.icons = tex;
+    g_res.icons_srv = srv;
+    g_res.icons_id = id;
 }
 
 bool create(ID3D11Device* d)
@@ -272,7 +328,7 @@ struct saved_state {
     ID3D11ClassInstance* gs_i[CLASS_INSTANCES];
     ID3D11ClassInstance* hs_i[CLASS_INSTANCES];
     ID3D11ClassInstance* ds_i[CLASS_INSTANCES];
-    ID3D11ShaderResourceView* ps_srv;
+    ID3D11ShaderResourceView* ps_srv[2];
     ID3D11SamplerState* ps_sampler;
     ID3D11RasterizerState* raster;
     D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
@@ -291,10 +347,10 @@ saved_state g_saved = {};
 
 // The slots the guard saves and the ones the draw binds (host tests: every bound slot is saved).
 constexpr const char* SAVED[] = {"IA.layout", "IA.topology", "IA.vb0", "VS", "PS", "GS", "HS", "DS", "PS.srv0",
-                                 "PS.sampler0", "RS.state", "RS.viewports", "RS.scissors", "OM.blend", "OM.depth",
+                                 "PS.srv1", "PS.sampler0", "RS.state", "RS.viewports", "RS.scissors", "OM.blend", "OM.depth",
                                  "OM.targets"};
 constexpr const char* BOUND[] = {"IA.layout", "IA.topology", "IA.vb0", "VS", "PS", "GS", "HS", "DS", "PS.srv0",
-                                 "PS.sampler0", "RS.state", "RS.viewports", "OM.blend", "OM.depth", "OM.targets"};
+                                 "PS.srv1", "PS.sampler0", "RS.state", "RS.viewports", "OM.blend", "OM.depth", "OM.targets"};
 
 void release_instances(ID3D11ClassInstance** list, UINT n)
 {
@@ -316,7 +372,7 @@ void save(ID3D11DeviceContext* c)
     c->GSGetShader(&s.gs, s.gs_i, &s.gs_n);
     c->HSGetShader(&s.hs, s.hs_i, &s.hs_n);
     c->DSGetShader(&s.ds, s.ds_i, &s.ds_n);
-    c->PSGetShaderResources(0, 1, &s.ps_srv);
+    c->PSGetShaderResources(0, 2, s.ps_srv);
     c->PSGetSamplers(0, 1, &s.ps_sampler);
     c->RSGetState(&s.raster);
     s.viewport_n = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
@@ -345,7 +401,7 @@ void restore()
     c->GSSetShader(s.gs, s.gs_n != 0 ? s.gs_i : nullptr, s.gs_n);
     c->HSSetShader(s.hs, s.hs_n != 0 ? s.hs_i : nullptr, s.hs_n);
     c->DSSetShader(s.ds, s.ds_n != 0 ? s.ds_i : nullptr, s.ds_n);
-    c->PSSetShaderResources(0, 1, &s.ps_srv);
+    c->PSSetShaderResources(0, 2, s.ps_srv);
     c->PSSetSamplers(0, 1, &s.ps_sampler);
     c->RSSetState(s.raster);
     c->RSSetViewports(s.viewport_n, s.viewport_n != 0 ? s.viewports : nullptr);
@@ -374,7 +430,8 @@ void restore()
     release_instances(s.gs_i, s.gs_n);
     release_instances(s.hs_i, s.hs_n);
     release_instances(s.ds_i, s.ds_n);
-    drop(s.ps_srv);
+    drop(s.ps_srv[0]);
+    drop(s.ps_srv[1]);
     drop(s.ps_sampler);
     drop(s.raster);
     drop(s.blend);
@@ -398,7 +455,8 @@ void bind(ID3D11DeviceContext* c, ID3D11RenderTargetView* rtv, uint32_t w, uint3
     c->GSSetShader(nullptr, nullptr, 0);
     c->HSSetShader(nullptr, nullptr, 0);
     c->DSSetShader(nullptr, nullptr, 0);
-    c->PSSetShaderResources(0, 1, &g_res.srv);
+    ID3D11ShaderResourceView* const views[2] = {g_res.srv, g_res.icons_srv};   // t1 null: SPRITE samples 0
+    c->PSSetShaderResources(0, 2, views);
     c->PSSetSamplers(0, 1, &g_res.sampler);
     c->RSSetState(g_res.raster);
     D3D11_VIEWPORT vp = {};
@@ -469,6 +527,16 @@ bool pair_ok(ID3D11Device* d, ID3D11DeviceContext* c, IDXGISwapChain* sc)
 
 }  // namespace
 
+void want_icons(uint32_t set_id)
+{
+    g_want_icons = set_id < icons::SET_COUNT ? set_id : 0u;
+}
+
+bool icons_ready(uint32_t set_id)
+{
+    return set_id != 0 && set_id == g_res.icons_id && g_res.icons_srv != nullptr;
+}
+
 bool prepare_atlas()
 {
     // The active theme's decoded atlas: theme::attach made it at the boot; host tests (and an attach that ran before
@@ -508,6 +576,7 @@ int32_t frame(uint64_t renderer, const batch& b, frame_info* info)
     if (!refresh_atlas(device)) {
         return CREATE_FAILED;   // not final: the next theme (the default) gets a new texture
     }
+    refresh_icons(device);
     if (b.count() == 0) {
         return READY;
     }
@@ -588,6 +657,7 @@ const char* object_name(uint32_t id)
     case OBJ_RASTER: return "rasterizer state";
     case OBJ_DEPTH: return "depth-stencil state";
     case OBJ_ATLAS_DATA: return "font atlas data";
+    case OBJ_ICONS: return "status icon texture";
     default: return "none";
     }
 }

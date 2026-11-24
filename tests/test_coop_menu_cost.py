@@ -492,7 +492,7 @@ class EconomyTest(CostCase):
 
     def test_the_file_is_the_one_the_menus_follow(self):
         M = self.lua.eval('M')
-        # 0.3.0 (Marco removed the MP surcharge, 2026-11-16): CAP 1, the factor is always 1 (the game's own price);
+        # 0.3.0 (the MP surcharge was removed): CAP 1, the factor is always 1 (the game's own price);
         # DIVISOR and CAP stay exported for the co-op menu's settings record.
         self.assertEqual((M.version, M.DIVISOR, M.CAP, M.MAGICK_CATEGORY), ('0.3.0', 30, 1, 1))
         self.assertEqual(dict(M.AUGMENTS), {'offering': 32, 'parsimony': 36, 'spellspring': 51, 'channeling3': 91,
@@ -740,10 +740,10 @@ class HelpTest(CostCase):
             self.d.ILCT_MenuSeatOp(SEAT, tm.OP_NAV, 1, 1, ctypes.byref(e))
         self.assertTrue(line(1).startswith('Not enough MP.'), 'a grey says why, whatever the help says')
 
-    def test_an_items_help_is_the_help_of_the_action_it_shows(self):
-        """0.1.60 bug 9: Balance Mote showed Reflectga Mote's help. An item row uses one action (+7) and shows another's
-        name (+8, the entry's display); Legacy's motes differ there. The help follows the name: row -> description for
-        every row of the page. Fixture: item k uses 0x52 + k and shows 0x52 + k, except item 5, which shows 0x200."""
+    def test_an_items_name_and_help_are_the_action_it_uses(self):
+        """An item row's +8 is its name TEXT link (equal to the used action's own name ref), not an action id. 0.1.60-0.1.63
+        read it as an action, so the motes (rows 0x2E..0x3C, link != action) were named and described after a different
+        mote than the one used. Fixture: item row k uses 0x52 + k; row 5's +8 is 0x200, which must not matter."""
         self.load((5, 10, 15))
         SEAT = 3
         self.d.ILCT_MenuSeatReset(SEAT)
@@ -762,8 +762,8 @@ class HelpTest(CostCase):
         for _ in range(3):
             seen.append(line())
             self.d.ILCT_MenuSeatOp(SEAT, tm.OP_NAV, 1, 1, ctypes.byref(e))
-        self.assertEqual(seen, ['help %d' % 0x56, 'help %d' % 0x200, 'help %d' % 0x58],
-                         'item 4, item 5 (shows 0x200, uses 0x57), item 6: each row its own displayed action')
+        self.assertEqual(seen, ['help %d' % 0x56, 'help %d' % 0x57, 'help %d' % 0x58],
+                         'item rows 4, 5 (+8 = 0x200, uses 0x57) and 6: each row the help of the action it uses')
 
 
 @native_test
@@ -787,10 +787,13 @@ class LegacyHelpTest(CostCase):
             usable, unused = [], []
             for k, row in enumerate(items):
                 action = row[7]
-                shown = struct.unpack_from('<H', row, 8)[0]   # the action whose name and help the row shows (bug 9)
+                shown = action   # the row is named and described by the action it uses (+8 is a text link)
                 kind = actions[action][0x1E]
                 (usable if kind == 3 else unused).append((k, action))
                 if kind == 3:
+                    self.assertEqual(struct.unpack_from('<H', row, 8)[0],
+                                     struct.unpack_from('<H', actions[action], 0x34)[0],
+                                     f"item {k}: its name link is the used action's name ref")
                     text = line(shown)
                     self.assertTrue(text, f'item {k} (shows action {shown:#x}) has no help line')
                 else:

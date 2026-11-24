@@ -222,7 +222,7 @@ class CtypesHostTest(unittest.TestCase):
                          (ILC_ABI_MAGIC, ILC_ABI_VERSION, 2, HELLO_SIZE, 0))
         self.assertEqual((major, minor, patch), VERSION)
         self.assertEqual((state, reason, flags, reserved), (1, self.expected_reason, 0, 0))
-        self.assertEqual((settings_size, accepted, applied), (3572, 0, 0))  # sizeof(ilc_settings)
+        self.assertEqual((settings_size, accepted, applied), (3576, 0, 0))  # sizeof(ilc_settings)
         self.assertEqual(tid, threading.get_native_id())
         source_id = struct.pack('>2Q', *fields[17:19]).hex()
         self.assertEqual(source_id, _built['manifest']['sourceId'][:32])

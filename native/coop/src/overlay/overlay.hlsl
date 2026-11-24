@@ -12,6 +12,7 @@
 //             (shine * 32 + bias) / 1024, each 0..31 (theme window.shine.amount, window.rim_top_bias).
 //   3 GLASS_CHAMFER  GLASS with the top-left and bottom-right corners cut by p.w pixels (theme window.shape chamfer)
 //   4 HATCH   SOLID with diagonal stripes in screen pixels (the damage trail; m.y = pixels per authoring unit)
+//   5 SPRITE  a status icon from the RGBA icon set (t1, premultiplied; overlay/icons.h), tinted by c0 (colour, alpha)
 // Output is premultiplied alpha (blend ONE, INV_SRC_ALPHA).
 
 struct vs_in {
@@ -33,6 +34,7 @@ struct ps_in {
 };
 
 Texture2D atlas : register(t0);
+Texture2D icons : register(t1);
 SamplerState linear_clamp : register(s0);
 
 ps_in vs_main(vs_in i)
@@ -74,7 +76,11 @@ float4 ps_main(ps_in i) : SV_Target
     }
     if (base > 3.5) {
         if (base > 4.5) {
-            return float4(0.0, 0.0, 0.0, 0.0);   // no such mode: nothing drawn
+            if (base > 5.5) {
+                return float4(0.0, 0.0, 0.0, 0.0);   // no such mode: nothing drawn
+            }
+            float4 s = icons.Sample(linear_clamp, i.uv);   // SPRITE
+            return float4(s.rgb * i.c0.rgb, s.a) * i.c0.a;
         }
         float s = frac((i.pos.x + i.pos.y) / (4.4 * max(i.m.y, 0.5)));
         float ha = i.c0.a * (1.0 - 0.28 * step(0.5, s));

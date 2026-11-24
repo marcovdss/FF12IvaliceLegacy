@@ -449,7 +449,7 @@ class RulesTest(unittest.TestCase):
         self.d.ILCT_TiReset()
 
     def test_engaged(self):
-        """0.1.60 item 6 (Marco: "At least just while you are engaged with an enemy")."""
+        """Target Info only while the party is engaged with an enemy."""
         d = self.d
         foe = unit(handle=FOE_CLASS | 5)
         foe.unit_type = 1
@@ -1024,7 +1024,7 @@ class SampleTest(unittest.TestCase):
         self.assertEqual((st.hi, st.text_ready), (HI_FOUND, 1))
 
     def test_target_info_only_while_engaged_and_2_s_after(self):
-        """0.1.60 item 6: nothing without an engagement; shown while engaged; kept ENGAGE_HOLD_MS (2 s) after the last
+        """Nothing without an engagement; shown while engaged; kept ENGAGE_HOLD_MS (2 s) after the last
         engaged beat, then gone (0.1.59 kept the sticky last seat target up for good)."""
         a = self.foe(loot=loot_record())
         snap = self.snap_for(a)
@@ -1082,6 +1082,25 @@ class SampleTest(unittest.TestCase):
         self.assertTrue(v.flags & VIEW_PARTY and v.flags & VIEW_REVEAL)
         self.assertFalse(v.flags & VIEW_LIBRA)
         self.assertFalse(v.flags & VIEW_DROPS)
+
+    def test_stale_party_aim_does_not_pull_the_card_off_the_foe(self):
+        """0.1.63 (the Target Info kept resetting to party members mid-fight): while any seat aims at a
+        foe the foe wins over an ally aim; a stale not-on-page ally aim alone does not flip a built view."""
+        a = self.foe(loot=loot_record())
+        foe_u = unit(handle=FOE_CLASS | a.index, flags=UNIT_PRESENT)
+        ally = unit(handle=FOE_CLASS | 0x50, flags=UNIT_PRESENT | UNIT_PARTY)
+        s = snap_with([foe_u, ally], [(ally.handle, NOW - 60000), (foe_u.handle, NOW), (0, 0), (0, 0)],
+                      flags=SNAP_WORLD)
+        v = self.build(s)
+        self.assertTrue(v.flags & VIEW_SHOWN and not v.flags & VIEW_PARTY, 'the foe wins while a seat aims at one')
+        self.assertEqual(v.handle, foe_u.handle)
+        s = snap_with([foe_u, ally], [(ally.handle, NOW - 60000), (0, 0), (0, 0), (0, 0)], flags=SNAP_WORLD)
+        s.seats[0].on_page = 0   # the stale aim: pointed at once, not on a target page now
+        v = self.build(s)
+        self.assertFalse(v.flags & VIEW_PARTY, 'a stale ally aim (not on a page) drives nothing')
+        s = snap_with([foe_u, ally], [(ally.handle, NOW), (0, 0), (0, 0), (0, 0)], flags=SNAP_WORLD)
+        v = self.build(s)
+        self.assertTrue(v.flags & VIEW_PARTY, 'a live ally aim keeps the party view')
 
     def test_anti_libra_follows_the_native_test(self):
         a = self.foe()
@@ -1147,6 +1166,24 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(out.value, b'Wolf Pelt')
         self.img.put_global(RESOURCE_BASE_PTR, struct.pack('<Q', 0x10000))
         self.assertEqual(self.d.ILCT_TiItemName(0x2001, out, 32), 0)
+
+    def test_names_do_not_depend_on_where_the_neighbours_live(self):
+        """0.1.64: the file loader may place a replaced group (Legacy replaces 1, 3, 6, 10, 12) in a block of its own,
+        so the next group's and the next string's addresses say nothing about this one. Before, both were required to
+        lie above the name: the consumable (group 0) and loot (group 11) names next to replaced groups read as '?'."""
+        self.names({0x0007: 'Phoenix Down', 0x2023: 'Wolf Pelt'})
+        at = self.text.blocks[0]                       # section 61 as relocated (group 1 holds the names)
+        groups = struct.unpack_from('<H', ctypes.string_at(at, 2))[0]
+        low = 0x1000                                   # a neighbour 'elsewhere': below the names (never read)
+        ctypes.memmove(at + 4 + 4 * groups, struct.pack('<I', low), 4)        # the section-end entry moves
+        g1 = struct.unpack_from('<I', ctypes.string_at(at + 8, 4))[0]
+        n = struct.unpack_from('<H', ctypes.string_at(g1, 2))[0]
+        ctypes.memmove(g1 + 4 + 4 * n, struct.pack('<I', low), 4)             # the group-end entry moves too
+        out = ctypes.create_string_buffer(32)
+        for item, want in ((0x0007, b'Phoenix Down'), (0x2023, b'Wolf Pelt')):
+            with self.subTest(hex(item)):
+                self.assertEqual(self.d.ILCT_TiItemName(item, out, 32), 1)
+                self.assertEqual(out.value, want)
 
     def test_names_bounds(self):
         self.names({0x0001: 'Potion', 0x2001: 'Wolf Pelt'})

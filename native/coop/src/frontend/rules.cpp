@@ -248,7 +248,7 @@ uint8_t p1_arm_step(p1_arm* s, const p1_arm_in& in, uint64_t now)
     const auto within = [now](uint64_t t, uint64_t limit) {
         return t != 0 && (now >= t ? now - t <= limit : t - now <= limit);
     };
-    // overlay_live with its hysteresis: false for longer than P1_LIVE_HOLD_MS ends it (item 7).
+    // overlay_live with its hysteresis: false for longer than P1_LIVE_HOLD_MS ends it.
     const bool overlay = within(in.live_last, P1_LIVE_HOLD_MS);
     const bool keep = in.wanted != 0 && in.live != 0 && in.layer != 0 && !failed && overlay;
     const uint32_t now_s = static_cast<uint32_t>(now / 1000);

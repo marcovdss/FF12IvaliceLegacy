@@ -40,6 +40,7 @@ struct seat_rt {
     menu::seat_menu sm;
     selector sel;               // the seat's character selector (Change Leader, Change Character, KO recovery)
     uint64_t sel_next;          // its next candidate refresh
+    uint64_t sel_logged;        // the next "stock select won the race" line it may post (rate limit)
     targets::target_cursor cursor;
     uint64_t next_refresh;
     uint64_t next_pick;
@@ -84,6 +85,8 @@ struct core {
     firewall::menu_report report;
     uint32_t report_epoch;      // the epoch `report` was posted in
     bool vanilla_prev;          // P1's own vanilla battle frontend was up on the last beat that sampled the screen
+    bool leader_up_prev;        // the stock leader select was up on the last beat (the B4 edge pair)
+    uint64_t leader_up_ms;      // when it rose (the edge pair's "closed after" line)
 };
 
 core g = {};
@@ -714,7 +717,7 @@ void p1_owner(uint64_t now, bool layer, bool native_up, bool race = false, bool 
         g_failed_seen = r.failed_ms;
     }
     in.drawn_ok = r.gpu_drawn_ms != 0 && r.gpu_drawn_ms > r.failed_ms ? 1 : 0;
-    // overlay_live and its streak (item 7: arming follows the blocker's one switch, with its hysteresis).
+    // overlay_live and its streak (arming follows the blocker's one switch, with its hysteresis).
     const overlay::live_streak ls = live_streak_now(now);
     in.live_since = ls.since;
     in.live_last = ls.last;
@@ -1054,6 +1057,46 @@ void step(uint64_t now)
     g.p1_ko = g.p1_down && rec.leader == p1e.member;
     seat_rt& p1s = g_seat[0];
 
+    // 0.1.63 B4 instrumentation: one line on each edge of the stock leader select, with the co-op's state around it
+    // (last beat's report for the owned/gated values). The pair alone decides why a leader select behaved as it did.
+    if ((screen & SCREEN_P1_LEADER) != 0 && !g.leader_up_prev) {
+        log::line l;
+        l.s("stock leader select up: p1_ko ");
+        l.u(g.p1_ko);
+        l.s(", p1_down ");
+        l.u(g.p1_down);
+        l.s(", ko_live ");
+        l.u(g.ko_live);
+        l.s(", owns_p1 ");
+        l.u(g.owns_p1);
+        l.s(", gate ");
+        l.u(g.report.leader_gate);
+        l.s(", pending ");
+        l.u(g.report.leader_pending);
+        l.s(", susp ");
+        l.u(g.susp.suspended);
+        l.s(", recovering ");
+        l.u(recovering);
+        l.s(", presenter ");
+        l.u(presenter::live(now));
+        l.s(", seat0 shown ");
+        l.u(presenter::seat_shown(0));
+        l.s(", p1 native ");
+        l.u(session::p1_native());
+        l.s(", armed ");
+        l.u(g_arm.armed);
+        log::post(log::INFO, l);
+        g.leader_up_ms = now != 0 ? now : 1;
+    } else if ((screen & SCREEN_P1_LEADER) == 0 && g.leader_up_prev) {
+        log::line l;
+        l.s("stock leader select closed after ");
+        l.u(now != 0 && g.leader_up_ms != 0 && now > g.leader_up_ms ? now - g.leader_up_ms : 0);
+        l.s(" ms");
+        log::post(log::INFO, l);
+        g.leader_up_ms = 0;
+    }
+    g.leader_up_prev = (screen & SCREEN_P1_LEADER) != 0;
+
     // Player 1's own window (menu, leader or KO selector) left out of a presented frame, or lost: an invisible menu
     // must not hold P1's buttons, so it closes and the stock battle menu and leader select are P1's from this beat.
     // That holds until a presented frame shows seat 0 again and P1_GIVEBACK_MS has passed since the last give-back.
@@ -1070,7 +1113,13 @@ void step(uint64_t now)
         menu::model_close(&p1s.sm.model);  // no battle menu for a fallen character
         bump(g_counters.hard_closes);
     }
-    if (g.p1_ko && !p1_out) {
+    // 0.1.63 B4: the stock KO leader select hides the field HUD (heartbeat, hide::field_ui), so the overlay cannot
+    // draw the co-op selector while it is up. The stock select wins the open race (it opens the frame the leader
+    // falls, the co-op needs a session read plus a report lag), so while it is up the co-op selector must not open
+    // - and one that slipped in closes this beat - or the held masks release only after the presenter's 250 ms
+    // expiry, with nothing drawn the whole time.
+    const bool stock_select_up = (screen & SCREEN_P1_LEADER) != 0;
+    if (g.p1_ko && !p1_out && !stock_select_up) {
         if (p1s.sel.kind != SEL_KO && now >= p1s.sel_next) {
             // Opened only with a character to offer; tried again every PICK_EVERY_MS until one is free.
             fill_selector(0, rec, SEL_KO, now, true);
@@ -1080,8 +1129,19 @@ void step(uint64_t now)
                 selector_close(&p1s.sel);
             }
         }
-    } else if (p1s.sel.kind == SEL_KO || (g.p1_down && p1s.sel.kind != SEL_NONE)) {
-        selector_close(&p1s.sel);  // a living character leads again, or P1's fallen character is not the leader
+    } else {
+        if (stock_select_up && p1s.sel.kind == SEL_KO && now >= p1s.sel_logged) {
+            p1s.sel_logged = now != 0 ? now + 1000 : 1001;   // one line per second while the race is lost
+            log::line l;
+            l.s("ko selector: the stock select is up, ours closed (count was ");
+            l.u(p1s.sel.count);
+            l.s(")");
+            log::post(log::INFO, l);
+        }
+        if (p1s.sel.kind == SEL_KO || (g.p1_down && p1s.sel.kind != SEL_NONE)) {
+            selector_close(&p1s.sel);  // a living character leads again, P1's fallen character is not the leader, or
+                                       // the stock select won the race
+        }
     }
 
     uint8_t party_seat = 0;

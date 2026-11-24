@@ -58,7 +58,7 @@ MenuReport = S('MenuReport', [(n, u8) for n in MENU_FIELDS] + [('reserved', u8 *
 BeatInputs = S('BeatInputs', [('epoch', u32), ('generation', u64), ('gates', u32), ('facts', u32), ('phase', u8),
                               ('switched_on', u8), ('live', u8), ('paused', u8), ('target_info', u8),
                               ('tree_active', u8), ('prompt_state', u8), ('driver', u8), ('kbm_seat', u8),
-                              ('iso_flags', u32), ('p1_slot', u8), ('guest_devices', u8), ('seat_playing', u8),
+                              ('prompt_foe', u8), ('iso_flags', u32), ('p1_slot', u8), ('guest_devices', u8), ('seat_playing', u8),
                               ('act_pressed', u32 * 4), ('act_held', u32 * 4), ('pad_pressed', u32 * 4),
                               ('menus', MenuReport)])
 COUNTERS = ['published', 'masked', 'pulsed', 'axes_zeroed', 'wheel_consumed', 'look_cleared'] + \
@@ -372,7 +372,7 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual({s: self.p1(confirm_edge=1, prompt_state=s)[0] for s in (0, 1, 2, 3)},
                          {0: 0, 1: CONFIRM, 2: CONFIRM, 3: CONFIRM})
         self.assertEqual(self.p1(cancel_edge=1, confirm_edge=1, prompt_state=2), (CANCEL, P1P_CANCEL))
-        # Bug 3 (0.1.60): the game read P1's A itself (CONFIRM unmasked last beat): never a second, pulsed CONFIRM.
+        # The game read P1's A itself (CONFIRM unmasked last beat): never a second, pulsed CONFIRM.
         self.assertEqual({s: self.p1(confirm_edge=1, prompt_state=s, confirm_native=1)[0] for s in (0, 1, 2)},
                          {0: 0, 1: 0, 2: 0})
         self.assertEqual(self.p1(cancel_edge=1, confirm_native=1), (CANCEL, P1P_CANCEL), 'B still pulses')
@@ -502,7 +502,7 @@ class BeatTest(unittest.TestCase):
         self.assertTrue(r.p1_mask & M(CONFIRM), 'no prompt: P1 A is withheld (the co-op menu takes it)')
         r = self.beat(menus=menus, prompt_state=1)
         self.assertEqual(self.d.ILCT_FwPromptReady(), 1)
-        self.assertFalse(r.p1_mask & M(CONFIRM), 'bug 3: a highlighted prompt leaves P1 real CONFIRM to the game')
+        self.assertFalse(r.p1_mask & M(CONFIRM), 'a highlighted prompt leaves P1 real CONFIRM to the game')
         self.assertTrue(r.p1_mask & M(COMMAND) and r.p1_mask & M(CANCEL), 'only CONFIRM is given back')
         r = self.beat(menus=menus, prompt_state=1, act_pressed={1: 1 << A_CONFIRM}, pad_pressed={1: 1})
         self.assertEqual(r.pulse, 0, 'the game read A itself: no doubled CONFIRM')
@@ -540,6 +540,19 @@ class BeatTest(unittest.TestCase):
         self.assertEqual(self.d.ILCT_FwPromptReady(), 0)
         self.beat(dt=20, menus=menus, prompt_state=0)
         self.assertEqual(self.d.ILCT_FwPromptReady(), 0, 'the menu reset the grace')
+
+    def test_a_foe_inside_the_grace_masks_confirm_at_once(self):
+        """A chest or NPC prompt, then a live foe highlighted within PROMPT_GRACE_MS: the grace ends on the foe beat,
+        so P1's A stays withheld (never a real CONFIRM on a foe), and the report says why."""
+        menus = dict(p1_menus=1)
+        r = self.beat(menus=menus, prompt_state=2)
+        self.assertFalse(r.p1_mask & M(CONFIRM), 'the chest: A reaches the game')
+        r = self.beat(dt=20, menus=menus, prompt_state=0, prompt_foe=1)
+        self.assertEqual(self.d.ILCT_FwPromptReady(), 0)
+        self.assertTrue(r.p1_mask & M(CONFIRM), 'the foe 20 ms later: A withheld')
+        self.assertEqual(self.d.ILCT_FwPromptWhy() & 0x20, 0x20, 'PB_FOE')
+        r = self.beat(dt=20, menus=menus, prompt_state=0)
+        self.assertTrue(r.p1_mask & M(CONFIRM), 'the grace does not come back after the foe')
 
     def test_a_quickening_link_keeps_confirm_withheld(self):
         r = self.beat(menus=dict(p1_menus=1, quickening=QB_CONFIRM | QB_CHAIN), prompt_state=2)
@@ -867,7 +880,7 @@ class GatherTest(unittest.TestCase):
         # (label, unit type, mimic asleep, state, ready, entry has its own actor, name key)
         cases = [('NPC, highlighted (output)', 3, False, 1, True, True, 0), ('foe', 1, False, 1, False, True, 0),
                  ('foe, selected', 7, False, 2, False, True, 0), ('mimic asleep as a chest', 4, True, 1, True, True, 0),
-                 # Bug 3 (0.1.60): a chest prompt in registry 0 never reads as a foe.
+                 # A chest prompt in registry 0 never reads as a foe.
                  ('chest named as one (434)', 4, False, 2, True, True, 434),
                  ('chest object without an actor of its own', 4, False, 2, True, False, 0)]
         for k, (label, unit, asleep, state, ready, actor, key) in enumerate(cases):
@@ -895,7 +908,7 @@ class GatherTest(unittest.TestCase):
         self.img.put_global(DESCRIPTOR, bytes(12) + struct.pack('<II', 2, h))
         self.step()
         self.assertEqual(self.d.ILCT_FwPromptReady(), 1)
-        # A highlighted descriptor (state 1) counts too: the keyboard's Enter interacts there (bug 3).
+        # A highlighted descriptor (state 1) counts too: the keyboard's Enter interacts there.
         self.now += 300
         self.img.put_global(DESCRIPTOR, bytes(12) + struct.pack('<II', 1, h))
         self.step()

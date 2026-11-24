@@ -156,7 +156,7 @@ uint32_t ILCT_ThReadJson(const char* text, uint32_t len, const char* id, char* w
 const char* ILCT_ThRefusalText(uint32_t code) { return theme::refusal_text(code); }
 
 // theme.json text read as ILCT_ThReadJson does; then, per status icon k of the result, its status bit and the glyph of
-// the status recipe's first {name} layer (review 9: an inherited recipe resolves by status name). Returns the status
+// the status recipe's first {name} layer (an inherited recipe resolves by status name). Returns the status
 // count, or 0xFFFFFFFF when the text is refused.
 uint32_t ILCT_ThNameGlyphs(const char* text, uint32_t len, const char* id, uint8_t* bits, uint16_t* glyphs, uint32_t cap)
 {
@@ -180,7 +180,7 @@ uint32_t ILCT_ThNameGlyphs(const char* text, uint32_t len, const char* id, uint8
 }
 
 // The built-in crisp theme (square gauges, kind B) with gauge.ticks_every forced to `ticks` (the reader would refuse a
-// tiny one: this is the drawing's own bound, review ★1), made active; one 200-unit gauge drawn. The quads it took.
+// tiny one: this is the drawing's own bound), made active; one 200-unit gauge drawn. The quads it took.
 uint32_t ILCT_ThGaugeTicks(float ticks)
 {
     batch& b = g_gauge_batch;

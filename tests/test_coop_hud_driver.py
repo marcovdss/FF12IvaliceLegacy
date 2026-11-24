@@ -67,6 +67,7 @@ GATE_OK, GATE_NO_SNAPSHOT, GATE_COOP_OFF, GATE_UI_HIDDEN = 0, 1, 2, 3
 COMPOSE_OK, COMPOSE_NO_SNAPSHOT, COMPOSE_FAULTED, COMPOSE_BUSY = 0, 1, 2, 3
 SNAP_WORLD, SNAP_PARTY, SNAP_LIBRA_KNOWN, SNAP_LIBRA, SNAP_TICKS = 0x1, 0x2, 0x4, 0x8, 0x10
 UNIT_PRESENT, UNIT_ACTOR, UNIT_LEADER, UNIT_ANTI_LIBRA, UNIT_PARTY = 0x1, 0x2, 0x4, 0x8, 0x10
+UNIT_FOE_TARGETED = 0x20
 LAYOUT_COUCH, LAYOUT_ONLINE = 0, 1
 PM_RUN, PM_HOLD, PM_IDLE = 0, 1, 2
 RENDER = 0x40
@@ -821,6 +822,27 @@ class SnapshotTest(unittest.TestCase):
         st = s.seats[1]
         self.assertEqual((st.handle, st.group, st.on_page, st.since_ms), (0x20000B, tfe.TG_FOES, 1, NOW))
         self.assertEqual(s.seats[0].handle, 0)
+
+    def test_party_rows_know_which_foes_aim_at_them(self):
+        """0.1.64 (the red party name): every active hostile unit's target counts, not only the units the party aims
+        at; an ally's aim never does; an inactive or hidden foe never does."""
+        self.img.p64(self.foe.actor, 1)                       # active
+        self.foe.set_action(target=0x100001)                  # the foe aims at member 1; nobody aims at the foe
+        foe2 = self.gw.add_actor(11, 9, handle_class=0x200000)
+        self.img.p8(foe2.root + 0x0E, 0x01)
+        self.img.p64(foe2.actor, 1 | 2)                       # active but hidden
+        foe2.set_action(target=0x100000)
+        self.actors[0].set_action(target=0x100002)            # member 0 heals member 2
+        s = self.sample()
+        marked = {s.members[k].member: bool(s.members[k].flags & UNIT_FOE_TARGETED) for k in range(s.member_count)}
+        self.assertEqual(marked, {0: False, 1: True, 2: False})
+        self.foe.set_hp(0)                                    # down: a fading foe keeps its last target
+        s = self.sample()
+        self.assertFalse(any(s.members[k].flags & UNIT_FOE_TARGETED for k in range(s.member_count)))
+        self.foe.set_hp(100)
+        self.img.p64(self.foe.actor, 0)                       # gone inactive
+        s = self.sample()
+        self.assertFalse(any(s.members[k].flags & UNIT_FOE_TARGETED for k in range(s.member_count)))
 
     def test_an_ally_target_carries_its_party_identity(self):
         self.actors[0].set_action(target=0x100002)   # member 0 targets member 2 (a heal)

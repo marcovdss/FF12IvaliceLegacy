@@ -22,6 +22,8 @@ using namespace ilc::overlay;
 namespace {
 
 batch g_hud_batch;
+uint32_t g_hs_icon_set = 0;      // ILCT_HsIcons: the status icon set compose draws with (0: none)
+uint8_t g_hs_theme_icons = 1;    // ... and whether the theme's icons come before the tokens (the OURS choice)
 
 uint32_t copy_out(quad* out, uint32_t cap)
 {
@@ -46,7 +48,9 @@ hud_scene::input make_input(const hud::hud_snapshot* s, const hud::party_rows::r
     in.states = st;
     in.now = now;
     in.boss_gauge = (boss & 1u) != 0 ? 1 : 0;
-    in.party_on = (boss & 2u) != 0 ? 0 : 1;   // bit 1: the party list element switched off (review 2)
+    in.party_on = (boss & 2u) != 0 ? 0 : 1;   // bit 1: the party list element switched off
+    in.theme_icons = g_hs_theme_icons;
+    in.icon_set = icons::get(g_hs_icon_set);
     return in;
 }
 
@@ -84,6 +88,13 @@ uint32_t ILCT_OhSizes(uint32_t* out, uint32_t cap)
 }
 
 // ---- hud_scene (pure) ---------------------------------------------------------------------------------------------------
+// The Status icons option as compose sees it: the published set `id` (0 none) and the theme's icons first (OURS).
+void ILCT_HsIcons(uint32_t id, uint32_t theme_icons)
+{
+    g_hs_icon_set = id;
+    g_hs_theme_icons = theme_icons != 0 ? 1 : 0;
+}
+
 // which: 0..2 one element (hud_scene::element) within `budget`, 3 or more compose(). Returns the quads in the batch.
 uint32_t ILCT_HsCompose(uint32_t which, uint32_t budget, const hud::hud_snapshot* s,
                         const hud::party_rows::rows_record* rows, const feed::record* f,
@@ -163,7 +174,7 @@ void ILCT_HideNote(uint32_t element, uint64_t now) { hide::note_presented(elemen
 void ILCT_HideTick(int32_t live) { hide::tick(live != 0); }
 void ILCT_HideStale(void) { hide::stale(); }
 void ILCT_HideExit(void) { hide::restore_at_exit(); }
-// The co-op beat's watch (review 9): the UI tick stopped with pieces hidden. The fault guard is installed first (the
+// The co-op beat's watch: the UI tick stopped with pieces hidden. The fault guard is installed first (the
 // module installs it at the overlay's attach).
 void ILCT_HideWatch(uint64_t now)
 {

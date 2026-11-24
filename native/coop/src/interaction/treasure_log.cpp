@@ -137,7 +137,7 @@ int32_t tl02(patch::ctx* c, uint32_t epoch)
         return patch::RUN_ORIGINAL;
     }
     bump(g_counters.no_pause_opens);
-    // Together's chest sound, queued by the co-op thread: at most SOUNDS_PENDING_MAX waiting (review 16: a burst of
+    // Together's chest sound, queued by the co-op thread: at most SOUNDS_PENDING_MAX waiting (a burst of
     // chests never becomes a long tail of sounds).
     uint32_t due = __atomic_load_n(&g_sound_due, __ATOMIC_ACQUIRE);
     while (due < SOUNDS_PENDING_MAX &&
@@ -167,7 +167,7 @@ bool attach()
 void step(uint64_t now_ms)
 {
     (void)now_ms;
-    // Pending chest sounds belong to their epoch and to co-op on (review 16): a map change, a load, or co-op off and on
+    // Pending chest sounds belong to their epoch and to co-op on: a map change, a load, or co-op off and on
     // again drops them.
     const uint32_t epoch = session::epoch();
     if ((g_sound_epoch != 0 && epoch != g_sound_epoch) || control::current_state() != control::STATE_ON) {

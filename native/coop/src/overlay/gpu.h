@@ -43,6 +43,7 @@ enum result : int32_t {
 enum object_id : uint32_t {
     OBJ_NONE = 0, OBJ_VS, OBJ_PS, OBJ_LAYOUT, OBJ_VB, OBJ_ATLAS, OBJ_SRV, OBJ_SAMPLER, OBJ_BLEND, OBJ_RASTER, OBJ_DEPTH,
     OBJ_ATLAS_DATA,        // the atlas could not be decoded (no D3D call made)
+    OBJ_ICONS,             // the status icon set's texture or view (not final: the set is dropped, the next one drawn)
 };
 
 struct frame_info {
@@ -55,6 +56,13 @@ struct frame_info {
 // The active theme has a decoded atlas (theme::attach made the default one at the boot, before any frame). The texture
 // follows the theme: a switch (theme::atlas_generation) re-creates it on the next frame.
 bool prepare_atlas();
+
+// Render thread, before the frame is composed: the status icon set (icons::set_id) this frame draws with. frame()
+// makes its texture (immutable RGBA8, bound at t1) when it is not the one held; a texture that cannot be made is
+// reported to icons::note_texture_failed (the co-op thread then draws the next set down) and not tried again.
+void want_icons(uint32_t set_id);
+// Render thread: the texture of that set is held and bound by frame() (the scene may emit SPRITE quads for it).
+bool icons_ready(uint32_t set_id);
 
 // Draws `b` (may be empty: then only the device is checked and prepared). renderer = rcx of the present wrapper.
 int32_t frame(uint64_t renderer, const batch& b, frame_info* info);

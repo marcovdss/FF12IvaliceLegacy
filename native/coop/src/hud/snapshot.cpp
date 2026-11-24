@@ -15,6 +15,7 @@
 #include "session/world.h"
 #include "targets/live.h"
 #include "targets/targets.h"
+#include "targets/targets_facts.h"
 
 namespace ilc::hud::snapshot {
 namespace {
@@ -338,7 +339,7 @@ void sample_seats(game_reader& r, uint32_t epoch, uint64_t now, hud_snapshot* s)
         out.group = 0;
         out.on_page = 1;
         out.since_ms = g_aim.since;
-        out.native_aim = 1;   // Target Info prefers this aim while it lasts (review 11)
+        out.native_aim = 1;   // Target Info prefers this aim while it lasts
     }
 }
 
@@ -358,6 +359,48 @@ void add_target(uint32_t handle, uint32_t* list, uint32_t* count)
         return;
     }
     list[(*count)++] = handle;
+}
+
+// Party rows a hostile unit aims at (0.1.64). The red party name needs every foe's target, not only the units the party
+// itself targets (the targets list): one walk of the actor manager, active and shown attackable units only (types 1, 4,
+// 7, as the target picker counts foes), each one's current target compared with the party rows' handles.
+void mark_foe_targets(game_reader& r, hud_snapshot* s)
+{
+    namespace tf = targets::facts;
+    uintptr_t manager = 0;
+    uint32_t count = 0;
+    if (!r.ptr(r.global(tf::ACTOR_MANAGER_PTR), &manager) || manager == 0 || !r.u32(manager + tf::MANAGER_COUNT, &count) ||
+        count > tf::MANAGER_COUNT_MAX) {
+        return;
+    }
+    for (uint32_t index = 0; index < count; ++index) {
+        uintptr_t entry = 0;
+        uintptr_t actor = 0;
+        uint64_t flags = 0;
+        uintptr_t unit = 0;
+        uint8_t type = 0;
+        uint32_t target = 0;
+        if (!r.ptr(manager + tf::MANAGER_ENTRIES + 8ull * index, &entry) || entry == 0 ||
+            !r.ptr(entry + tf::ENTRY_ACTOR, &actor) || actor == 0 || !r.u64(actor + tf::ACTOR_FLAGS, &flags) ||
+            (flags & tf::ACTOR_ACTIVE) == 0 || (flags & tf::ACTOR_HIDDEN) != 0 ||
+            !r.ptr(actor + tf::ACTOR_UNIT, &unit) || unit == 0 || !r.u8(unit + tf::UNIT_TYPE, &type)) {
+            continue;
+        }
+        type &= 0x0F;
+        uintptr_t battle = 0;
+        uint32_t hp = 0;
+        if ((type != tf::UNIT_FOE && type != tf::UNIT_MIMIC && type != tf::UNIT_HUNT) ||
+            !r.u32(actor + sf::ACTOR_TARGET, &target) || target == 0 ||
+            !r.ptr(actor + sf::ACTOR_BATTLE, &battle) || battle == 0 || !r.u32(battle + sf::REC_HP, &hp) || hp == 0) {
+            continue;   // not hostile, aiming at nobody, or down (a fading foe keeps its last target)
+        }
+        for (uint32_t m = 0; m < s->member_count && m < SNAP_MEMBERS; ++m) {
+            hud_unit& row = s->members[m];
+            if ((row.flags & UNIT_ACTOR) != 0 && row.handle == target) {
+                row.flags |= UNIT_FOE_TARGETED;
+            }
+        }
+    }
 }
 
 void sample_targets(game_reader& r, const session_record& rec, hud_snapshot* s)
@@ -428,6 +471,7 @@ bool build(uint64_t now, hud_snapshot* s)
     sample_party(r, rec, s);
     sample_seats(r, rec.head.epoch, now, s);
     sample_targets(r, rec, s);
+    mark_foe_targets(r, s);
     uint32_t scale = 0;
     if (r.u32(r.global(sf::TICK_SCALE), &scale)) {
         s->tick_scale = scale;

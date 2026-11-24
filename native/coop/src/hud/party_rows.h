@@ -9,7 +9,7 @@
 //   * the timed statuses with the time left, with the native icons (partytop_4_c page 3, cell = status bit);
 //   * the action line extension: "Choosing..." while Player 1 has the battle menu open for the row and no guest window
 //     is open (the label sits where guest windows slide out: layout.h). Never the action's target: the target lines
-//     show who targets what (Marco, 2026-11-16);
+//     show who targets what;
 //   * every seat's party-target cursor on the row its target page points at (the native hand, in seat colour);
 //   * the low-HP glow: the native HP number drawn red and pulsing, through the game's own digit colour argument (two
 //     call rows, HD-02 and HD-03), not an overlay.

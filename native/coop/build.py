@@ -142,6 +142,8 @@ SOURCES += ['src/overlay/theme_builtin.cpp', 'src/overlay/theme_builtin_bold.cpp
 # and the Legacy script states (PUSH_HUD_STATES).
 SOURCES += ['src/overlay/hud_scene.cpp', 'src/overlay/hide.cpp', 'src/overlay/feed.cpp', 'src/overlay/states.cpp',
             'src/overlay/marquee.cpp']
+# The Status icons option: the vanilla set read from the game, Ivalice Legacy's improved set (ILSI).
+SOURCES += ['src/overlay/icons.cpp']
 MINHOOK_DIR = Path(os.environ.get('ILC_MINHOOK_DIR', str(HERE / 'build' / 'minhook')))
 MINHOOK_LOCK = 'third_party/minhook/minhook.lock.json'
 # Input service: SDL 2.32.10, static, built by third_party/sdl2/build_sdl2.py into SDL2_DIR (pinned in its lock).
@@ -188,6 +190,7 @@ TEST_SOURCES += ['testsupport/overlay_tests.cpp']
 TEST_SOURCES += ['testsupport/treasure_log_tests.cpp']
 TEST_SOURCES += ['testsupport/overlay_hud_tests.cpp']
 TEST_SOURCES += ['testsupport/theme_tests.cpp']
+TEST_SOURCES += ['testsupport/icons_tests.cpp']
 SCHEMA_TOOL = 'tools/bridge_schema.cpp'
 DEF_FILE = 'coop.def'
 CXXFLAGS = ['-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-fno-exceptions', '-fno-rtti',

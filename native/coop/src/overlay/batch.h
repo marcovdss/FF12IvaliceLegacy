@@ -5,10 +5,10 @@
 // hud/menus_draw.h). make_space() maps them onto the back buffer with one uniform scale, centred (letterboxed to
 // 16:9), the mapping the HUD layout already assumes; expand() turns a quad into six clip-space vertices in that space.
 //
-// Quads. Five modes, one shader (overlay.hlsl): SOLID (vertex colours: gradients and end fades), SDF (text and icons
+// Quads. Six modes, one shader (overlay.hlsl): SOLID (vertex colours: gradients and end fades), SDF (text and icons
 // from the font atlas, with core, edge, glow and shadow), GLASS (a rounded window body with a rim, computed per pixel:
 // no texture), GLASS_CHAMFER (GLASS with the top-left and bottom-right corners cut) and HATCH (SOLID with diagonal
-// stripes: the damage trail). SOLID and HATCH quads may be skewed (the top edge shifted right: slanted gauges). A GLASS
+// stripes: the damage trail) and SPRITE (a status icon from the icon set texture). SOLID and HATCH quads may be skewed (the top edge shifted right: slanted gauges). A GLASS
 // quad may be one horizontal band of a taller window (glass_band: a multi-stop gradient as stacked bands, each computing
 // the whole window's shape). Colours are packed r | g << 8 | b << 16 | a << 24 (straight alpha, the R8G8B8A8_UNORM
 // byte order); batch::alpha fades everything pushed while it is set (the HUD's own fade, a window's slide-in).
@@ -28,7 +28,7 @@ constexpr uint32_t QUAD_CAP = 6144;
 constexpr float AUTHOR_W = 1920.0f;
 constexpr float AUTHOR_H = 1080.0f;
 
-enum quad_mode : uint8_t { QM_SOLID = 0, QM_SDF = 1, QM_GLASS = 2, QM_GLASS_CHAMFER = 3, QM_HATCH = 4 };
+enum quad_mode : uint8_t { QM_SOLID = 0, QM_SDF = 1, QM_GLASS = 2, QM_GLASS_CHAMFER = 3, QM_HATCH = 4, QM_SPRITE = 5 };
 constexpr uint32_t GLASS_PACK_MAX = 31;   // shine and rim-bias steps packed into the vertex mode (E2)
 
 constexpr uint32_t rgba(uint32_t r, uint32_t g, uint32_t b, uint32_t a)
@@ -139,6 +139,10 @@ bool icon(batch& b, uint32_t name, float x, float y, float size, const text_styl
 // layer (E4). False when the index has no glyph.
 bool icon_layer(batch& b, uint32_t index, float x, float y, float size, float grow, uint32_t core_top,
                 uint32_t core_bottom, uint32_t edge, float edge_px, float glow_px);
+
+// A status icon cell from the icon set texture (QM_SPRITE, overlay/icons.h): the box with texture coordinates uv[4]
+// (u0, v0, u1, v1), tinted by `tint` (straight alpha; white = as drawn).
+bool sprite(batch& b, float x, float y, float w, float h, const float uv[4], uint32_t tint);
 
 // ---- the back buffer --------------------------------------------------------------------------------------------------
 struct space {

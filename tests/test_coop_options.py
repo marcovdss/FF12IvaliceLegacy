@@ -107,7 +107,10 @@ class SchemaTest(unittest.TestCase):
                 self.assertEqual((f[name]['min'], f[name]['max'], d[name]), (lo, hi, default))
         self.assertEqual(S.enums['town_view'], {'PLAYERS': 0, 'PARTY': 1})
         self.assertEqual(S.enums['wait_pause'], {'ALL': 0, 'ANY': 1})
-        self.assertEqual(S.size('ilc_settings'), 3572)
+        self.assertEqual(S.size('ilc_settings'), 3576)
+        self.assertEqual(S.enums['status_icons'], {'OURS': 0, 'VANILLA': 1, 'IMPROVED': 2})
+        self.assertEqual((f['hud_status_icons']['min'], f['hud_status_icons']['max'], d['hud_status_icons']), (0, 2, 2),
+                         'Status icons: Improved vanilla, shipped in the package')
         self.assertEqual(bytes(d['hud_theme']), bytes(32), 'the HUD theme: all zero = the built-in default')
 
     def test_dead_fields_are_gone_and_positions_hold(self):
@@ -117,7 +120,8 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual(S.json['structs']['ilc_settings']['fields'][2]['kind'], 'PAD', 'position 2 is reserved')
         self.assertEqual(names.index('subsystems_disarm'), 16, 'the override took the old mask\'s position')
         self.assertEqual(names[22:], ['shared_camera', 'guest_interactions', 'town_view', 'wait_pause', 'guest_pause',
-                                      'log_lines_compact', 'log_lines_expanded', 'log_fade_s', 'hud_theme'],
+                                      'log_lines_compact', 'log_lines_expanded', 'log_fade_s', 'hud_theme',
+                                      'hud_status_icons', 'reserved_icons'],
                          'appended at the end')
 
     def test_hud_element_bits(self):

@@ -10,7 +10,7 @@
 //
 // The pad focus gate (IN-06, with its IN-06a guard) belongs to the background setting now (focus/focus.h): while the
 // window is unfocused and the game keeps running, player 1's XInput pad keeps playing, and so does the substitution
-// host below (P1 fed from SDL, or a guest driving the native menus): it is fed as usual (Marco, 2026-11-16: no frozen
+// host below (P1 fed from SDL, or a guest driving the native menus): it is fed as usual (no frozen
 // controllers on alt-tab). The keyboard and the mouse stay foreground-only. The focus-loss event rewrite (IN-07)
 // was dropped: keeping the game running is that setting's own row. status() still reports whether IN-06 is hooked.
 //

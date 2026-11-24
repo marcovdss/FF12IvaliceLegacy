@@ -130,10 +130,12 @@ H.LINES = {
      {'pushOther', 10, f = 2}, {'party', 'bravery', h, f = 3}}}},
   -- 14 Hell Knight (Lancer + Mystic)
   {line = 'Hellfire',
-   {{'counter', 'struck'}, nil, 'A counter or a physical hit you take', 's', {{'strip', {'protect', 'haste'}}, {'hp', {5, 5, 5, 8}},
-     {'foe', 'immobilize', h, f = 2}, {'strip', {'bravery', 'faith'}, f = 3}},
-    text = {[3] = 'A counter or a physical hit you take Immobilizes the foe, strips its Protect, Haste, Bravery and Faith and heals you for 5% of max HP',
-            [4] = 'A counter or a physical hit you take Immobilizes the foe, strips its Protect, Haste, Bravery and Faith and heals you for 8% of max HP'}},
+   -- 0.5.10 (Marco, 2026-11-18, play): stage I is back on counters only. The 2026-11-17 "or a physical hit you
+   -- take" heal paid 5-8% of max HP on every blow taken (a 100-damage blow healed 300), so the sustain needed no
+   -- answer. Counters stay the trigger; the pole's Counterflow, its Counter Boost pair and the flow stacks are the
+   -- player's levers on how often it pays.
+   {'counter', nil, 'Each counter', 's', {{'strip', {'protect', 'haste'}}, {'hp', {5, 5, 5, 8}},
+     {'foe', 'immobilize', h, f = 2}, {'strip', {'bravery', 'faith'}, f = 3}}},
    {'hit', {'immobilized'}, 'Hits on an Immobilized foe', 'p', {{'drain', {5, 5, 5, 8}}, {'strip', {'shell'}, f = 2},
      {'foe', 'silence', h, f = 3}}},
    {'magick', {'immobilized'}, 'Spells on an Immobilized foe', 'p', {{'dmg', {20, 20, 20, 30}}, {'heal', 10, f = 2},
@@ -874,6 +876,24 @@ local function stageHas(stage, name)
 end
 H.stageHas = stageHas
 
+-- "Right after" memory (0.5.11). m.last (+ m.lastAt) keeps the plain kinds and the next event of any kind
+-- overwrites it, so "your first hit after a heal" is still the FIRST hit; afterHit, afterHeal and afterMagick
+-- read it. m.reaction keeps a guard or counter reaction on its own: the counter's own swing is a hit, and it
+-- used to erase the reaction before the spell arrived, so Omniscience III and Runeguard III never paid once
+-- counters paid only on real swings (0.1.34). The reaction is consumed by the first stage that pays on it, and
+-- every entry expires after H.REACTION_WINDOW: a heal from a minute ago no longer arms "first hit after a
+-- heal". Without a clock on the arm or on this event, the entry arms as it always did.
+H.REACTION_WINDOW = 10000000   -- 10 s: the mod's usual memory window (Cadence, guard fatigue, Broken)
+local function withinWindow(s, at)
+  if type(at) ~= 'number' or type(s.now) ~= 'number' then return true end
+  return s.now >= at and s.now - at <= H.REACTION_WINDOW
+end
+local function lastArmed(kind, s, m) return m.last == kind and withinWindow(s, m.lastAt) end
+local function reactionArmed(kind, s, m)
+  local r = m.reaction
+  return r ~= nil and r.kind == kind and r.used ~= true and withinWindow(s, r.at)
+end
+
 local function cond(name, s, m, ev)
   -- On guard, counter, struck and ally events the foe is the attacker: foe conditions read its statuses (B-1).
   local reaction = REACTION[ev]
@@ -951,13 +971,14 @@ local function cond(name, s, m, ev)
   elseif name == 'parryBlock' then
     local o = s.guardOutcome or s.outcome
     return o == 'parry' or o == 'block'
-  elseif name == 'afterCounter' then return m.last == 'counter'
+  elseif name == 'afterCounter' then return reactionArmed('counter', s, m)
   elseif name == 'spellTarget' then return s.targetId ~= nil and m.spellTarget == s.targetId
   elseif name == 'alternate3' then return s.switch3 == true
-  elseif name == 'afterHeal' then return m.last == 'heal'
-  elseif name == 'afterMagick' then return m.last == 'magick' or m.last == 'cast'
-  elseif name == 'afterHit' then return m.last == 'hit'
-  elseif name == 'afterGuard' then return m.last == 'guard' or (m.last == 'counter' and m.guardAlso == true)
+  elseif name == 'afterHeal' then return lastArmed('heal', s, m)
+  elseif name == 'afterMagick' then return lastArmed('magick', s, m) or lastArmed('cast', s, m)
+  elseif name == 'afterHit' then return lastArmed('hit', s, m)
+  elseif name == 'afterGuard' then
+    return reactionArmed('guard', s, m) or (reactionArmed('counter', s, m) and m.reaction.also == true)
   elseif name == 'firstHit' then return s.targetId ~= nil and not (m.first and m.first[s.targetId])
   elseif name == 'chain2' then return (m.count or 0) >= 2 and m.count % 2 == 0
   elseif name == 'chain3' then return (m.count or 0) >= 3 and m.count % 3 == 0
@@ -1332,6 +1353,8 @@ local function makeRule(line, parents)
         local latched = s.paid ~= nil and (evName == 'struck' or evName == 'counter')
         local held = latched and s.paid[k] == true
         if ok then
+          -- a stage that pays on a guard or counter reaction uses it up: "your first hit after a parry" pays once
+          if stageHas(stage, 'afterGuard') or stageHas(stage, 'afterCounter') then m.reaction = nil end
           if latched then s.paid[k] = true end
           -- hpOverflowRegen reads the stage's own `hp` effect (the heal that can overflow)
           s.stageHpPct = nil
@@ -1456,17 +1479,26 @@ local function makeRule(line, parents)
             m.target, m.count = nil, 0
           end
           if (m.imbue or 0) > 0 then m.imbue = m.imbue - 1 end
-          m.last = 'hit'
+          -- The counter's own swing (hook 165 tags it s.counterSwing) leaves the reaction it answers armed; the
+          -- stage that just paid on the swing consumed it above, so Sword Saint II still pays once. Any other
+          -- event breaks the chain exactly as the old overwrite did.
+          if not (s.counterSwing and (m.last == 'counter' or m.last == 'guard')) then
+            m.last, m.lastAt, m.reaction = 'hit', s.now, nil
+          end
         elseif ev == 'magick' then
-          m.last, m.imbue = 'magick', 3
+          m.last, m.lastAt, m.imbue, m.reaction = 'magick', s.now, 3, nil
           if s.targetId ~= nil then m.spellTarget = s.targetId end
-        elseif ev == 'cast' then m.last, m.imbue = 'cast', 3
-        elseif ev == 'heal' then m.last = 'heal'
+        elseif ev == 'cast' then m.last, m.lastAt, m.imbue, m.reaction = 'cast', s.now, 3, nil
+        elseif ev == 'heal' then m.last, m.lastAt, m.reaction = 'heal', s.now, nil
         elseif ev == 'guard' then
           if s.outcome == 'counter' then
             -- a counter that rode on a parry or block is also "a parry or block" for afterGuard
             m.last, m.guardAlso = 'counter', s.guardOutcome == 'parry' or s.guardOutcome == 'block'
-          elseif s.outcome == 'parry' or s.outcome == 'block' then m.last, m.guardAlso = 'guard', nil end
+            m.reaction = {kind = 'counter', also = m.guardAlso, at = s.now}
+          elseif s.outcome == 'parry' or s.outcome == 'block' then
+            m.last, m.guardAlso = 'guard', nil
+            m.reaction = {kind = 'guard', also = true, at = s.now}
+          end
         end
       end
     end

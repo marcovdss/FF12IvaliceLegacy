@@ -151,9 +151,11 @@ local function snapshot(stage, ev, fx)
 end
 
 local function prime(id, stage, ev, t)
-  local clock = 0
+  -- 0.5.11: "right after" memories expire after 10 s, so the primes run just before the stage's own event
+  -- (t.now), 1 s apart: every prime its own cast, all of them inside the window.
+  local clock = (t.now or 9000000000) - 5000000
   local function play(e, extra)
-    clock = clock + 1000000000
+    clock = clock + 1000000
     local s = S(id, {targetId=t.targetId, element=1, foe=true, target=900, healAmount=300, overflow=0, attacker=901,
                      outcome=e == 'guard' and 'parry' or nil, now=clock})
     if e == 'heal' then s.foe, s.target = false, 200 end

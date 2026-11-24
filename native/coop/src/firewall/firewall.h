@@ -168,6 +168,7 @@ struct beat_inputs {
     uint8_t prompt_state;     // P1's world prompt state (0 none; a live foe reads 0)
     uint8_t driver;           // a guest (session seat 1..) drives a native dialog or shop, 0 none
     uint8_t kbm_seat;         // settings: 0 none, 1 = P1, 2.. guests
+    uint8_t prompt_foe;       // the prompt read this beat named a live foe (prompt_state then reads 0)
     uint32_t iso_flags;       // the isolation record's flags (0 = none published)
     uint8_t p1_slot;          // from the isolation record, 0xFF none
     uint8_t guest_devices;    // bit s: seat s+1 has a configured guest device or the keyboard

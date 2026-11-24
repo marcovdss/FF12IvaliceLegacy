@@ -1,5 +1,5 @@
-// Ivalice Legacy co-op overlay: the carousel for text wider than its column (Marco, 2026-11-16: "the text moves from
-// one side to the other so the full name is readable").
+// Ivalice Legacy co-op overlay: the carousel for text wider than its column (the text moves from one side to the other
+// so the full name is readable).
 //
 // A text that fits its column is drawn as it is and never moves. A wider one is clipped to the column (batch::clip, so
 // it never draws under the value column or outside the window) with a soft fade at each clipped edge, no "...":

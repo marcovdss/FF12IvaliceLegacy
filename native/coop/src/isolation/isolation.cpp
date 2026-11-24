@@ -319,7 +319,7 @@ bool write_substitute(uint64_t dev, const iso_record& r, bool xinput, uint32_t s
 }
 
 // The host's write for this visit. While the game keeps running in the background (focus.h) the host keeps its pad,
-// like player 1's own XInput pad there (Marco, 2026-11-16: no frozen controllers on alt-tab): P1 fed from SDL, or a
+// like player 1's own XInput pad there (no frozen controllers on alt-tab): P1 fed from SDL, or a
 // guest driving the native menus, keeps playing. Pads only: the keyboard and the mouse stay foreground-only.
 void feed_host(uint64_t dev, const iso_record& r, uint32_t cls, uint32_t seat)
 {

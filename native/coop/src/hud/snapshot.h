@@ -61,6 +61,7 @@ enum unit_flag : uint8_t {
     UNIT_LEADER = 0x04,        // the native leader
     UNIT_ANTI_LIBRA = 0x08,    // the Anti-Libra augment is set on the record (raw: Target Info applies the rule)
     UNIT_PARTY = 0x10,         // an active party member (a target that is an ally carries it too)
+    UNIT_FOE_TARGETED = 0x20,  // party rows: an active hostile unit (any foe, not only the party's targets) aims here
 };
 
 struct hud_unit {

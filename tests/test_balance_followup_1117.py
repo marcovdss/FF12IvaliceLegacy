@@ -1,11 +1,12 @@
-"""Balance follow-up of 2026-11-17 (Marco: "Go with recomendations"), proposal balance-followup-20261117.
+"""Balance follow-up of 2026-11-17 (the recommended options), proposal balance-followup-20261117.
 
 No game is needed for the rule tests: they load prototypes/proficiency.lua and prototypes/hybrid_proficiency.lua under
 Lupa. The tip tests read patches/proficiency_tip.json and patches/families_tip.json, and rebuild them from the clean
 archive when IVALICE_LEGACY_GAME is set.
 
 Covered:
-  1. Hell Knight (Hellfire) stage I also hears a physical hit the character takes; a foe's multi-hit attack is one blow.
+  1. Hell Knight (Hellfire) stage I hears counters only again (after play, 2026-11-18: the 2026-11-17
+     hit-taken heal was unbounded sustain); a foe's multi-hit attack is one blow for struck and counter stages.
   2. Arithmetician (Entropy): stages I and II swapped (Slow at ranks 1-4, the Stop chance from rank 5).
   3. Engineer (Field Kit) stage I: any ailment you land, no Staggered gate, heal 10/10/10/15, push from level 2, cure from 3.
   4. Leech: a drain against a foe known to have 0 MP heals the drainer's HP (weapon hit capped at 2 percent of max HP).
@@ -15,7 +16,10 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # test_clan_primer is imported by name below
 
 try:
     from lupa.lua55 import LuaRuntime
@@ -71,70 +75,93 @@ class BalanceFollowupRulesTest(unittest.TestCase):
 
     # ---------- 1. Hellfire stage I ----------
 
-    def test_hellfire_stage_one_hears_a_counter_and_a_physical_hit_taken(self):
+    def test_hellfire_stage_one_hears_a_counter_again(self):
         self.lua.execute(r'''
           local st = stageOf('Hellfire', 1)
-          assert(type(st[1]) == 'table' and H.hears(st[1], 'counter') and H.hears(st[1], 'struck'), 'counter and struck')
-          assert(st[3] == 'A counter or a physical hit you take')
+          assert(st[1] == 'counter' and st[3] == 'Each counter', 'counters only')
           local hk = jobOf('Hellfire')
-          assert(P.rules[hk].struck and P.rules[hk].guard, 'the rule listens to the struck hook and the counter roll')
-          local foe = {attacker=901, attackerStatus={protect=true, haste=true}, attackerMp=50}
-          -- a physical hit you take: strips the attacker's Protect and Haste and heals 5% of max HP at rank 1
-          local a = P.decide('struck', S(hk, foe), 1)
-          assert(others(a, 'remove', 901, P.STATUS.protect) == 1 and others(a, 'remove', 901, P.STATUS.haste) == 1)
-          assert(other(a, 'hp', 100).amount == 50, 'heals 5% of 1000')
-          -- a counter swing pays the same
-          P.reset()
+          assert(P.rules[hk].guard and not P.rules[hk].struck, 'the rule hears the counter roll, not the struck hook')
+          -- a counter swing strips the attacker's Protect and Haste and heals 5% of max HP at rank 1
           local c = P.decide('guard', S(hk, {outcome='counter', guardOutcome='parry', attacker=901,
                                              attackerStatus={protect=true, haste=true}}), 1)
-          assert(others(c, 'remove', 901, P.STATUS.protect) == 1 and other(c, 'hp', 100).amount == 50)
+          assert(others(c, 'remove', 901, P.STATUS.protect) == 1 and others(c, 'remove', 901, P.STATUS.haste) == 1)
+          assert(other(c, 'hp', 100).amount == 50, 'heals 5% of 1000')
           -- level 4: 8%, Immobilize, Bravery and Faith stripped
           P.reset()
-          local d = P.decide('struck', S(hk, {attacker=901, attackerMp=0,
-                                              attackerStatus={protect=true, haste=true, bravery=true, faith=true}}), 4)
+          local d = P.decide('guard', S(hk, {outcome='counter', attacker=901,
+                                             attackerStatus={protect=true, haste=true, bravery=true, faith=true}}), 4)
           assert(other(d, 'hp', 100).amount == 80, '8% of 1000')
           assert(others(d, 'add', 901, P.STATUS.immobilize) == 1)
           assert(others(d, 'remove', 901, P.STATUS.bravery) == 1 and others(d, 'remove', 901, P.STATUS.faith) == 1)
-          -- controls: a plain parry, a dodge and a counter roll with no swing are not heard
+          -- the play revert (2026-11-18): a physical hit you take pays nothing, at any level
+          P.reset()
+          assert(P.decide('struck', S(hk, {attacker=901, attackerStatus={protect=true, haste=true}, attackerMp=50}), 4) == nil)
+          -- controls: a plain parry and a dodge are not a counter
           P.reset()
           assert(P.decide('guard', S(hk, {outcome='parry', attacker=901, attackerStatus={protect=true}}), 1) == nil)
           assert(P.decide('guard', S(hk, {outcome='dodge', attacker=901, attackerStatus={protect=true}}), 1) == nil)
           -- no Hellfire without the stage unlocked
-          assert(P.decide('struck', S(hk, foe), 0) == nil)
+          assert(P.decide('guard', S(hk, {outcome='counter', guardOutcome='parry', attacker=901,
+                                          attackerStatus={protect=true}}), 0) == nil)
         ''')
 
-    def test_a_foes_multi_hit_attack_is_one_blow_for_the_struck_reward(self):
+    def test_no_struck_stage_heals_a_share_of_max_hp(self):
+        # 2026-11-18, after play: Hellfire I healed 5-8% of max HP on every blow taken - sustain with no answer.
+        # The revert put it back on counters. This bans the DIRECT max-HP ops (hp, allyHp) from the struck stages;
+        # it is not a blanket ban on max-HP sustain there: the approved Leech fallback (drainFoe against a foe the
+        # party has dried out, Umbra I and Last Stand I) still pays a share of max HP, and stays - it is earned.
+        self.lua.execute(r'''
+          local bad = {}
+          for _, line in ipairs(H.LINES) do
+            for k = 1, 3 do
+              local st = line[k]
+              if H.hears(st[1], 'struck') then
+                for _, fx in ipairs(st[5]) do
+                  if fx[1] == 'hp' or fx[1] == 'allyHp' then bad[#bad + 1] = line.line .. ' ' .. k .. ' ' .. fx[1] end
+                end
+              end
+            end
+          end
+          assert(#bad == 0, table.concat(bad, ', '))
+        ''')
+
+    def test_a_foes_multi_hit_attack_is_one_blow_for_the_counter_reward(self):
         self.lua.execute(r'''
           local hk = jobOf('Hellfire')
-          local function blow(foe, action, now)
-            return P.decide('struck', S(hk, {attacker=foe, attackerStatus={protect=true}, attackerMp=50, action=action, now=now}), 1)
+          local function swing(action, now)
+            return P.decide('guard', S(hk, {outcome='counter', guardOutcome='parry', attacker=901,
+                attackerStatus={protect=true}, action=action, now=now}), 1)
           end
-          -- a three-hit attack: the hits reach the hook 0.2 s apart; the heal comes once, the strip with every hit
+          -- a three-hit attack answered on each hit: the heal comes once, the strip with every swing
           local pays, strips = 0, 0
           for i = 0, 2 do
-            local a = blow(901, 7, T0 + i * 200000)
+            local a = swing(7, T0 + i * 200000)
             pays = pays + others(a, 'hp', 100)
             strips = strips + others(a, 'remove', 901, P.STATUS.protect)
           end
           assert(pays == 1, 'one heal for a three-hit attack, got ' .. pays)
           assert(strips == 3, 'the strip is not a per-action reward')
           -- the same foe\'s next action (another action id) pays again, and so does a later one past the window
-          assert(others(blow(901, 8, T0 + 600000), 'hp', 100) == 1, 'another action id')
-          assert(others(blow(901, 8, T0 + 600000 + H.ACTION_WINDOW + 1), 'hp', 100) == 1, 'past the action window')
-          -- another foe's attack with the same action id is its own blow
-          assert(others(blow(902, 8, T0 + 600000 + H.ACTION_WINDOW + 1), 'hp', 100) == 1, 'another foe')
-          -- every call within the window of the call before belongs to the action: a long combo stays one blow
+          assert(others(swing(8, T0 + 600000), 'hp', 100) == 1, 'another action id')
+          assert(others(swing(8, T0 + 600000 + H.ACTION_WINDOW + 1), 'hp', 100) == 1, 'past the action window')
+          -- another foe's swing with the same action id is its own blow
+          P.reset()
+          local s2 = S(hk, {outcome='counter', guardOutcome='parry', attacker=902, attackerStatus={protect=true},
+              action=8, now=T0 + 600000 + H.ACTION_WINDOW + 1})
+          assert(others(P.decide('guard', s2, 1), 'hp', 100) == 1, 'another foe')
+          -- every call within the window of the call before belongs to the action: a long action stays one blow
           P.reset()
           local total = 0
-          for i = 0, 5 do total = total + others(blow(901, 9, T0 + i * 800000), 'hp', 100) end
-          assert(total == 1, 'six hits 0.8 s apart are still one action, got ' .. total)
-          -- control: without a clock or an action id (older callers) every hit counts, as before
+          for i = 0, 5 do total = total + others(swing(9, T0 + i * 800000), 'hp', 100) end
+          assert(total == 1, 'six swings 0.8 s apart are still one action, got ' .. total)
+          -- control: without a clock or an action id (older callers) every swing counts, as before
           P.reset()
           local plain = 0
           for i = 1, 3 do
-            plain = plain + others(P.decide('struck', S(hk, {attacker=901, attackerStatus={protect=true}, attackerMp=50}), 1), 'hp', 100)
+            plain = plain + others(P.decide('guard', S(hk, {outcome='counter', guardOutcome='parry', attacker=901,
+                attackerStatus={protect=true}}), 1), 'hp', 100)
           end
-          assert(plain == 3, 'no clock: every hit pays')
+          assert(plain == 3, 'no clock: every swing pays')
         ''')
 
     def test_the_runtime_passes_the_clock_and_action_to_the_struck_stage(self):
@@ -409,50 +436,52 @@ class BalanceFollowupRulesTest(unittest.TestCase):
     def test_the_action_id_tells_one_foe_repeating_an_action_apart(self):
         self.lua.execute(r'''
           local hk = jobOf('Hellfire')
-          local function blow(id, now)
-            return P.decide('struck', S(hk, {attacker=901, attackerStatus={protect=true}, attackerMp=50, action=7, actionId=id,
-                now=now}), 1)
+          local function swing(id, now)
+            return P.decide('guard', S(hk, {outcome='counter', guardOutcome='parry', attacker=901, attackerStatus={protect=true},
+                action=7, actionId=id, now=now}), 1)
           end
           -- the same foe, the same action id, 0.1 s apart, but distinct acting records: three blows, each pays once
           local pays = 0
-          pays = pays + others(blow(11, T0), 'hp', 100)
-          pays = pays + others(blow(11, T0 + 100000), 'hp', 100)
-          pays = pays + others(blow(12, T0 + 300000), 'hp', 100)
-          pays = pays + others(blow(12, T0 + 400000), 'hp', 100)
-          pays = pays + others(blow(13, T0 + 500000), 'hp', 100)
+          pays = pays + others(swing(11, T0), 'hp', 100)
+          pays = pays + others(swing(11, T0 + 100000), 'hp', 100)
+          pays = pays + others(swing(12, T0 + 300000), 'hp', 100)
+          pays = pays + others(swing(12, T0 + 400000), 'hp', 100)
+          pays = pays + others(swing(13, T0 + 500000), 'hp', 100)
           assert(pays == 3, 'three actions pay three times, got ' .. pays)
           -- a long action is one blow however long it takes (the record is the identity; the window re-arms with each hit)
           P.reset()
           local total = 0
-          for i = 0, 4 do total = total + others(blow(21, T0 + i * 800000), 'hp', 100) end
+          for i = 0, 4 do total = total + others(swing(21, T0 + i * 800000), 'hp', 100) end
           assert(total == 1, 'one record, one payout, got ' .. total)
           -- the same id seen again after the action window (from the hit before) starts a new action
-          assert(others(blow(21, T0 + 4 * 800000 + H.ACTION_WINDOW + 1), 'hp', 100) == 1, 'a stale id expires')
-          assert(others(blow(21, T0 + 4 * 800000 + H.ACTION_WINDOW + 2), 'hp', 100) == 0, 'and holds the new action again')
+          assert(others(swing(21, T0 + 4 * 800000 + H.ACTION_WINDOW + 1), 'hp', 100) == 1, 'a stale id expires')
+          assert(others(swing(21, T0 + 4 * 800000 + H.ACTION_WINDOW + 2), 'hp', 100) == 0, 'and holds the new action again')
           -- another foe with the same record id is not the same action
-          assert(others(P.decide('struck', S(hk, {attacker=902, attackerStatus={}, attackerMp=50, action=7, actionId=21,
-              now=T0 + 20000000}), 1), 'hp', 100) == 1)
+          P.reset()
+          local s = S(hk, {outcome='counter', guardOutcome='parry', attacker=902, attackerStatus={protect=true},
+              action=7, actionId=21, now=T0 + 20000000})
+          assert(others(P.decide('guard', s, 1), 'hp', 100) == 1)
         ''')
 
-    def test_a_counter_and_a_hit_of_one_foe_action_pay_hellfire_once(self):
+    def test_a_counter_and_a_hit_of_one_foe_action_pay_once_per_stage(self):
         self.lua.execute(r'''
-          local hk = jobOf('Hellfire')
+          local dk = jobOf('Abyss')   -- I: each counter (Lure, HP from L2); III: being struck (Quick)
           local function counter(id, now)
-            return P.decide('guard', S(hk, {outcome='counter', guardOutcome='parry', attacker=901, attackerStatus={protect=true},
-                action=7, actionId=id, now=now or T0}), 1)
+            return P.decide('guard', S(dk, {outcome='counter', guardOutcome='parry', attacker=901, attackerStatus={},
+                action=7, actionId=id, now=now or T0}), 9)
           end
           local function struck(id)
-            return P.decide('struck', S(hk, {attacker=901, attackerStatus={protect=true}, attackerMp=50, action=7, actionId=id,
-                now=T0 + 100000}), 1)
+            return P.decide('struck', S(dk, {attacker=901, attackerStatus={}, attackerMp=50,
+                action=7, actionId=id, now=T0 + 100000}), 9)
           end
-          -- the parried hit is countered and paid; the next hit of the same action lands and pays no second heal
+          -- stage I pays its HP on the counter; the same action's later hit pays stage III, not stage I again
           local c, s = counter(31), struck(31)
-          assert(others(c, 'hp', 100) == 1 and others(s, 'hp', 100) == 0, 'counter then struck: one heal')
-          assert(others(s, 'remove', 901, P.STATUS.protect) == 1, 'the strip is per hit')
+          assert(others(c, 'hp', 100) == 1 and others(s, 'hp', 100) == 0, 'counter then struck: one stage-I payout')
+          assert(s.casterCharge, 'stage III pays on the struck hit')
           -- the other way round
           P.reset()
           s, c = struck(32), counter(32, T0 + 200000)
-          assert(others(s, 'hp', 100) == 1 and others(c, 'hp', 100) == 0, 'struck then counter: one heal')
+          assert(others(s, 'hp', 100) == 0 and others(c, 'hp', 100) == 1, 'struck then counter')
           -- the next action pays again
           assert(others(counter(33), 'hp', 100) == 1)
         ''')
@@ -529,17 +558,17 @@ class BalanceFollowupRulesTest(unittest.TestCase):
 
     def test_hellfire_texts(self):
         self.assertEqual(self.gear('Hellfire', 1, 1),
-                         "A counter or a physical hit you take strips the foe's Protect\n"
-                         "and Haste and heals you for 5% of max HP")
+                         "Each counter strips the foe's Protect and Haste\n"
+                         "and heals you for 5% of max HP")
         self.assertEqual(self.gear('Hellfire', 1, 2),
-                         "A counter or a physical hit you take strips the foe's Protect\n"
-                         "and Haste, heals you for 5% of max HP and inflicts Immobilize on it")
+                         "Each counter strips the foe's Protect and Haste,\n"
+                         "heals you for 5% of max HP and inflicts Immobilize on it at half duration")
         self.assertEqual(self.gear('Hellfire', 1, 3),
-                         'A counter or a physical hit you take Immobilizes the foe,\n'
-                         'strips its Protect, Haste, Bravery and Faith and heals you for 5% of max HP')
+                         "Each counter strips the foe's Protect, Haste, Bravery\n"
+                         "and Faith, heals you for 5% of max HP and inflicts Immobilize on it")
         self.assertEqual(self.gear('Hellfire', 1, 4),
-                         'A counter or a physical hit you take Immobilizes the foe,\n'
-                         'strips its Protect, Haste, Bravery and Faith and heals you for 8% of max HP')
+                         "Each counter strips the foe's Protect, Haste, Bravery\n"
+                         "and Faith, heals you for 8% of max HP and inflicts Immobilize on it")
 
     def test_entropy_and_field_kit_texts(self):
         self.assertEqual(self.gear('Entropy', 1, 1), 'Repeating an element inflicts Slow at half duration')
@@ -586,7 +615,7 @@ class BalanceFollowupRulesTest(unittest.TestCase):
         self.assertEqual(dupes, 0, 'two stages share a trigger and a first effect')
 
     def test_the_proficiency_version_moved(self):
-        self.assertEqual(self.lua.eval('P.version'), '0.5.9')
+        self.assertEqual(self.lua.eval('P.version'), '0.5.11')
 
 
 class ClanPrimerLeechTest(unittest.TestCase):

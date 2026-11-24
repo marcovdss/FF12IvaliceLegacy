@@ -254,7 +254,7 @@ class HandlerTest(unittest.TestCase):
                          'the second waits while the first holds the sound slot, or is queued')
 
     def test_at_most_two_chest_sounds_wait(self):
-        """Review 16: a burst of chests queues at most two sounds (never a long tail)."""
+        """A burst of chests queues at most two sounds (never a long tail)."""
         for _ in range(5):
             self.assertEqual(self.begin()[0], RESUME)
         self.assertEqual(self.d.ILCT_TlSoundDue(), 2)

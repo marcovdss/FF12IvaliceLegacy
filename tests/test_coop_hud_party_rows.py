@@ -640,7 +640,7 @@ class PassTest(unittest.TestCase):
         f = self.draw(party_snapshot(units))
         a = self.anchor(REDUCED, 0, 3)
         lines = [c for c in cmds(f) if c[0] == 'text' and len(c[1]) > 2]
-        # Marco, 2026-11-16: the action line names the action only, never its target (the target lines show it).
+        # The action line names the action only, never its target (the target lines show it).
         self.assertEqual([(c[1], c[2], c[3], c[5]) for c in lines], [], 'no target name, ally or foe')
         del a
         # not performing (idle actor, stale target): nothing

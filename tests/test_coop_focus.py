@@ -238,7 +238,7 @@ class HandlerTest(unittest.TestCase):
         return frame
 
     def test_in06_takes_the_focused_path_while_unfocused(self):
-        """Marco, 2026-11-16 (no frozen pads on alt-tab): unfocused with the setting on, the update takes the game's
+        """No frozen pads on alt-tab: unfocused with the setting on, the update takes the game's
         own focused path (the branch not taken), so the real state XInput returned is interpreted; nothing is written."""
         self.f.twin.poke(FOCUS_FLAG, b'\0')
         for zf, keep, acts in ((0x40, 1, False), (0, 0, False), (0, 1, True)):
@@ -595,7 +595,7 @@ class FocusEmulationTest(unittest.TestCase):
 @unittest.skipUnless(NATIVE and GAME, 'requires the pinned MSYS2 g++ and IVALICE_LEGACY_GAME (exe read-only)')
 class BackgroundHostTest(unittest.TestCase):
     """The substitution host (P1 on SDL, or a guest driving the native menus) keeps playing while the setting is on and
-    another window has the foreground (Marco, 2026-11-16: no frozen pads on alt-tab); a tap made meanwhile reaches the
+    another window has the foreground (no frozen pads on alt-tab); a tap made meanwhile reaches the
     game then and is never replayed later."""
     A = 1  # ilc_pad_bit(ILC_PAD_A): edge bit 0
     ISO_DRIVER = 0x80

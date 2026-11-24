@@ -52,7 +52,8 @@ constexpr uint32_t LIC_TYPE = 0x05;
 constexpr uint32_t LIC_ACTIONS = 0x08;
 constexpr uint32_t LIC_ROW_MIN = 0x18;
 constexpr uint8_t LIC_TYPE_QUICKENING = 19;
-// Item row: +0 sort key, +7 the action the item uses, +8 u16 the action whose name and help it shows.
+// Item row: +0 sort key, +7 the action the item uses, +8 u16 the item's name text link (group << 11 | entry; equal to
+// that action's own name ref, so the row is named by +7 — never read +8 as an action id).
 // Magick and technick rows: +2 action, +6 sort key.
 // Party-member row (index = party id 0..0x27): ten u16 content ids at +0x58. For the story guests the game checks
 // (0x3060E0) these are the only actions they may use; for everybody else the list is a starting gift, not a menu.

@@ -46,6 +46,7 @@ TREE = [
         ('hudStatus', 'statusButton'),
         ('hudPreset', 'carousel'),
         ('hudTheme', 'statusButton'),
+        ('hudStatusIcons', 'carousel'),
         ('hudElements', 'submenu', [('hud_partyTimers', 'toggle'), ('hud_guestCursors', 'toggle'),
                                     ('hud_seatLines', 'toggle'), ('hud_seatDiamonds', 'toggle'),
                                     ('hud_battleLog', 'toggle'), ('hud_targetInfo', 'toggle')]),
@@ -83,6 +84,7 @@ VALUE_ROWS = {
     'waitPause': ('Wait mode pauses', ['Only when all are in a menu', 'When any player is in a menu'], 0),
     'guestPause': ('Guests may pause', ['No', 'Yes'], 1),
     'hudPreset': ('Battle HUD', ['Off', 'Light', 'Standard', 'Full', 'Custom'], 2),
+    'hudStatusIcons': ('Status icons', ['Our icons', 'Vanilla', 'Improved vanilla'], 2),
     'hud_partyTimers': ('Party timers', ['Off', 'On'], 0),
     'hud_guestCursors': ('Guest cursors', ['Off', 'On'], 1),
     'hud_seatLines': ('Target lines', ['Off', 'On'], 1),
@@ -136,10 +138,10 @@ class TreeTest(unittest.TestCase):
 
         first_level = (leaves(tree) + leaves(top['players'][2]) + leaves(top['play'][2]) + leaves(top['hud'][2]) +
                        [x for r in top['players'][2] if r[1] == 'submenu' for x in leaves(r[2])])
-        self.assertEqual(len(first_level), 2 + 1 + 1 + 11 + 5 + 4 + 3, 'status, co-op, the hidden settings warning; keyboard; P1 two rows and 3 x 3 player rows; 5 rules; 4 HUD rows (status, preset, theme, colours); 3 guest checks')
+        self.assertEqual(len(first_level), 2 + 1 + 1 + 11 + 5 + 5 + 3, 'status, co-op, the hidden settings warning; keyboard; P1 two rows and 3 x 3 player rows; 5 rules; 5 HUD rows (status, preset, theme, status icons, colours); 3 guest checks')
         player_facing = [r for r in walk([x for x in tree if x[0] not in ('controls', 'advanced')])
                          if r[1] not in ('submenu', 'button')]
-        self.assertEqual(len(player_facing), 2 + 1 + 1 + 11 + 5 + 4 + 6 + 6 + 3 + 3,
+        self.assertEqual(len(player_facing), 2 + 1 + 1 + 11 + 5 + 5 + 6 + 6 + 3 + 3,
                          'with the Elements and Battle log pages and the Safety page (three status rows, no button)')
         for page_id in ('players', 'play', 'hud', 'controls', 'safety', 'advanced'):
             for r in walk(top[page_id][2]):

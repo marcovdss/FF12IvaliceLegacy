@@ -455,7 +455,8 @@ class PageTest(unittest.TestCase):
 
     def test_every_row(self):
         env = self.env
-        self.assertEqual(env.sub_ids('hud'), ['hudStatus', 'hudPreset', 'hudTheme', 'hudElements', 'hudLog', 'colourMode'])
+        self.assertEqual(env.sub_ids('hud'), ['hudStatus', 'hudPreset', 'hudTheme', 'hudStatusIcons', 'hudElements', 'hudLog',
+                                               'colourMode'])
         self.assertEqual(env.sub_ids('hudElements'), ['hud_partyTimers', 'hud_guestCursors', 'hud_seatLines',
                                                       'hud_seatDiamonds', 'hud_battleLog', 'hud_targetInfo'])
         self.assertEqual(env.sub_ids('hudLog'), ['hudLogCompact', 'hudLogExpanded', 'hudLogFade', 'hudLogExpand',

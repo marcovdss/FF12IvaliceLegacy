@@ -14,8 +14,8 @@
 //      0x2001 on the record's actor, the result word's effect released when it is a real handle (not 0 or -1), then
 //      -1.
 //
-// Ivalice Together (Marco, 2026-11-16: "taking chests would not pause the game, it would just move the reward to the
-// log ... seamless is the keyword") changed two things, ported here in our own code:
+// Ivalice Together (chests never pause the game; the reward goes to the log) changed two things, ported here in our
+// own code:
 //   * TL-01 (detour on the 6-byte store): the notice's presentation mode is 1, the game's own combat-log
 //     presentation, instead of 0x10000 (modal): no pause, the reward is a log line;
 //   * TL-02 (call row on the begin call): the record is written as 0x328640 would ({1, actor, chest, data}) with

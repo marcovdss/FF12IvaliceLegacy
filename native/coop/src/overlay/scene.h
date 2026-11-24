@@ -3,10 +3,10 @@
 //  * test_card (Developer options): a small labelled glass card and a line of text in each corner of the
 //    1920x1080 authoring space, tick marks along the screen edges every 160 / 90 units, the icon set in the seat
 //    colours and a line with the frame time, the overlay's own cost and the back buffer. It proves the layer is drawn,
-//    where the authoring space lands on Marco's screen (pillarbox or not) and how the baked font and glass look.
+//    where the authoring space lands on the player's screen (pillarbox or not) and how the baked font and glass look.
 //  * seat_windows: every seat's open command window, target page or character selector from the published menu view
 //    (hud/menus_draw.h), one uniform window per seat in that seat's fixed slot along the bottom of the screen, P1
-//    leftmost (Marco, 2026-11-16, on the HUD mockup: "P1 command menu is too big. make it uniform."). A closed menu
+//    leftmost (P1's window is the same size as the guests'). A closed menu
 //    leaves its slot empty: no window moves or resizes with who opened it. Player 1's window is drawn only when the
 //    caller says P1's menu is ours (P1 not on the game's own frontends); otherwise a P1 window in the view is reported
 //    left out (the frontend then gives P1's buttons back at once).

@@ -133,7 +133,7 @@ struct policy {
 
 contract derive(const policy_inputs& in);
 
-// Player 1's world prompt (bug 3, 0.1.60): while P1's co-op menu is closed and a non-foe prompt is highlighted
+// Player 1's world prompt: while P1's co-op menu is closed and a non-foe prompt is highlighted
 // (firewall p1_prompt_ready, with its PROMPT_GRACE_MS), P1's real CONFIRM is left unmasked so the game sees A exactly
 // as it sees the keyboard's Enter/Space; the frontend then never opens P1's menu on that press. A Quickening link a
 // guest presses keeps CONFIRM withheld (quickening_confirm).

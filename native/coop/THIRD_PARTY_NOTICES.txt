@@ -167,4 +167,6 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 The co-op overlay's fonts and art (the HUD themes compiled in: src/overlay/themes/) are Ivalice Legacy's own,
-drawn for this mod; they ship under the mod's licence and need no notice here.
+drawn for this mod; they ship under the mod's licence and need no notice here. So are the "Improved vanilla" status
+icons (x64/scripts/config/IvaliceLegacy/icons/improved-vanilla/status-icons.atlas): Ivalice Legacy's own drawings in
+the vanilla style, no game art. The "Vanilla" choice reads the game's own icons from the player's install at run time.

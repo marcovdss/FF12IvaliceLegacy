@@ -174,7 +174,7 @@ int32_t fp01(patch::ctx* c, uint32_t epoch)
 // filled the state on the update's frame. Stock, the unfocused branch (0x7A2410) only clears the focus flag and returns,
 // so the last interpreted pad stays latched. With the setting on, an unfocused update takes the focused path instead
 // (the branch not taken: 0x7A223C sets the focus flag and interprets the real packet), so player 1's pad keeps playing
-// while another window has the foreground (Marco, 2026-11-16: no frozen controllers on alt-tab).
+// while another window has the foreground (no frozen controllers on alt-tab).
 int32_t in06(patch::ctx* c, uint32_t epoch)
 {
     (void)epoch;

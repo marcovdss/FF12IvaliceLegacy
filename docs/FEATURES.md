@@ -1,7 +1,7 @@
 # Ivalice Legacy: feature guide
 
-Everything Ivalice Legacy changes as of **0.1.23**, system by system. The [homepage](../README.md) has the short
-version, requirements and installation.
+Everything Ivalice Legacy changes, system by system; entries name the version that brought them. The
+[homepage](../README.md) has the short version, requirements and installation.
 
 Each section ends with its **play state**: *played* means it has been seen working in a real campaign, *offline*
 means it is built and covered by tests but not yet confirmed in play.
@@ -307,7 +307,7 @@ new item.
   that foe within the last 5 seconds, so an elemental archer or gunner opens the element and the Black Mage bursts it.
 - **Magebreaker reads low MP.** Unmake I and III now read "a foe with a quarter of its MP or less" instead of "no MP
   left", which a boss never reaches. Mana Leech's Silence on a foe drained to 0 is unchanged.
-- **Leech (2026-11-17, Proficiency 0.5.9).** Every MP drain against a foe already known to have 0 MP heals the drainer's HP
+- **Leech (2026-11-17, Proficiency 0.5.10).** Every MP drain against a foe already known to have 0 MP heals the drainer's HP
   instead, at the same share, and the MP economy does not change. It covers the base Green Mage's Mana Leech and every
   hybrid `drain` (the damage share: Foresight I, Hellfire II, Dirty Trick II, Prophecy I, Leech I, Quarry I, Malediction I,
   Ansatsu I, Transmute I and the later levels that carry one) and `drainFoe` (a counter or a hit taken takes a share of
@@ -316,20 +316,35 @@ new item.
   leeches at most 2% of your max HP, like the 2% MP cap; a spell has no cap, and a counter or a hit taken pays its share of
   your max HP. A foe counts as dry only with a real pool (max MP above 0) and 0 MP left; an unknown MP pays nothing, a combo follow-up pays nothing, and the Silence on a foe drained to
   0 needs MP to drain. The Clan Primer's Proficiency tip defines the word once.
-- **A counter line hears a hit taken (Hell Knight, 2026-11-17).** Hellfire I now triggers on "a counter or a physical hit
-  you take". A foe's multi-hit attack is one blow, for every struck and counter stage: a stage that pays its per-action rewards
-  (HP, MP, statuses to you or allies, the counter drain) pays them on the first hit of the foe action on which its
-  conditions held, and later hits of that action pay only the per-hit effects (strips, pushes). A hit on which the
-  conditions failed holds nothing back, and a counter and a later hit of one action count once for a stage that hears
-  both (Hellfire I). One foe action is the runtime's foe action record (the same record hook 240 keeps for Staggered, told
-  apart by the foe's charge); without a record the same foe and action id within one second of the hit before.
-  The other ten counter-only hybrid stages stay as they are until Marco has played Hellfire.
+- **Hellfire I is back on counters only (2026-11-18).** The 2026-11-17 experiment that let Hell Knight's Hellfire I
+  also hear "a physical hit you take" is reverted after play: a flat 5-8% of max HP on every blow taken is sustain
+  that needs no answer (a 100-damage blow healed 300). The stage pays per counter swing again; the pole's
+  Counterflow, the Counter licence (Battle Harness, Magepower Shishak), Counter Boost (Forge 7's pair: Speed x 2,
+  or four times the licence's chance together) and the flow stacks (every unanswered blow adds 10) are the player's
+  levers on how often that happens. The one-blow rule stays: a foe's multi-hit attack is one action for every struck
+  and counter stage, so a stage that pays its per-action rewards (HP, MP, statuses to you or allies, the counter
+  drain) pays them on the first hit of the foe action on which its conditions held, and later hits of that action pay
+  only the per-hit effects (strips, pushes). A hit on which the conditions failed holds nothing back. One foe action
+  is the runtime's foe action record (the same record hook 240 keeps for Staggered, told apart by the foe's charge);
+  without a record, the same foe and action id within one second of the hit before. The other ten counter-only
+  hybrid stages stay as they are: the play verdict on Hellfire was the revert, not more counters.
 - **Entropy builds its own chain (2026-11-17).** Arithmetician Entropy I is now "repeating an element" (Slows the foe, rank
   1-4) and Entropy II "the same element twice on a Slowed foe" (the Stop chance, from rank 5). They were the other way
   round, so rank 4 needed a hand-cast Slow first.
 - **Field Kit pays on any ailment (2026-11-17).** Engineer Field Kit I is "an ailment you land", with no Staggered gate:
   it heals the most hurt ally for 10% of the damage (15% at level 4), pushes the foe's charge back 10% from level 2 and
   cures an ally's ailment from level 3. The push now writes Staggered progress for the partners that read it.
+
+- **"Right after" means right after (2026-11-18, Proficiency 0.5.11).** Two bugs in the sequence memory, both found
+  by driving the mod's own rule engine. A swung counter erased the reaction it answered — the counter swing is itself
+  a hit, and it overwrote the memory before the follow-up spell arrived, so Omniscience III ("a damage spell right
+  after a counter") and Runeguard III ("your first damage spell after a parry or block") never paid once counters
+  paid only on a real swing. The runtime now tags the swing (hook 240 records the rolled counter, hook 165 marks the
+  defender's next hit as its swing), and the reaction lives in its own memory slot the swing does not erase; the
+  first stage that pays on the reaction uses it up, so Sword Saint II still pays exactly once. Any other hit breaks
+  the chain, as before. And the memories never expired — a heal from fifteen minutes ago still armed "your first hit
+  after a heal". Every entry now expires after 10 seconds when both events carry the clock (the mod's usual memory
+  window); without a clock, entries arm as they always did.
 
 *Play state: Stage I played to Clan rank 4, and the first hybrid Stage I lines have fired in play. Stages II and
 III, and most of the 66 hybrid lines, are built but not yet confirmed in play. The shared states above are built and
@@ -387,7 +402,7 @@ An avoid against a Blinded attacker wears nothing down and resets nothing, so Bl
 (0.1.43). A party member holding Regen has a fresh guard after five seconds instead of ten (0.1.44). Foes tire by
 the same rule when a party member attacks them (0.1.44).
 
-**Families have downsides, never punishments.** Marco's rule (2026-11-16): a downside is a fixed trade or a matchup that
+**Families have downsides, never punishments.** The rule: a downside is a fixed trade or a matchup that
 the player answers with a hybrid job, an accessory, a partner or a weapon swap, and it never fires on the wielder's
 success, grows with use or skill, or hurts the wielder. Braced (a sword parry pushed your next charge back), Open (a
 katana combo left you unguarded), Reckless (axe swings made foes hit you harder), the rod's Lure (an overflowing heal
@@ -621,6 +636,13 @@ makes reachable get proper names and descriptions.
   after loading an older save.
 - **Cure items'** battle help lists their new cures.
 - The native **TARGET INFO** window is drawn at 75% size.
+- **Legacy's own HUD** (with co-op on) draws the command windows, the party list, Target Info and the battle log
+  over the game's. The **battle log** is colour-coded (0.1.64): damage dealt amber, damage taken red, healing green,
+  buffs blue, ailments violet, loot, gil and EXP gold, foe names copper; worn-off statuses and repeat counts are dimmed.
+  It leaves out routine noise: small Poison, Sap and Regen ticks, a foe's ailments wearing off (a foe losing a buff
+  still shows), "out of range" and "out of time" cancels, "target too far" and the reserve members' restores.
+  Steal, poach and chest lines name every item, Potions included. A party member's name turns red while any foe
+  targets them. Each command-menu item, the motes included, shows the name and help of the item it uses.
 
 *Play state: gear text played; the latest layout not yet.*
 

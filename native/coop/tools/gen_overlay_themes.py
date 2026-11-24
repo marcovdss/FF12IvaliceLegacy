@@ -27,7 +27,7 @@ COOP = HERE.parent
 OUT = COOP / 'src' / 'overlay' / 'themes'
 LOCK = OUT / 'themes.lock.json'
 GENERATOR_VERSION = 1
-THEMES = ['legacy-bold', 'legacy-humanist', 'legacy-crisp']   # built-in order: 0 is the default (Marco: C)
+THEMES = ['legacy-bold', 'legacy-humanist', 'legacy-crisp']   # built-in order: 0 is the default (Bold Modern)
 
 
 def lf(data: bytes) -> bytes:

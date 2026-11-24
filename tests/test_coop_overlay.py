@@ -154,7 +154,7 @@ SIG = {
     'ILCT_IxPromptStatus': ([ctypes.c_void_p], None), 'ILCT_IxPromptAttach': ([u64], i32),
 }
 PromptStatus = S('PromptStatus', [('attached', u8), ('marker_pins', u8), ('label_pins', u8), ('gate_open', u8),
-                                  ('row', u32), ('first_mismatch', u64)])
+                                  ('row', u32), ('first_mismatch', u64), ('first_bytes', u64)])
 Rect = S('Rect', [('x', f32), ('y', f32), ('w', f32), ('h', f32)])
 Slot = S('Slot', [('frame', Rect), ('tab', Rect), ('header', Rect), ('rows', Rect), ('footer', Rect), ('visible', u32),
                   ('start', u32)])
@@ -317,7 +317,7 @@ class StaticTest(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(data).hexdigest(), want, f'{theme_id}/{name}')
 
     def test_the_stand_in_fonts_are_gone(self):
-        # Our own fonts only (Marco, 2026-11-16): the notices name SDL and MinHook (with HDE) and nothing else.
+        # Our own fonts only: the notices name SDL and MinHook (with HDE) and nothing else.
         self.assertFalse((COOP / 'third_party' / 'fonts').exists())
         self.assertFalse((OV_SRC / 'font.inc').exists())
         notices = (COOP / 'THIRD_PARTY_NOTICES.txt').read_text(encoding='utf-8')
@@ -552,7 +552,7 @@ class BatchTest(PureCase):
         self.assertGreaterEqual(round(x1 - x0), 1, 'never thinner than a pixel')
 
     def test_every_mode_survives_its_packed_fraction(self):
-        """Review ★2: the pixel shader selects by floor(mode); every mode with every packed sheen and rim bias (the glass
+        """The pixel shader selects by floor(mode); every mode with every packed sheen and rim bias (the glass
         modes carry (shine * 32 + bias) / 1024 in the fraction, up to 1023/1024) floors back to that mode."""
         s = Space()
         self.d.ILCT_OvSpace(1920, 1080, ctypes.byref(s))
@@ -576,7 +576,7 @@ class BatchTest(PureCase):
         self.assertEqual(math.floor(v[0].mode), QM_GLASS_CHAMFER)
 
     def test_the_shader_selects_modes_by_floor(self):
-        """Review ★2, the source: no threshold on m.x itself selects a mode; HATCH only when floor(mode) == 4."""
+        """The source: no threshold on m.x itself selects a mode; HATCH only when floor(mode) == 4."""
         hlsl = (OV_SRC / 'overlay.hlsl').read_text(encoding='utf-8')
         body = hlsl[hlsl.index('float4 ps_main('):]
         code = '\n'.join(line.split('//')[0] for line in body.splitlines())
@@ -874,7 +874,7 @@ class SlotTest(PureCase):
         self.assertEqual(self.slot(1, thm.seat_view(member=1, rows=8, cursor=0xFF)).start, 0)
 
 
-# ---- Player 1's arming: the pure rule (0.1.60 item 7: it follows overlay_live with 250 ms of hysteresis) ------------------
+# ---- Player 1's arming: the pure rule (it follows overlay_live with 250 ms of hysteresis) ------------------
 class P1ArmRuleTest(PureCase):
     T = 100000
 
@@ -927,7 +927,7 @@ class P1ArmRuleTest(PureCase):
                 self.assertEqual((s.armed, s.disarms, s.armed_ms), (0, 1, 0))
 
     def test_a_gap_within_the_hysteresis_keeps_p1_armed(self):
-        """0.1.60 bug 2: a native focus panel or Target Info request silenced HD-01 for a moment, two frames went
+        """A native focus panel or Target Info request silenced HD-01 for a moment, two frames went
         unpresented and P1 disarmed, bringing the vanilla HUD back. Now only overlay_live counts, with 250 ms of
         hysteresis: missed frames and a stale run alone change nothing."""
         T = self.T
@@ -1079,7 +1079,7 @@ class WarpTest(unittest.TestCase):
             write_png(Path(PREVIEW) / 'overlay-seat-windows-1280x720.png', self.W, self.H, px)
 
     def test_chamfered_window_with_full_sheen_keeps_its_cut_corners(self):
-        """Review ★2 on the GPU: a chamfer window (mode 3) with the diagonal sheen at 31 (mode 3 + 0.97..) once fell
+        """On the GPU: a chamfer window (mode 3) with the diagonal sheen at 31 (mode 3 + 0.97..) once fell
         into the shader's `m.x >= 3.5` HATCH branch and drew as a hatched rectangle, corners filled. Selected by floor,
         its top-left and bottom-right cuts stay empty at every sheen; a rounded-off (radius 0) GLASS window is the
         control: its corners are filled."""
@@ -1408,7 +1408,7 @@ class HookTest(unittest.TestCase):
         self.d.ILCT_TiGbForcePins(1)
 
     def test_heartbeat_v2_keeps_the_hud_shown_without_hd01(self):
-        """0.1.60 item 7: the UI tick is the primary heartbeat (the HUD window drawn, alpha > 0, the field gate open, no
+        """The UI tick is the primary heartbeat (the HUD window drawn, alpha > 0, the field gate open, no
         pause). It needs neither a TARGET INFO window nor HD-01 ever having run (the blocker hides the first log window,
         which silences HD-01), and the frames keep stamping with an advancing clock."""
         d = self.d
@@ -1456,7 +1456,7 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.stats().tick_heartbeats, 1, 'P1\'s own battle menu keeps the HUD shown')
 
     def test_a_menu_hides_the_overlay_the_frame_it_opens(self):
-        """Item 1: the game's HUD keeps drawing while it fades under the Y menu, and HD-01 kept the heartbeat fresh, so
+        """The game's HUD keeps drawing while it fades under the Y menu, and HD-01 kept the heartbeat fresh, so
         the overlay drew over the menu for about a second. The frame hook reads the field gate itself, and HD-01 no
         longer counts while a menu or the pause screen is up."""
         d = self.d
@@ -1530,7 +1530,7 @@ class HookTest(unittest.TestCase):
                 self.assertEqual(self.stats().heartbeats, before, name)
 
 
-# ---- the guests' prompt (IX-21): the gate must open once attach armed it (bug 3, 0.1.57) -------------------------------
+# ---- the guests' prompt (IX-21): the gate must open once attach armed it -------------------------------
 @native_test
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
 class PromptGateTest(unittest.TestCase):
@@ -1538,7 +1538,7 @@ class PromptGateTest(unittest.TestCase):
     two groups: the marker's decide whether IX-21 arms, the label's (the button glyph setter another mod may rewrite)
     only switch the label off. On the installed twin the gate must actually open."""
 
-    LABEL_PIN, MARKER_PIN = 0x2C67C1, 0x2C7F90
+    LABEL_PIN, MARKER_PIN, MESSAGE_PIN = 0x2C67C1, 0x2C7F90, 0x2F9860
 
     @classmethod
     def setUpClass(cls):
@@ -1566,6 +1566,23 @@ class PromptGateTest(unittest.TestCase):
         self.assertEqual(self.d.ILCT_IxPromptAttach(th.TWIN_BASE), 1, 'the marker still arms')
         s = self.status()
         self.assertEqual((s.attached, s.label_pins, s.gate_open, s.first_mismatch), (1, 0, 1, self.LABEL_PIN))
+
+    def test_a_detour_at_the_message_lookup_keeps_the_label(self):
+        """0.1.64: 0x2F9860 is only called (the game's label setter calls it too), so another mod's jump at its entry
+        must not cost the labels; any other change still does, and the log gets the bytes found."""
+        for entry in (b'\xe9\x10\x20\x30\x40', b'\xff\x25\x00\x00\x00\x00'):
+            with self.subTest(entry.hex()):
+                self.hw.setup(attach=False)
+                self.hw.twin.poke(self.MESSAGE_PIN, entry)
+                self.assertEqual(self.d.ILCT_IxPromptAttach(th.TWIN_BASE), 1)
+                s = self.status()
+                self.assertEqual((s.label_pins, s.first_mismatch, s.first_bytes), (1, 0, 0))
+        self.hw.setup(attach=False)
+        self.hw.twin.poke(self.MESSAGE_PIN + 6, b'\x90')
+        self.assertEqual(self.d.ILCT_IxPromptAttach(th.TWIN_BASE), 1)
+        s = self.status()
+        self.assertEqual((s.label_pins, s.first_mismatch), (0, self.MESSAGE_PIN))
+        self.assertEqual(s.first_bytes, int.from_bytes(bytes([0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x90, 0xD3]), 'little'))
 
     def test_a_rewritten_drawer_leaves_ix21_stock(self):
         self.hw.twin.poke(self.MARKER_PIN, b'\x90')
@@ -1648,7 +1665,7 @@ class P1NativeTest(tfe.LayerCase):
         self.d.ILCT_FeSetP1Native(1)
 
     def test_a_confirm_that_found_nothing_opens_the_guests_menu(self):
-        """Bug 1 (0.1.58): interaction's signal (a guest CONFIRM with nothing to use) opens that guest's menu on the
+        """Interaction's signal (a guest CONFIRM with nothing to use) opens that guest's menu on the
         next beat, through the usual gates; it never closes an open menu, never opens P1's, and never arrives late."""
         self.d.ILCT_IxNoteMenuOpen(tfe.EPOCH, 1 << 1)
         self.beat()
@@ -1809,7 +1826,7 @@ class P1ArmLayerTest(tfe.LayerCase):
         self.assertEqual(self.fw().pulse, 0, 'never onto P1\'s vanilla menu')
 
     def test_missed_frames_do_not_hold_arming_back(self):
-        """0.1.60 item 7: arming follows overlay_live, not the presenter's run: a frame missed now and then (a native
+        """Arming follows overlay_live, not the presenter's run: a frame missed now and then (a native
         Target Info request, the D-pad focus panel) neither delays the arm nor disarms."""
         for k in range(40):
             if k % 8 == 0:
@@ -1858,7 +1875,7 @@ class P1ArmLayerTest(tfe.LayerCase):
         self.assertGreaterEqual(self.now - self.started, P1_ARM_MS)
 
     def test_missed_frames_keep_p1_armed(self):
-        """0.1.60 bug 2: two missed frames used to disarm P1 and bring the vanilla HUD back."""
+        """Two missed frames used to disarm P1 and bring the vanilla HUD back."""
         self.arm()
         self.press(1, tfe.A_CONFIRM)
         self.miss(1)

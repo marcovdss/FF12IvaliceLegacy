@@ -110,7 +110,7 @@ class BlankSeatTest(unittest.TestCase):
             s.load()
             keep = to_py(s.state.seats[2].bindings.BATTLE_MENU)
             doc = json.loads((root / PATH).read_text())
-            doc['seats'][3]['bindings'] = {a: [] for a in self.ACTIONS}      # Marco's file after the 1 -> 2 migration
+            doc['seats'][3]['bindings'] = {a: [] for a in self.ACTIONS}      # a real file after the 1 -> 2 migration
             doc['seats'][3]['device'] = {'kind': 'NONE', 'slot': 0}
             (root / PATH).write_text(json.dumps(doc))
             lua, s = self.store(root)

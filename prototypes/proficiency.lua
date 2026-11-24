@@ -5,7 +5,7 @@
 -- Every level is built from operations already seen working in play; where a designed effect needed an engine detail
 -- nobody has proven, the level does the nearest thing those operations allow.
 local M = {}
-M.version = '0.5.9'
+M.version = '0.5.11'
 
 M.NO_JOB = 255
 M.JOB = {whiteMage = 0, lancer = 1, gunner = 2, greenMage = 3, knight = 4, mystic = 5, timeMage = 6, warrior = 7,
@@ -342,7 +342,7 @@ M.dryFoe = dryFoe
 
 local function manaLeech(s, a, damage)
   local L = s.L
-  -- Leech (0.5.9): a foe known to have no MP left cannot be drained, so the same share heals your HP instead, once the
+  -- Leech (0.5.10): a foe known to have no MP left cannot be drained, so the same share heals your HP instead, once the
   -- per-hit cap has had its say (a.leechHp, finalized in decide). The MP riders (Silence, the shared drain) need MP.
   if dryFoe(s.targetMp, s.targetMaxMp) then
     a.leechHp = math.max(1, (damage * (L[1] >= 4 and 8 or 5)) // 100)

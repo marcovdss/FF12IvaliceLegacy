@@ -72,6 +72,29 @@ void append_number(char* dst, uint32_t cap, uint32_t v)
     append(dst, cap, text);
 }
 
+// The game marks its gil steal slots `0xE000 | amount` (the steal emitter 0x46a940 tests the mask and routes them to
+// the gil templates with the raw value still in the item argument), so a value that arrives on an item template or
+// reaches our gil branches unstripped is an amount, and ids from 0x8000 are key items (no name table: battle_log
+// facts). Everything else stays "?" until the sampler's log line names the escaping id.
+void unnamed_item_text(uint32_t item, char* dst, uint32_t cap)
+{
+    if ((item & 0xF000u) == 0xE000u) {
+        copy_text(dst, cap, "");
+        append_number(dst, cap, item & 0x0FFFu);
+        append(dst, cap, " gil");
+    } else if (item >= 0x8000u) {
+        copy_text(dst, cap, "a key item");
+    } else {
+        copy_text(dst, cap, "?");
+    }
+}
+
+uint32_t gil_amount(uint32_t item)
+{
+    return (item & 0xF000u) == 0xE000u ? item & 0x0FFFu : item;
+}
+
+
 bool same_text(const char* a, const char* b, uint32_t cap)
 {
     for (uint32_t k = 0; k < cap; ++k) {
@@ -491,19 +514,19 @@ void hp_change(model* m, tracked& v, int32_t delta, uint64_t now, element_fn ele
             ++l->count;
         }
     } else {
-        // Nobody known aims at the victim: the victim's own line, named after a status that explains it if any.
-        uint16_t src = SRC_NONE;
-        const char* name = "";
-        if (damage && (v.status >> f::ST_POISON & 1u) != 0) {
-            src = SRC_POISON;
-            name = "Poison";
-        } else if (damage && (v.status >> f::ST_SAP & 1u) != 0) {
-            src = SRC_SAP;
-            name = "Sap";
-        } else if (!damage && (v.status >> f::ST_REGEN & 1u) != 0) {
-            src = SRC_REGEN;
-            name = "Regen";
+        // 0.1.64 trim: Poison, Sap and Regen ticks make no line (the HP bar and the status icon already show them, and
+        // in a long fight they were most of the log). Only a tick-sized change counts as a tick (at most 1/8 of max
+        // HP): a big unclaimed hit on a poisoned unit (an untracked foe, a counter, a reflected spell) still shows.
+        const uint64_t size = delta < 0 ? static_cast<uint64_t>(-static_cast<int64_t>(delta)) : static_cast<uint64_t>(delta);
+        const bool ticking = (damage && ((v.status >> f::ST_POISON & 1u) != 0 || (v.status >> f::ST_SAP & 1u) != 0)) ||
+                             (!damage && (v.status >> f::ST_REGEN & 1u) != 0);
+        if (ticking && v.hp_max != 0 && size * TICK_SHARE <= v.hp_max) {
+            return;
         }
+        // Nobody known aims at the victim: the victim's own line (not named after a status any more: a change too big
+        // for a tick is something else).
+        const uint16_t src = SRC_NONE;
+        const char* name = "";
         const uint8_t cls = damage ? LK_DAMAGE : LK_HEAL;
         l = mergeable(m, v.handle, src, BIT(cls), now);
         if (l == nullptr) {
@@ -541,6 +564,9 @@ void hp_change(model* m, tracked& v, int32_t delta, uint64_t now, element_fn ele
 
 void status_change(model* m, tracked& v, uint32_t bit, bool gained, uint64_t now)
 {
+    if (!gained && v.side == SIDE_FOE && !helpful_status(bit)) {
+        return;   // 0.1.64 trim: a foe's ailment wearing off is not news; a foe losing a buff (a Dispel landing) still is
+    }
     const uint8_t icon = static_cast<uint8_t>(bit | (gained ? 0u : ICON_OFF));
     line* l = nullptr;
     if (gained) {
@@ -731,35 +757,11 @@ const char* field_note(uint16_t msg)
     switch (msg) {
     case 91: return "Magnetic field falls";    // NOTADDR: message id
     case 92: return "Magnetic field lifts";    // NOTADDR: message id
-    // 0.1.60 item 7: the vanilla log is blocked, so every note it shows needs a home in ours.
+    // The vanilla log is blocked, so every note it shows needs a home in ours.
     case 93: return "Magick Pot wants elixir"; // NOTADDR: message id
     case 94: return "Magick Pot rejoices";     // NOTADDR: message id
     case 95: return "Zalera braces itself";    // NOTADDR: message id
     case 96: return "Magick Pot is dismayed";  // NOTADDR: message id
-    default: return "";
-    }
-}
-
-// Messages 30..35: the reserve members' party-wide restores (no actor); 8..10: an actor's target out of reach.
-const char* reserve_note(uint16_t msg)
-{
-    switch (msg) {
-    case 30:
-    case 31: return "Reserve HP restored";      // NOTADDR: message ids
-    case 32: return "Reserve status cleared";   // NOTADDR: message id
-    case 33: return "Reserve HP fully healed";  // NOTADDR: message id
-    case 34: return "Reserve status cured";     // NOTADDR: message id
-    case 35: return "Reserve HP/MP restored";   // NOTADDR: message id
-    default: return "";
-    }
-}
-
-const char* reach_note(uint16_t msg)
-{
-    switch (msg) {
-    case 8:                                                       // NOTADDR: message id
-    case 10: return "target too far";                             // NOTADDR: message id
-    case 9: return "cannot reach the target";                     // NOTADDR: message id
     default: return "";
     }
 }
@@ -769,7 +771,7 @@ bool is_action_message(uint16_t msg)
     return msg == f::MSG_BEGINS_CASTING || msg == f::MSG_READIES || msg == f::MSG_USES ||
            (msg >= f::MSG_USES_EFFECT_FIRST && msg <= f::MSG_USES_EFFECT_LAST) || msg == 53 || msg == 54 ||
            msg == 57 || msg == 58 || msg == f::MSG_LIBRA_INFO || msg == 60 ||
-           (msg >= 68 && msg <= 73);   // NOTADDR: message ids ("uses X, ..."; 59 the Libra line, item 7)
+           (msg >= 68 && msg <= 73);   // NOTADDR: message ids ("uses X, ..."; 59 the Libra line)
 }
 
 }  // namespace
@@ -840,8 +842,9 @@ uint32_t model_message(model* m, const message& msg)
     case f::MSG_CURED_OF:
     case f::MSG_FADES_FROM: {
         const tracked* t = track_find(m, msg.b.handle);
-        if (t != nullptr && t->seen != 0) {
-            break;   // the unit's own status diff shows it
+        if ((t != nullptr && t->seen != 0) ||
+            (msg.b.side == SIDE_FOE && !(msg.status >= 0 && msg.status < 32 && helpful_status(static_cast<uint32_t>(msg.status))))) {
+            break;   // the unit's own status diff shows it (a foe's ailment wearing off: no line, 0.1.64 trim)
         }
         if (msg.status >= 0 && msg.status < 32) {
             l = mergeable(m, msg.b.handle, NO_ACTION, BIT(LK_STATUS), now);
@@ -887,13 +890,19 @@ uint32_t model_message(model* m, const message& msg)
     case f::MSG_POACHED:
     case f::MSG_POACH_FAILED:
     case f::MSG_STEAL_FAILED_FIRST:
-    case f::MSG_STEAL_FAILED_LAST:
+    case f::MSG_STEAL_FAILED_LAST: {
+        char body[NAME];
+        copy_text(body, NAME, msg.item_name);
+        if (id == f::MSG_POACHED && body[0] == '\0') {
+            unnamed_item_text(msg.item, body, NAME);   // 0.1.63: gil-marked slots and key items name themselves
+        }
         l = simple(m, LK_STEAL, &msg.a,
                    id == f::MSG_POACHED ? "poached" : id == f::MSG_POACH_FAILED ? "poach failed" : "steal failed",
-                   id == f::MSG_POACHED ? msg.item_name : "", now, false);
+                   id == f::MSG_POACHED ? body : "", now, false);
         add_target(l, msg.b.handle, msg.b.side, msg.b.seat, msg.b.name);
         l->categories |= CAT_REWARD;
         break;
+    }
     case f::MSG_BACK_ATTACK:
         l = simple(m, LK_SYSTEM, nullptr, "Back attack!", "", now, true);
         break;
@@ -901,10 +910,14 @@ uint32_t model_message(model* m, const message& msg)
         if ((id >= f::MSG_OBTAIN_FIRST && id <= f::MSG_OBTAIN_LAST) ||
             (id >= f::MSG_ADDED_FIRST && id <= f::MSG_ADDED_LAST)) {
             char text[NAME] = "";
-            // A key item (ids from 0x8000; our name tables hold consumables, equipment and loot only) still gets
-            // its line, so blocking the vanilla log loses no reward (item 7); its own name is a seam.
-            const char* unnamed = msg.item >= 0x8000 ? "a key item" : "?";
-            copy_text(text, NAME, msg.item_name[0] != '\0' ? msg.item_name : unnamed);
+            // An unnamed slot names itself where the facts can: a gil-marked u16, a key item (ids from 0x8000; our
+            // name tables hold consumables, equipment and loot only), else "?" until the sampler's log line names
+            // the escaping id.
+            if (msg.item_name[0] == '\0') {
+                unnamed_item_text(msg.item, text, NAME);
+            } else {
+                copy_text(text, NAME, msg.item_name);
+            }
             if (msg.count > 1) {
                 append(text, NAME, " x");
                 append_number(text, NAME, static_cast<uint32_t>(msg.count));
@@ -913,15 +926,19 @@ uint32_t model_message(model* m, const message& msg)
         } else if (id >= f::MSG_STOLE_FIRST && id <= f::MSG_STOLE_GIL_LAST) {
             char text[NAME] = "";
             if (id >= f::MSG_STOLE_GIL_FIRST) {
-                append_number(text, NAME, msg.item > 0 ? static_cast<uint32_t>(msg.item) : 0);
+                // The emitter passes the raw slot: 0xE000 | amount (steal emitter 0x46a940). Show the amount.
+                append_number(text, NAME, gil_amount(msg.item > 0 ? static_cast<uint32_t>(msg.item) : 0));
                 append(text, NAME, " gil");
+            } else if (msg.item_name[0] != '\0') {
+                copy_text(text, NAME, msg.item_name);
             } else {
-                copy_text(text, NAME, msg.item_name[0] != '\0' ? msg.item_name : "?");
+                unnamed_item_text(msg.item, text, NAME);
             }
             l = simple(m, LK_STEAL, &msg.a, "stole", text, now, false);
             add_target(l, msg.b.handle, msg.b.side, msg.b.seat, msg.b.name);
             l->categories |= CAT_REWARD;
-        } else if (id >= f::MSG_CANCEL_TIME && id <= f::MSG_CANCEL_RANGE) {
+        } else if (id == f::MSG_CANCEL_INTERRUPT) {
+            // 0.1.64 trim: only an interruption is news; "out of time" / "out of range" cancels were gambit churn.
             l = simple(m, LK_SYSTEM, &msg.a, msg.action_name, cancel_reason(id), now, false);
             l->action = msg.action;
         } else if (id >= f::MSG_SHIFT && id <= f::MSG_WHITE_WIND_DOWN) {
@@ -933,11 +950,9 @@ uint32_t model_message(model* m, const message& msg)
             l = simple(m, LK_SYSTEM, nullptr, field_note(id), "", now, false);
         } else if (id <= f::MSG_TRAP_LAST) {
             l = simple(m, LK_SYSTEM, &msg.b, "triggered", msg.action_name, now, true);
-        } else if (reserve_note(id)[0] != '\0') {
-            l = simple(m, LK_REWARD, nullptr, reserve_note(id), "", now, false);
-        } else if (reach_note(id)[0] != '\0') {
-            l = simple(m, LK_SYSTEM, &msg.a, reach_note(id), "", now, false);
         }
+        // 0.1.64 trim: the reserve members' restores (30..35) and "target too far" / "cannot reach" (8..10) make no
+        // line: gambits retry those every second, and the reserve restores repeat after every fight.
         break;
     }
     return l != nullptr ? l->id : 0;
@@ -971,6 +986,7 @@ void model_units(model* m, uint64_t now, const unit_obs* units, uint32_t n, elem
         t->side = o.side;
         t->seat = o.seat;
         t->weakness = o.weakness;
+        t->hp_max = o.hp_max;
         t->hp = o.hp;
         t->status = o.status;
         if ((o.flags & OBS_TARGET) != 0) {

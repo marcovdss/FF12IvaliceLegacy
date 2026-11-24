@@ -614,7 +614,8 @@ class ModelTest(unittest.TestCase):
         s.msg(T0 + 250, 36, item_name=b'Wolf Pelt', count=1)
         kills = [x for x in s.lines() if x.cls == LK_KILL]
         self.assertEqual(len(kills), 1, 'the diff, the reward and the loot make one line')
-        self.assertEqual(tbl.text(self.d, kills[0]), 'Hyena A defeated  120 EXP 2 LP  Chain 12 Lv 2  120 gil, Wolf Pelt')
+        self.assertEqual(tbl.text(self.d, kills[0]), 'Hyena A defeated  120 EXP 2 LP  120 gil, Wolf Pelt',
+                         'the chain lives in the log header now, not in the kill line (0.1.63 trim)')
         self.assertEqual((kills[0].exp, kills[0].lp, kills[0].chain, kills[0].chain_level, kills[0].reward),
                          (120, 2, 12, 1, 3))
         # The reward first, the message after: still one line.

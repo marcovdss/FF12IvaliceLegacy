@@ -192,7 +192,7 @@ class BuiltinTest(ThemeCase):
         self.assertEqual(self.d.ILCT_ThGaugeTicks(0.1) - self.d.ILCT_ThGaugeTicks(0.0), 9, 'crisp: nine inner ticks')
 
     def test_the_default_icon_order_is_the_converters(self):
-        """Review 9: inherited recipes are remapped from DEFAULT_ICON_NAMES positions; make_builtin refuses a default
+        """Inherited recipes are remapped from DEFAULT_ICON_NAMES positions; make_builtin refuses a default
         whose atlas has another order (it reads here, so the order holds)."""
         what = ctypes.create_string_buffer(96)
         self.assertEqual(self.d.ILCT_ThSelectBuiltin(0, what, 96), 1, what.value)
@@ -204,7 +204,7 @@ class JsonRuleTest(ThemeCase):
         self.assertEqual(self.read_json(theme_doc()), (OK, ''))
 
     def test_motion_tokens(self):
-        """Review 3: the spec's ranges (speed 10..120, hold 0..5000, fade 0..40, marquee_on a bool), no unknown key."""
+        """The spec's ranges (speed 10..120, hold 0..5000, fade 0..40, marquee_on a bool), no unknown key."""
         doc = theme_doc()
         doc['motion'] = {'marquee_speed': 60, 'marquee_hold_ms': 500, 'marquee_fade': 8, 'marquee_on': False}
         self.assertEqual(self.read_json(doc)[0], OK)
@@ -225,7 +225,7 @@ class JsonRuleTest(ThemeCase):
                                                         'marquee_hold_ms, marquee_fade, marquee_on)'))
 
     def test_tracking_keys_are_the_specs(self):
-        """Review 5: text.tracking = {page_face, title_em, header_em}; the old engine names are refused by name."""
+        """Text.tracking = {page_face, title_em, header_em}; the old engine names are refused by name."""
         doc = theme_doc()
         doc['text']['tracking'] = {'page_face': 'title', 'title_em': 0.3, 'header_em': 0.0}
         self.assertEqual(self.read_json(doc)[0], OK)
@@ -246,7 +246,7 @@ class JsonRuleTest(ThemeCase):
         self.assertEqual(self.read_json(d), (BAD_VALUE, 'text.tracking must be an object'))
 
     def test_gauge_ticks(self):
-        """Review ★1: ticks_every 0 (none) or 0.02..0.5; the old probe (1e-9) and 1e-6 are refused, and the drawing is
+        """Ticks_every 0 (none) or 0.02..0.5; the old probe (1e-9) and 1e-6 are refused, and the drawing is
         bounded on its own: floor(1 / ticks) ticks, at most 50, for any value the tokens might hold."""
         for value, code in ((0, OK), (0.02, OK), (0.5, OK), (0.25, OK), (1e-9, BAD_VALUE), (1e-6, BAD_VALUE),
                             (0.0199, BAD_VALUE), (0.51, BAD_VALUE)):
@@ -265,7 +265,7 @@ class JsonRuleTest(ThemeCase):
                 self.assertEqual(self.d.ILCT_ThGaugeTicks(ticks) - base, inner)
 
     def test_contrast_uses_the_drawn_outline(self):
-        """Review 4: the 7:1 and 4.5:1 rules are checked against text.ink when the theme gives one (it is the outline
+        """The 7:1 and 4.5:1 rules are checked against text.ink when the theme gives one (it is the outline
         every text style draws with), else colors.ink."""
         d = theme_doc()
         d['text']['ink'] = list(d['colors']['core'])
@@ -289,7 +289,7 @@ class JsonRuleTest(ThemeCase):
         self.assertEqual(self.read_json(d), (BAD_VALUE, 'colors.core vs colors.ink (the text outline) below 7:1'))
 
     def test_object_member_cap(self):
-        """Review 6: at most 512 members in one object, refused before the (quadratic) duplicate check."""
+        """At most 512 members in one object, refused before the (quadratic) duplicate check."""
         d = theme_doc()
         d['sparkles'] = {f'k{n:03d}': n for n in range(512)}
         self.assertEqual(self.read_json(d)[0], OK, 'an unknown section of 512 keys is still ignored')
@@ -297,7 +297,7 @@ class JsonRuleTest(ThemeCase):
         self.assertEqual(self.read_json(d)[0], BAD_JSON)
 
     def test_inherited_status_layers_resolve_by_name(self):
-        """Review 9: a {name} layer of the default's status recipe, inherited by a theme with its own status order, is
+        """A {name} layer of the default's status recipe, inherited by a theme with its own status order, is
         resolved by status name (glyph[k] = pic_<status k>), not by the default's slot index."""
         names = ['glove_body', 'glove_cuff', 'chevron_up', 'chevron_down', 'chevron_left', 'chevron_right', 'diamond',
                  'dot', 'badge', 'badge_ring', 'pic_poison', 'det_poison', 'pic_slow', 'det_slow', 'pic_protect',

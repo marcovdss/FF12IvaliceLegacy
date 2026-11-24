@@ -141,7 +141,11 @@ void parse_rows(catalog_tables* t, table_id which, uint32_t first, const uint8_t
             break;
         case T_ITEMS:
             if (index < ITEM_CAP) {
-                t->items[index] = {row[7], rd16(row + 8), row[0], {}};
+                // +7 is the action the item uses; +8 is the item's NAME TEXT link (group << 11 | entry), not an
+                // action id. It equals the used action's own name ref (action row +0x34), so the row is named and
+                // described by the action it uses. Reading +8 as an action id named the 15 motes (rows 0x2E..0x3C,
+                // where link != action) after a different mote than the one used.
+                t->items[index] = {row[7], row[7], row[0], {}};
             }
             break;
         case T_MAGICKS:

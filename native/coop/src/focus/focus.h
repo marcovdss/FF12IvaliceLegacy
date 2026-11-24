@@ -16,7 +16,7 @@
 //                                                                  update takes its focused path (0x7A223C: the focus
 //                                                                  flag set, the real packet interpreted) instead of the
 //                                                                  stock unfocused branch, which would leave the last
-//                                                                  pad latched (Marco, 2026-11-16: no frozen pads)
+//                                                                  pad latched (no frozen pads)
 //   FP-03  DirectInput pad update 0x7A1AAA (tick thread)           unfocused: the neutral block and the finalizer. The
 //                                                                  site is reached only after Poll and Acquire failed
 //                                                                  (a foreground-only device): there is no real state to

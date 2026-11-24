@@ -172,9 +172,11 @@ class HybridLinesTest(unittest.TestCase):
 
           -- Events that make a memory condition true, played before the stage's own event.
           local function prime(id, stage, ev, t)
-            local clock = 0
+            -- 0.5.11: "right after" memories expire after 10 s, so the primes must run just before the stage's
+            -- own event (t.now). 1 s steps keep every prime its own cast and all of them inside the window.
+            local clock = (t.now or 9000000000) - 5000000
             local function play(e, extra)
-              clock = clock + 1000000000     -- far apart: no two primes count as one cast
+              clock = clock + 1000000        -- far enough apart: no two primes count as one cast
               local s = S(id, {targetId=t.targetId, element=1, foe=true, target=900, healAmount=300, overflow=0, attacker=901,
                                outcome=e == 'guard' and 'parry' or nil, now=clock})
               if e == 'heal' then s.foe, s.target = false, 200 end
@@ -219,7 +221,7 @@ class HybridLinesTest(unittest.TestCase):
           return table.concat(failures, '; '), fired
         ''')
         self.assertEqual(failures, '', 'stages that did not act at 4/4 with their conditions met')
-        self.assertEqual(fired, 200)     # 198 stages; Doublecast III and Hellfire I (counter, struck) listen to two events
+        self.assertEqual(fired, 199)     # 198 stages; Doublecast III (magick, heal) listens to two events
 
     def test_loading_attaches_66_lines_of_3_stages_with_distinct_names(self):
         lines = self.lines()

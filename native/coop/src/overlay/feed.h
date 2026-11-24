@@ -14,7 +14,7 @@
 //  * the action gauge: what the native row fills it from (PH-V2..PH-V4): actor +0x768 / +0x76c while the action state
 //    (+0x6b4) is 3..8, full from 9, empty at 1..2, none without an action (+0x708 set, +0x714 a battle action). With a
 //    PH-V row off: GAUGE_UNKNOWN (the name without a gauge) and mp_max -1;
-//  * never the action's target (Marco, 2026-11-16: the target lines show who targets what, as in vanilla);
+//  * never the action's target (the target lines show who targets what, as in vanilla);
 //  * the damage ghost: party_rows::ghost_step per row (hold 1.2 s, drain 0.4 s), keyed by the member;
 //  * the chain: battle_log::chain_now() (the chain rows seen stock and the globals read this beat).
 #pragma once

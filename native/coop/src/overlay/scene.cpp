@@ -304,7 +304,7 @@ void draw_window(batch& b, uint32_t seat, const md::seat_view& sv, const slot& s
     const float fty = sl.footer.y + dy;
     solid(b, sl.footer.x, fty, sl.footer.w, 1.0f, T.rule);
     if (sv.help[0] != '\0') {
-        // The help line in the carousel (item 8, 0.1.60: "Cause magicks to be refle..." was cut): a line wider than the
+        // The help line in the carousel ("Cause magicks to be refle..." was cut): a line wider than the
         // footer glides side to side as the focused row's name does, restarting when the cursor arrives on a row.
         marquee::text(b, FACE_BODY, sl.footer.x + 2.0f,
                       fty + (sl.footer.h - font::line_height(FACE_BODY, T.help_em)) * 0.5f + 1.0f, T.help_em, sv.help,

@@ -15,7 +15,7 @@
 // tree's combat-log draw call, secondary) refresh the heartbeat while the field/battle HUD is drawn, the field gate is
 // open and no pause is up. The overlay draws only while that heartbeat is at most HUD_FRESH_MS old and the field gate
 // read in the frame hook itself is open, at the HUD's own alpha, so nothing shows over the main menu, the map, a
-// cutscene, an FMV or a fade. overlay_live (live()) is the vanilla HUD blocker's one switch (0.1.60 item 7).
+// cutscene, an FMV or a fade. overlay_live (live()) is the vanilla HUD blocker's one switch.
 //
 // The presenter (frontend/presenter.h). The seats' menus may open, take input and hold Wait only while the overlay
 // presents them. On every frame where the HUD heartbeat is fresh, co-op is on, FIREWALL_MENUS is live, a fresh menu
@@ -44,7 +44,7 @@ constexpr uint64_t HUD_FRESH_MS = 100;    // the HUD drew this recently: the ove
 constexpr uint64_t REPORT_MS = 30000;     // the Developer options report
 constexpr uint64_t LIVE_MS = 250;         // overlay_live: an overlay frame presented this recently (and its hysteresis)
 
-// ---- overlay_live: the one switch of the vanilla HUD blocker (0.1.60 item 7) ---------------------------------------------
+// ---- overlay_live: the one switch of the vanilla HUD blocker ---------------------------------------------
 // The overlay is live while co-op is on, RENDER is live and not faulted, the overlay attached, an overlay frame was
 // presented within LIVE_MS (the frame hook stamps it when the GPU side took a frame that composed the HUD elements or the
 // seats' menus), the HUD heartbeat is that fresh too, and the field gate is open with no pause (field_open_now). While it
@@ -72,7 +72,7 @@ bool attach(uintptr_t image_base);
 // Co-op thread (and the boot): the test card switch (Developer options and the Diagnostics test switch).
 void configure_from_settings(const ilc_settings& s);
 // Game thread, from HD-01's handler: the HUD tree is drawing (rcx = the log manager, rdx = its draw context). Counts
-// only while the field gate is open and no pause is up (item 1, 0.1.60: the game's HUD keeps drawing while it fades out
+// only while the field gate is open and no pause is up (the game's HUD keeps drawing while it fades out
 // under the Y menu, and the overlay drew over that menu for about a second). The secondary heartbeat source: while the
 // blocker hides the first log window (hide.h PIECE_LOGA) HD-01 does not run at all.
 void note_hud(uint64_t manager, uint64_t context);

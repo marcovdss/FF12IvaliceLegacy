@@ -457,7 +457,7 @@ uint32_t trigger_step(trigger_state& st, uint32_t epoch, const seat_input in[SEA
     return fired;
 }
 
-// 0.1.57 (Marco: identification should stay): a seat that holds a character keeps its diamond. A held seat whose
+// 0.1.57 (identification stays): a seat that holds a character keeps its diamond. A held seat whose
 // diamond is not up fades it in; one past its fade-in is held at full (its hold restarts every beat), so it never fades
 // out while the seat plays. The triggers above still fire (and count) as before.
 void persist_step(trigger_state& st, const seat_input in[SEATS], uint64_t now_ms)

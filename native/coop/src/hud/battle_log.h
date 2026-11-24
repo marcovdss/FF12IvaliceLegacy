@@ -258,6 +258,8 @@ enum tone : uint8_t {
     TONE_WEAK = 14,
     TONE_MISS = 15,
     TONE_HOLDING = 16,
+    TONE_BUFF = 17,                       // a buff landing (Protect, Haste, Regen, ...)
+    TONE_AILMENT = 18,                    // an ailment landing (Poison, Slow, Stop, ...)
     TONE_COUNT
 };
 
@@ -315,6 +317,7 @@ struct tracked {
     uint8_t seen;                         // 1 = hp/status below are a baseline
     uint8_t weakness;
     uint32_t hp;
+    uint32_t hp_max;                      // 0.1.64: sizes a Poison/Sap/Regen tick (0 unknown: never taken for a tick)
     uint32_t status;
     uint32_t target;
     uint16_t action_now;
@@ -335,6 +338,7 @@ struct tracked {
 constexpr uint32_t PENDING = 8;
 constexpr uint64_t PENDING_MS = 400;
 constexpr uint64_t ABSORB_MS = 1000;      // exact numbers absorb the victim's diffs this long
+constexpr uint64_t TICK_SHARE = 8;        // a Poison/Sap/Regen tick moves at most 1/8 of max HP (larger: a real hit, logged)
 
 struct pending {
     uint32_t victim;                      // 0 = free
@@ -485,7 +489,7 @@ uint32_t line_text(const line& l, char* out, uint32_t cap);
 // piece of `text` in one tone; `tags` is the first run of the tags (CRIT, WEAK, ...), n when none (status icons go
 // before them). status_words: the line's status icons as words too (the overlay has no icon atlas yet: true).
 constexpr uint32_t RUN_TEXT = 160;
-constexpr uint32_t RUNS = 10;
+constexpr uint32_t RUNS = 16;            // 0.1.64: room for the status colours plus the tags
 struct runs {
     char text[RUN_TEXT];
     uint8_t start[RUNS];
@@ -496,6 +500,8 @@ struct runs {
     uint32_t tags;
 };
 void build_runs(const line& l, runs& r, bool status_words);
+// A status that helps its bearer (Protect, Haste, Regen, ...): blue when it lands; a foe losing one still logs (Dispel).
+bool helpful_status(uint32_t bit);
 // The main tone of a line (its kill/reward/KO/revive/important colour, else plain text).
 uint8_t line_tone(const line& l);
 // Our short name of a status (status bit order), "" for an id beyond 31.

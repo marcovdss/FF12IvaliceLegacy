@@ -462,6 +462,17 @@ space make_space(uint32_t w, uint32_t h)
     return s;
 }
 
+bool sprite(batch& b, float x, float y, float w, float h, const float uv[4], uint32_t tint)
+{
+    quad q = blank(x, y, w, h, QM_SPRITE);
+    q.u0 = uv[0];
+    q.v0 = uv[1];
+    q.u1 = uv[2];
+    q.v1 = uv[3];
+    fill4(q, tint, tint, tint, tint);
+    return b.push(q);
+}
+
 uint32_t expand(const quad& q, const space& s, vertex* out)
 {
     float X0 = s.ox + q.x0 * s.scale;
@@ -503,7 +514,7 @@ uint32_t expand(const quad& q, const space& s, vertex* out)
         radius = hh;
     }
     const float skew_px = (q.mode == QM_SOLID || q.mode == QM_HATCH) ? q.skew * s.scale : 0.0f;
-    // The fraction stays below 1 so floor(mode) is the mode (overlay.hlsl selects by floor; review ★2).
+    // The fraction stays below 1 so floor(mode) is the mode (overlay.hlsl selects by floor).
     static_assert(GLASS_PACK_MAX * 32u + GLASS_PACK_MAX < 1024u, "the packed glass fraction stays below 1");
     float mode = static_cast<float>(q.mode);
     if (glassy) {

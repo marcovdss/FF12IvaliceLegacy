@@ -151,13 +151,13 @@ struct view {
 static_assert(sizeof(view) <= 512, "the pass copies a view onto the game thread's stack");
 
 // ---- pure rules (tested directly) -----------------------------------------------------------------------------------
-// The seat whose target the shared TI shows: the seat that moved onto a target most recently (since_ms), whose
-// target is still in the snapshot; ties go to the lower seat. Seat 0's native target mode aim (native_aim) wins while
-// it lasts. Returns the seat index 0..3 and the target's index in
-// snap.targets, or -1.
+// The seat whose target the shared TI shows: seats aiming at a foe first (the most recent since_ms, ties to the
+// lower seat; seat 0's native target mode aim wins while it lasts), then a seat aiming at an ally now (on a page)
+// for the party view. A stale "last pointed-at" target drives nothing. Returns the seat index 0..3 and the target's
+// index in snap.targets, or -1.
 int32_t select_seat(const hud_snapshot& snap, int32_t* target_index);
 
-// Engagement (0.1.60 item 6, Marco: "At least just while you are engaged with an enemy"). Target Info shows only while
+// Engagement: Target Info is for the fight in hand. It shows only while
 // one of these holds, and for ENGAGE_HOLD_MS after the last beat it held (0.1.59 kept the sticky last seat target up
 // for good, snapshot.h seat_target):
 //  * a seat aims at a foe: its menu on a target page (seat_target.on_page) or P1's native target mode aim
@@ -240,8 +240,22 @@ void draw(canvas& cv, const driver::pass_input& in);
 // TI-01's handler (also called by host tests with a synthetic ctx).
 int32_t ti01(patch::ctx* c, uint32_t epoch);
 
+// Why an item name lookup missed (the battle log's diagnostic line names the stage).
+enum name_miss : uint8_t {
+    NM_OK = 0,
+    NM_RESOURCE = 1,   // the resource base is not 0 or the text global is unreadable
+    NM_NO_TABLE = 2,   // no name table covers the id's range
+    NM_TABLE = 3,      // the range's table is not loaded (pointer, header or stride)
+    NM_ROW = 4,        // the id is beyond the table's rows
+    NM_SECTION = 5,    // section 61 missing or its group count implausible
+    NM_GROUP = 6,      // the link's group pointer is 0 or unreadable
+    NM_ENTRY = 7,      // the link's entry is beyond the group or its pointer is 0
+    NM_TEXT = 8,       // the text is unreadable or decodes to nothing
+};
+
 // An item's name from the game's loaded text (co-op thread; the sampler's own path). Shared with the battle log.
-bool item_name_now(uint16_t item, char* out, uint32_t cap);
+// `why` (optional) receives the name_miss stage, NM_OK on success.
+bool item_name_now(uint16_t item, char* out, uint32_t cap, uint8_t* why = nullptr);
 
 // ---- views ------------------------------------------------------------------------------------------------------
 bool latest(view& out);              // any thread, wait-free

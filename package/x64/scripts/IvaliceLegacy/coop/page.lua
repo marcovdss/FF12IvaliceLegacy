@@ -58,6 +58,14 @@ M.HUD_PRESET_HELP = "Off: the game's own battle HUD (the co-op battle menus stay
 -- theme's name and a press moves to the next theme (wrapping). The store keeps the id ('' = the default, Bold Modern).
 M.BUILTIN_THEMES = {{id = 'legacy-bold', name = 'Bold Modern'}, {id = 'legacy-humanist', name = 'Refined Vanilla'},
                     {id = 'legacy-crisp', name = 'Crisp Vanilla'}}
+-- Status icons: the icons on the party list and Target Info. A set that cannot be used draws the
+-- next one down: Improved vanilla, then Vanilla, then the letter tokens (native decides at run time; hook.log says why).
+M.STATUS_ICONS = {'OURS', 'VANILLA', 'IMPROVED'}
+M.STATUS_ICON_LABELS = {'Our icons', 'Vanilla', 'Improved vanilla'}
+M.STATUS_ICONS_HELP = 'The status icons on the party list and Target Info. Our icons: the HUD theme\'s own icons, ' ..
+                      'or a letter where it has none. Vanilla: the game\'s own icons, read from your game. Improved ' ..
+                      'vanilla: Ivalice Legacy\'s redrawn icons in the same style. If a set cannot be used, the next ' ..
+                      'one is drawn instead: Improved vanilla, then Vanilla, then the letters.'
 M.THEMES_EVERY = 10   -- timer ticks between theme list reads (1 s; native rescans the folder while it is asked)
 M.THEME_HELP = 'The look of the co-op HUD and command windows. Press to switch to the next theme: Bold Modern (the ' ..
                'default), Refined Vanilla, Crisp Vanilla, then any valid player themes in ' ..
@@ -116,9 +124,10 @@ M.REQUIRED_FILES = {
   {name = "Hunter's Insight", path = 'scripts/config/HuntersInsightConfig.lua', kind = 'lua',
    keys = {{'alwaysShowItems', false}}},
 }
-M.RESTORE_HELP = 'Puts back what Legacy relies on: no developer override for co-op, and the Legacy values in the ' ..
-                 "settings files of Vision, Manifesto, Companions and Hunter's Insight. Whether co-op is on, your " ..
-                 'seats, controls and HUD choices are not changed. Press twice within a few seconds to confirm. ' ..
+M.RESTORE_HELP = 'Puts back what Legacy relies on: no developer override for co-op, Status icons at its default, and ' ..
+                 "the Legacy values in the settings files of Vision, Manifesto, Companions and Hunter's Insight. " ..
+                 'Whether co-op is on, your seats, controls and other HUD choices are not changed. Press twice within ' ..
+                 'a few seconds to confirm. ' ..
                  "The other mods' files apply when you restart the game."
 M.WARN_HELP = "A setting from another mod breaks co-op. Open the Safety page to see which one, and to restore Legacy's settings."
 
@@ -492,6 +501,10 @@ function M.create(deps)
              function(st) return P.presetIndex(st) end, nil, M.HUD_PRESET_HELP, P.applyPreset)
     statusRow(hud, 'hudTheme', 'HUD theme', function() return P.themeText() end, function() P.nextTheme() end,
               M.THEME_HELP)
+    carousel(hud, 'hudStatusIcons', 'Status icons', M.STATUS_ICON_LABELS,
+             function(st) return indexOf(M.STATUS_ICONS, st.battleHud.statusIcons or 'IMPROVED') end,
+             function(st, v) st.battleHud.statusIcons = M.STATUS_ICONS[v + 1] or 'IMPROVED' end,
+             M.STATUS_ICONS_HELP)
     for _, r in ipairs(M.HUD_ELEMENT_ROWS) do
       toggle(elements, 'hud_' .. r.key, r.label, {'Off', 'On'},
              function(st) return st.battleHud.elements[r.key] and 1 or 0 end,
@@ -784,14 +797,15 @@ function M.create(deps)
     return 'changed'
   end
 
-  -- What the restore does: no developer override for co-op (whether co-op is on, the seats and every player choice stay
-  -- as they are), then the required keys of the four settings files. Never a window; the outcome is the result row's text and the lines in hook.log.
+  -- What the restore does: no developer override for co-op and Status icons back to its default (whether co-op is on,
+  -- the seats and every other player choice stay as they are), then the required keys of the four settings files. Never a window; the outcome is the result row's text and the lines in hook.log.
   function P.restoreSettings()
     local changed, failed = {}, {}
     local ok, why = store.change(function(st)
       st.diagnostics.developer = false
       st.diagnostics.hudTestDraw = false
       for k in pairs(st.diagnostics.disarm) do st.diagnostics.disarm[k] = false end
+      st.battleHud.statusIcons = store.defaults().battleHud.statusIcons
     end, bridge)
     if ok == false then failed[#failed + 1] = 'co-op settings (' .. tostring(why) .. ')' end
     for _, spec in ipairs(M.REQUIRED_FILES) do

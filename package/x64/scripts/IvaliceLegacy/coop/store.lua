@@ -76,7 +76,8 @@ local SET = {moduleEnabled = 1, keyboardSeat = 3, colourMode = 4, logLevel = 5, 
              aliasCount = 7, keepRunning = 8, characterColour = 9, hudTestDraw = 10, developer = 11, killSwitch = 12, economy = 13,
              seats = 14, aliases = 15, subsystemsDisarm = 16, hudEnabled = 17, logExpand = 18, logFilter = 19,
              logFilterSeat = 20, hudElements = 21, sharedCamera = 22, guestInteractions = 23, townView = 24, waitPause = 25,
-             guestPause = 26, logLinesCompact = 27, logLinesExpanded = 28, logFadeSeconds = 29, hudTheme = 30}
+             guestPause = 26, logLinesCompact = 27, logLinesExpanded = 28, logFadeSeconds = 29, hudTheme = 30,
+             hudStatusIcons = 31}
 local SEAT = {character = 0, colour = 1, uiSounds = 2, parked = 3, device = 5, bindings = 6}
 local ECO = {present = 0, major = 1, minor = 2, patch = 3, divisor = 4, cap = 5}
 local DEV = {kind = 0, slot = 1, sdl = 3}
@@ -275,7 +276,8 @@ function M.create(opts)
       filter = enumName('log_filter', rec[N.settings('logFilter')]), filterSeat = rec[N.settings('logFilterSeat')],
       compactLines = rec[N.settings('logLinesCompact')], expandedLines = rec[N.settings('logLinesExpanded')],
       fadeSeconds = rec[N.settings('logFadeSeconds')]},
-      theme = (rec[N.settings('hudTheme')] or ''):gsub('%z.*$', '')}
+      theme = (rec[N.settings('hudTheme')] or ''):gsub('%z.*$', ''),
+      statusIcons = enumName('status_icons', rec[N.settings('hudStatusIcons')])}
     for _, k in ipairs(M.HUD_ELEMENTS) do st.battleHud.elements[k] = (hud & E.hud_element[M.HUD_ELEMENT_BIT[k]]) ~= 0 end
     return st
   end
@@ -318,6 +320,7 @@ function M.create(opts)
     rec[N.settings('logLinesExpanded')] = st.battleHud.log.expandedLines
     rec[N.settings('logFadeSeconds')] = st.battleHud.log.fadeSeconds
     rec[N.settings('hudTheme')] = M.validThemeId(st.battleHud.theme, schema.const.THEME_ID_MAX) and st.battleHud.theme or ''
+    rec[N.settings('hudStatusIcons')] = enumVal('status_icons', st.battleHud.statusIcons) or E.status_icons.IMPROVED
     local cc = {}
     for i, name in ipairs(M.CHARACTERS) do cc[i] = enumVal('colour', st.colours.characters[name]) end
     rec[N.settings('characterColour')] = cc
@@ -524,6 +527,10 @@ function M.create(opts)
       if present(h.enabled) then take(isBool(h.enabled), function() d.enabled = h.enabled end) end
       if present(h.theme) then
         take(M.validThemeId(h.theme, schema.const.THEME_ID_MAX), function() d.theme = h.theme end)
+      end
+      if present(h.statusIcons) then
+        take(type(h.statusIcons) == 'string' and E.status_icons[h.statusIcons] ~= nil,
+             function() d.statusIcons = h.statusIcons end)
       end
       if type(h.elements) == 'table' then
         for _, k in ipairs(M.HUD_ELEMENTS) do

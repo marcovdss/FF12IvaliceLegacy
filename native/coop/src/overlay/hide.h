@@ -1,5 +1,5 @@
 // Ivalice Legacy co-op overlay: the vanilla HUD pieces our overlay replaces, hidden by the window's own draw bit
-// (workspace hud-hide study 2026-11-16, verified in game with Marco watching for the party list and the help line).
+// (verified statically, and in game for the party list and the help line).
 //
 // The mechanism. A UI window draws (and its whole subtree with it) only while (flags & 0x405) == 5 at 0x245e88: bit 0
 // "drawn", bit 2 "updated once", bit 10 "being destroyed". Bit 0 is set only by the game's own show (0x2473f0 /
@@ -22,23 +22,29 @@
 //   LOGA    the first combat-log window [hud + 0x1080] (0x2c0be0, layout group 0) with its backing quad and its child,
 //           the log manager (0x2be4f0, HD-01 inside). Hiding it stops HD-01: the 0.1.59 dead end was only that the
 //           heartbeat leaned on HD-01; heartbeat v2 (overlay::note_ui_tick) reads the HUD window instead (0.1.60);
-//   CHAIN   the native chain counter window: NOT LOCATED (Cheat Engine request CE-4). A seam: no handler is known, so
-//           window_of() returns none and the piece is never touched until its window and handler are filled in below.
+//   CHAIN   the native chain counter: an embedded window at [0x209be80] + 0x57e0 (handler 0x3faf10, layout group 0xd0),
+//           a lazy sibling of the HUD window created by the chain subsystem's state machine 0x3f9f40 (0.1.63 chain
+//           scan, static). Until the first chain display in a session its +0 handler field is 0, so the handler check
+//           makes the piece a no-op until the window exists. Its two children (manager+0xd0 the level-up flash,
+//           manager+0x1a0) hide with the subtree skip; the counter is outside the LOGA and log-manager subtrees, so
+//           hiding it cannot starve HD-01. While hidden the state machine keeps the count current and may fade-close
+//           the window itself; the give-back rule never re-shows a window the game closed, and the hide re-arms on
+//           the next chain.
 //
-// When each is hidden (want, 0.1.60 item 7: "absolute turn off all vanilla hud"): the hard blocker follows ONE switch,
+// When each is hidden (want: no vanilla battle HUD piece shows while ours is live): the hard blocker follows ONE switch,
 // overlay::live (overlay.h): co-op on, RENDER live, an overlay frame presented within LIVE_MS, the field gate open, no
 // pause. While it is live, or was within LIVE_MS (the fail-safe's hysteresis: everything is given back once it has been
 // false for longer, on a fault and at exit), with the HH-V rows holding their pinned bytes:
 //   PARTY   while our party list element is switched on, except while P1's vanilla leader select is up (its cursor and
-//           glow live on the panel; review 10) or an Esper is summoned (FACT_SUMMON: our list draws no Mist pips, summon
-//           row or TIME yet; review 12);
+//           glow live on the panel) or an Esper is summoned (FACT_SUMMON: our list draws no Mist pips, summon
+//           row or TIME yet);
 //   HELP0/1 while the field gate is open now (the main menu uses the same help window) and Player 1's menu is ours
 //           (frontend::p1_native false): with P1 held on the vanilla command menu its help line is part of that menu;
 //   TARGET  while our Target Info element is switched on (Hunter's Insight's DROPS block is its child);
 //   LOGA, LOGB, CHAIN  while our battle log element is switched on.
 // Menus opened on purpose (Y menu, shops, dialogue, the map) are not HUD pieces and are never touched.
 //
-// Give-back (reviews 6-9). A held piece is given back only on the window the piece has now (window_of == the held
+// Give-back. A held piece is given back only on the window the piece has now (window_of == the held
 // window, same handler, still the game's to show). A read that fails keeps the piece held and writes nothing (retried
 // next tick); only a readable "gone or replaced" forgets it. Off the game thread (exit, the game thread stopped, or a
 // latched CORE fault: watch() below) bit 0 is set with an interlocked OR inside a fault guard, so a game write to the other flag bits is
@@ -96,7 +102,8 @@ constexpr uint32_t HUD_LOG_B = 0x1078;           // u64: the second combat-log w
 constexpr uint64_t LOG_B_HANDLER = 0x2C0B40;     // VA
 constexpr uint32_t HUD_LOG_A = 0x1080;           // u64: the first combat-log window (group 0, the log manager inside)
 constexpr uint64_t LOG_A_HANDLER = 0x2C0BE0;     // VA [hud-hide study section 4, static]
-constexpr uint64_t CHAIN_HANDLER = 0;            // NOTADDR: the chain counter window is not located (CE-4): never hidden
+constexpr uint32_t UI_CHAIN = 0x57E0;            // the chain counter window, embedded at ui+0x57E0 (no pointer)
+constexpr uint64_t CHAIN_HANDLER = 0x3FAF10;     // VA [chain scan 2026-11-18, static]
 constexpr uint32_t WINDOW_FLAGS = 0x40;          // u32
 constexpr uint32_t FLAG_DRAWN = 0x001;           // NOTADDR
 constexpr uint32_t FLAG_SHOWN = 0x002;           // NOTADDR: the game's own show request
@@ -150,11 +157,11 @@ void restore_at_exit();                       // cleanup thread, hooks disarmed:
 //    keep the frame signal fresh. Every held piece is given back once from here (counted core_fault_restores) with the
 //    guarded interlocked bit-0 OR, only on a window that is still the piece's, with the held handler and
 //    (flags & 0x402) == 2; nothing hides again, because only the UI tick hides;
-//  * otherwise, only when the game thread is really stopped (review 9): the UT-01 handler itself
+//  * otherwise, only when the game thread is really stopped: the UT-01 handler itself
 //    (tick::stats()->last_tick_ms, the CORE row) and the frame hook (overlay::last_frame_ms(), OV-01) silent too; the
 //    same give-back (counted orphan_restores). With only our tick silent (a closed gate) the game thread still runs and
 //    owns the windows: nothing is written from here (counted watch_deferred); UT-01's stale handler or the next tick
-//    gives back (review 8: no check-then-act write racing a live game thread).
+//    gives back (no check-then-act write racing a live game thread).
 void watch(uint64_t now_ms);
 constexpr uint64_t TICK_LOST_MS = 1000;
 

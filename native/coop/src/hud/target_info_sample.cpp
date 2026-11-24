@@ -60,7 +60,7 @@ hud_snapshot g_snap;                        // the snapshot copy this beat compo
 view g_next;                                // built here, then published
 view g_last;                                // the last view that showed a target (held while it is gone)
 uint64_t g_gone_since = 0;
-uint64_t g_engaged_ms = 0;        // the last beat the party was engaged (item 6), 0 none in this world
+uint64_t g_engaged_ms = 0;        // the last beat the party was engaged, 0 none in this world
 volatile int32_t g_force_engaged = -1;
 uint32_t g_epoch = 0;
 ghost_state g_ghost = {};
@@ -296,42 +296,54 @@ uint64_t text_signature(game_reader& r)
     return base == 0 ? sig : 0;   // a non-zero resource base: addresses are not absolute, no names
 }
 
+// Why the last item name lookup missed (name_miss); diagnostics only. Every lookup runs on the co-op thread.
+uint8_t t_name_miss = NM_OK;
+
+bool name_missed(uint8_t why)
+{
+    t_name_miss = why;
+    return false;
+}
+
+// One string of section 61, validated by its own group and entry only. Until 0.1.64 a string had to lie inside its
+// group's span measured against the NEXT group's address and the NEXT string's address. Legacy replaces groups 1, 3,
+// 6, 10 and 12 through the file loader; when one of those sits in a block of its own, the neighbour's address says
+// nothing about this group, and the consumable (group 0) and loot (group 11) names next to them failed: the "?" in
+// steal and chest lines. The menus' reader (menus_draw_view.cpp name_by_ref) never had those checks and never missed.
 bool lookup_text(game_reader& r, uint32_t link, char* out, uint32_t cap)
 {
     const uint32_t group = link >> 11;
     const uint32_t entry = link & (tf::TEXT_STRINGS_MAX - 1);
     uint32_t section = 0;
     uint16_t groups = 0;
-    if (!r.u32(r.global(tf::NAME_TEXT), &section) || section == 0 || !r.u16(section, &groups) ||
+    if (!r.u32(r.global(tf::NAME_TEXT), &section) || section == 0 || !r.u16(section, &groups) || groups == 0 ||
         groups > tf::TEXT_GROUPS_MAX || group >= groups) {
-        return false;
+        return name_missed(NM_SECTION);
     }
-    uint32_t at[2] = {0, 0};
-    uint32_t end = 0;
-    if (!r.read(section + 4 + 4 * group, at, sizeof(at)) || !r.u32(section + 4 + 4 * groups, &end) ||
-        !(section < at[0] && at[0] < at[1] && at[1] <= end)) {
-        return false;
-    }
-    const uint32_t blob = at[0];
-    const uint32_t blob_end = at[1];
+    uint32_t blob = 0;
     uint16_t strings = 0;
-    if (!r.u16(blob, &strings) || entry >= strings) {
-        return false;
+    if (!r.u32(section + 4 + 4 * group, &blob) || blob == 0 || !r.u16(blob, &strings)) {
+        return name_missed(NM_GROUP);
     }
-    uint32_t s[2] = {0, 0};
-    if (!r.read(blob + 4 + 4 * entry, s, sizeof(s)) || !(blob < s[0] && s[0] + tf::TEXT_PREFIX <= s[1] &&
-                                                          s[1] <= blob_end)) {
-        return false;
+    uint32_t at = 0;
+    if (entry >= strings || !r.u32(blob + 4 + 4 * entry, &at) || at == 0) {
+        return name_missed(NM_ENTRY);
     }
-    uint32_t len = s[1] - s[0] - tf::TEXT_PREFIX;
-    if (len > NAME_READ) {
-        len = NAME_READ;
-    }
+    // The text: two zero prefix bytes, then the name up to its zero (the plural and article follow, unread). Read
+    // what is readable: a name close to the end of a region reads shorter.
     uint8_t raw[NAME_READ];
-    if (len == 0 || !r.read(s[0] + tf::TEXT_PREFIX, raw, len)) {
-        return false;
+    uint32_t got = 0;
+    if (r.read(at, raw, sizeof(raw))) {
+        got = sizeof(raw);
+    } else {
+        for (; got < sizeof(raw) && r.u8(at + got, &raw[got]); ++got) {
+        }
     }
-    return decode_text(raw, len, out, cap) != 0;
+    const uint32_t skip = got >= 2 && raw[0] == 0 && raw[1] == 0 ? tf::TEXT_PREFIX : 0;
+    if (got <= skip || decode_text(raw + skip, got - skip, out, cap) == 0) {
+        return name_missed(NM_TEXT);
+    }
+    return true;
 }
 
 bool lookup_item(game_reader& r, uint16_t item, char* out, uint32_t cap)
@@ -343,7 +355,7 @@ bool lookup_item(game_reader& r, uint16_t item, char* out, uint32_t cap)
         }
     }
     if (t == nullptr) {
-        return false;
+        return name_missed(NM_NO_TABLE);
     }
     uintptr_t table = 0;
     uint32_t count = 0;
@@ -352,14 +364,15 @@ bool lookup_item(game_reader& r, uint16_t item, char* out, uint32_t cap)
     if (!r.ptr(r.global(t->global), &table) || table == 0 || !r.u32(table + tf::TABLE_COUNT, &count) ||
         !r.u16(table + tf::TABLE_STRIDE, &stride) || !r.u32(table + tf::TABLE_ROWS, &rows) || rows == 0 ||
         stride != t->stride) {
-        return false;
+        return name_missed(NM_TABLE);
     }
     const uint32_t index = static_cast<uint32_t>(item - t->first);
     uint16_t link = 0;
     if (index >= count || !r.u16(static_cast<uintptr_t>(rows) + static_cast<uintptr_t>(index) * stride + t->link,
                                  &link)) {
-        return false;
+        return name_missed(NM_ROW);
     }
+    t_name_miss = NM_OK;
     return lookup_text(r, link, out, cap);
 }
 
@@ -561,7 +574,7 @@ bool build(const hud_snapshot& snap, uint64_t now, view* v)
         g_engaged_ms = 0;
     }
     refresh_colours();
-    // Engagement (item 6): only while engaged, and ENGAGE_HOLD_MS after; otherwise nothing, and no sticky target.
+    // Engagement: only while engaged, and ENGAGE_HOLD_MS after; otherwise nothing, and no sticky target.
     if (engaged_now(snap)) {
         g_engaged_ms = now != 0 ? now : 1;
     }
@@ -697,10 +710,14 @@ bool test_build(const hud_snapshot& snap, uint64_t now_ms, view* out)
     return build(snap, now_ms, out);
 }
 
-bool item_name_now(uint16_t item, char* out, uint32_t cap)
+bool item_name_now(uint16_t item, char* out, uint32_t cap, uint8_t* why)
 {
     game_reader r(image_base());
-    return text_signature(r) != 0 && lookup_item(r, item, out, cap);
+    const bool ok = text_signature(r) != 0 ? lookup_item(r, item, out, cap) : name_missed(NM_RESOURCE);
+    if (why != nullptr) {
+        *why = ok ? static_cast<uint8_t>(NM_OK) : t_name_miss;
+    }
+    return ok;
 }
 
 bool test_item_name(uint16_t item, char* out, uint32_t cap)

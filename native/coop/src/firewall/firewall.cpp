@@ -117,7 +117,7 @@ bool target_info_open(session::game_reader& r)
 
 // A foe's prompt never becomes P1's CONFIRM (it would open nothing useful and could start an attack): a live actor
 // (registry 0, the entry's actor carries this very handle) whose unit type is a foe's (1, 4, 7), unless it is a
-// treasure chest (name key 434) or a mimic asleep as a chest. Bug 3 (0.1.60): at a chest (handle 0x10000d, registry 0)
+// treasure chest (name key 434) or a mimic asleep as a chest. In 0.1.60, at a chest (handle 0x10000d, registry 0)
 // our prompt_ready stayed 0 while the game's own prompt read 2, and P1's A opened the co-op menu: the only term that
 // can drop a state-2 prompt to 0 here is this check. The fork excluded only live, targetable foes (its foe list); an
 // entry without an actor of its own, or named as a chest, is never one.
@@ -231,6 +231,7 @@ beat_inputs gather(uint64_t now)
         in.target_info = target_info_open(r) ? 1 : 0;
         in.tree_active = tree_active(r) ? 1 : 0;
         in.prompt_state = prompt_state(r);
+        in.prompt_foe = g.prompt_foe;
     }
     const uint32_t driver = interaction::menu_driver();
     in.driver = driver >= 1 && driver < ACTIVE_SEATS ? static_cast<uint8_t>(driver) : 0;
@@ -313,15 +314,15 @@ fw_record beat(const beat_inputs& in, uint64_t now)
     pi.leader_gate = m.leader_gate;
     const contract c = pi.active != 0 ? derive(pi) : contract{};
     const policy p = pi.active != 0 ? masks(c) : policy{};
-    // P1's world prompt (bug 3): ready while the replacement withholds P1's buttons, P1's co-op menu is closed and a
+    // P1's world prompt: ready while the replacement withholds P1's buttons, P1's co-op menu is closed and a
     // non-foe prompt is highlighted, or was so within PROMPT_GRACE_MS (the menu and replacement terms still hold).
     const bool pulses_on = pi.active != 0 && in.driver == 0;  // a guest driving a native menu owns it alone
     const bool prompt_terms = pulses_on && c.p1_replacement != 0 && m.p1_open == 0;
     const bool prompt_now = prompt_terms && in.prompt_state >= facts::PROMPT_HIGHLIGHTED;
     if (prompt_now) {
         g.prompt_ms = now != 0 ? now : 1;
-    } else if (!prompt_terms) {
-        g.prompt_ms = 0;
+    } else if (!prompt_terms || in.prompt_foe != 0) {
+        g.prompt_ms = 0;   // a foe highlighted ends the grace at once: A must never reach the game on a foe
     }
     const bool prompt_ready = prompt_now || (prompt_terms && g.prompt_ms != 0 && now >= g.prompt_ms &&
                                              now - g.prompt_ms <= PROMPT_GRACE_MS);
@@ -333,7 +334,7 @@ fw_record beat(const beat_inputs& in, uint64_t now)
                                                                                : 0u) |
                                       (m.p1_open != 0 ? static_cast<uint32_t>(PB_MENU_OPEN) : 0u) |
                                       (in.prompt_state == 0
-                                           ? static_cast<uint32_t>(g.prompt_foe != 0 ? PB_FOE : PB_NO_PROMPT)
+                                           ? static_cast<uint32_t>(in.prompt_foe != 0 ? PB_FOE : PB_NO_PROMPT)
                                            : 0u);
     rec.p1_mask = p1_prompt_mask(p.p1_mask, c, prompt_ready);
     rec.other_mask = p.other_mask;

@@ -341,7 +341,7 @@ struct reader {
                     if (!string(&key, &key_len)) {
                         return NONE;
                     }
-                    // The duplicate check below is quadratic in the members: cap them first (review 6).
+                    // The duplicate check below is quadratic in the members: cap them first.
                     if (d.nodes[self].count >= OBJECT_MEMBERS_MAX) {
                         fail("too many members in one object");
                         return NONE;

@@ -77,10 +77,9 @@ constexpr bool pins_are_info_rows()
 static_assert(pins_are_info_rows(), "HH-V1..HH-V7: verify-only INFO rows (a mismatch refuses nothing)");
 static_assert(hf::PIN_ROWS <= PIN_COUNT, "the header's count is a floor");
 
-// The pieces' expected handlers (CHAIN: none known, never touched).
+// The pieces' expected handlers.
 constexpr uint64_t HANDLER_OF[PIECE_COUNT] = {hf::PARTY_HANDLER, hf::HELP_HANDLER,   hf::HELP_HANDLER, hf::TARGET_HANDLER,
                                               hf::LOG_B_HANDLER, hf::LOG_A_HANDLER, hf::CHAIN_HANDLER};
-static_assert(hf::CHAIN_HANDLER == 0, "fill window_of() for PIECE_CHAIN together with its handler");
 
 // ---- state -------------------------------------------------------------------------------------------------------------
 struct held_window {
@@ -204,6 +203,13 @@ uint64_t window_of(uint32_t piece, bool* readable)
     if (ui == 0) {
         return 0;
     }
+    if (piece == PIECE_CHAIN) {
+        // The chain counter is an embedded window at ui+0x57e0, a lazy sibling of the HUD window (chain scan,
+        // static): not behind a pointer. Until the game creates it the +0 handler field is 0, so hold()'s handler
+        // check is a no-op.
+        *readable = true;
+        return ui + hf::UI_CHAIN;
+    }
     if (piece == PIECE_PARTY) {
         uint64_t panel = 0;
         *readable = load(ui + hf::UI_PARTY_PANEL, &panel);
@@ -236,7 +242,7 @@ uint64_t window_of(uint32_t piece, bool* readable)
         *readable = load(hud + hf::HUD_LOG_A, &w);
         return w;
     }
-    default: return 0;   // PIECE_CHAIN: not located (CE-4)
+    default: return 0;
     }
 }
 
@@ -272,8 +278,8 @@ bool interlocked_drawn(uint64_t window)
 }
 
 // Gives back one held piece: bit 0 set again only on the window the piece has now, still the same window (handler)
-// and the game's to show. A failed read keeps the piece held, nothing written (next tick tries again; review 7).
-// `interlocked`: off the game thread (review 8).
+// and the game's to show. A failed read keeps the piece held, nothing written (next tick tries again).
+// `interlocked`: off the game thread.
 void give_back(uint32_t piece, bool interlocked = false)
 {
     held_window& h = g_held[piece];
@@ -288,7 +294,7 @@ void give_back(uint32_t piece, bool interlocked = false)
         bump(g_counters.kept_unreadable);
         return;
     }
-    // The piece's window now is the held one (review 6), the same window and still the game's to show.
+    // The piece's window now is the held one, the same window and still the game's to show.
     const bool ok = now_window == h.window && may_give_back(handler, h.handler, flags) &&
                     (interlocked ? interlocked_drawn(h.window) : store_flags(h.window, flags | hf::FLAG_DRAWN));
     if (ok) {
@@ -408,7 +414,7 @@ uint32_t wanted(const want_in& in)
     }
     uint32_t mask = 0;
     if (in.party_on != 0 && in.leader_vanilla == 0 && in.summon == 0) {
-        mask |= 1u << PIECE_PARTY;   // not under P1's vanilla leader select (review 10) or an Esper (review 12)
+        mask |= 1u << PIECE_PARTY;   // not under P1's vanilla leader select or an Esper
     }
     if (in.field != 0 && in.p1_ours != 0) {
         mask |= (1u << PIECE_HELP0) | (1u << PIECE_HELP1);   // the main menu's help is the same window
@@ -417,7 +423,10 @@ uint32_t wanted(const want_in& in)
         mask |= 1u << PIECE_TARGET;
     }
     if (in.log_on != 0) {
-        mask |= (1u << PIECE_LOGA) | (1u << PIECE_LOGB) | (1u << PIECE_CHAIN);
+        // LOGA (hud+0x1080) stays drawn: its draw is the HD-01 heartbeat that keeps live() true, and the UI-tick heartbeat
+        // does not beat in game. Hiding it starves the heartbeat and the blocker flickers (hide, starve, give back, beat,
+        // hide). Its stock text is still skipped at HD-01 while live; only its backing box can show.
+        mask |= (1u << PIECE_LOGB) | (1u << PIECE_CHAIN);
     }
     return mask;
 }
@@ -537,7 +546,7 @@ void stale()
 void restore_at_exit()
 {
     __atomic_store_n(&g_exiting, 1u, __ATOMIC_RELEASE);   // no tick starts from here on
-    // A tick in flight finishes first (it owns the pieces and may hide one more): own them, then look (review 7: the
+    // A tick in flight finishes first (it owns the pieces and may hide one more): own them, then look (the
     // mask read before the wait could miss a piece that tick was hiding).
     if (!own_wait(200)) {
         return;
@@ -557,7 +566,7 @@ bool stale_for(uint64_t stamp, uint64_t now_ms, uint64_t limit)
 }
 
 // Is the game thread really stopped? Our UI tick not running is not enough on its own (a closed gate stops it while the
-// game runs on, and a write from here could then race the game thread between our look and our store; review 8; a
+// game runs on, and a write from here could then race the game thread between our look and our store; a
 // latched CORE fault is handled before this in watch()). It counts only when the other game-progress signals are stale
 // too: the UT-01 handler itself (the CORE row: tick::stats()->last_tick_ms) and the frame hook (OV-01 on the render
 // thread, which the game thread feeds: overlay::last_frame_ms(), stamped once the dispatcher's gate let the handler

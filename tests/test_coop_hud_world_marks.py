@@ -412,7 +412,7 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(st.epoch, EPOCH + 1)
 
     def test_a_held_seat_keeps_its_diamond(self):
-        """0.1.57 (Marco): identification stays while a seat plays: after the triggers, persist_step fades a held
+        """0.1.57: identification stays while a seat plays: after the triggers, persist_step fades a held
         seat's diamond in and then holds it at full; a seat that leaves loses it at once."""
         st = TriggerState()
         p1, p2 = (1, 0, SEAT1, 0), (1, 2, SEAT2, 0)

@@ -809,6 +809,7 @@ local function reset()
   campaign, claimed, logged, rankLogged, foes = nil, 0, 0, false, {}
   freshGame = false
   pendingCharge = {}
+  R.counterSwing = {}
   if R.resetBudgets then R.resetBudgets() end
   if R.resetPushes then R.resetPushes() end
   writs, writsKnown, flagsLogged = {false, false, false}, false, false
@@ -1290,6 +1291,8 @@ end
 -- clock, or a charge that cannot be read, reads afresh and ends the record again (the per-call rule of 0.1.45).
 R.ACTION_WINDOW = 1000000   -- 1 s between two calls of one action (event clock, microseconds)
 Hybrid.ACTION_WINDOW = R.ACTION_WINDOW   -- the same window groups the hits of one foe attack for the struck stages
+R.COUNTER_SWING_WINDOW = 3000000   -- 0.5.11: how long after a rolled counter its swing can land
+R.counterSwing = {}                -- defender address -> clock of the rolled counter whose swing has not landed yet
 R.acting = {}
 function R.foeCharge(address, classes, helpers)
   local ok, cur, req = pcall(function()
@@ -1563,6 +1566,7 @@ function R.fullCadence(caster, target)
   s.attackerTough = R.isTough(target.address, env.classes, env.helpers)
   s.foes = R.foes(env.classes, target.address)
   s.outcome = 'counter'
+  s.now = clock()   -- 0.5.11: a Cadence counter arms the reaction memory with a clock
   local a = P.decide('guard', s, effective())
   if a then R.apply(a, nil, caster, env.classes, env.helpers); R.report('cadence-counter', s, a) end
 end
@@ -1624,10 +1628,18 @@ function R.hook165(formula, caster, target, classes, helpers)
     s.weapon, s.weaponCt = caster.weapon, weaponCt
     local now, prev = clock(), lastHit[caster.address]
     s.comboFollow = prev ~= nil and prev.target == target.address and now - prev.at < R.COMBO_WINDOW
+    -- 0.5.11: a hit that answers the blow the defender just parried or blocked (their rolled counter) is the
+    -- reaction's own swing. One swing, one tagged hit.
+    local swungAt = R.counterSwing[caster.address]
+    if swungAt and now - swungAt <= R.COUNTER_SWING_WINDOW then
+      s.counterSwing = true
+      R.counterSwing[caster.address] = nil
+    end
     s.critical = formula.criticalState == 1
     lastHit[caster.address] = {at = now, target = target.address}
     s.kill, s.targetHp = damage >= target.currentHp, target.currentHp
     s.targetHpPct = target.maxHp > 0 and 100 * target.currentHp // target.maxHp or 100
+    s.now = now   -- 0.5.11: the "right after" memory stamps and reads the clock on every event
     s.distance = R.distance(formula)
     s.bystander = formula.initialTargetPointer ~= 0 and formula.initialTargetPointer ~= target.address
     s.category, s.targetStatus, s.targetMp = category, foeStatusSet(formula.target.statusEffects, target, now), target.currentMp
@@ -1709,6 +1721,10 @@ function R.hook240(formula, caster, target, classes, helpers)
   -- A counter pays only when the blow was answered with a swing (0.1.34, audit B2/D1b): Forge 41-43 write outcome 2 (weapon
   -- parry + counter) or 4 (shield block + counter). A counter roll without a parry or block does nothing visible.
   local swing = formula.outcomeType == 2 or formula.outcomeType == 4
+  -- 0.5.11: the defender's counter swing is the next hit they land, within COUNTER_SWING_WINDOW. hook165 tags it
+  -- s.counterSwing so the hybrid memory keeps the reaction its own answer used to erase (Omniscience III and
+  -- Runeguard III never paid once counters paid only on a real swing).
+  if swing then R.counterSwing[target.address] = clock() end
   if s.job == P.JOB.mystic then
     if not swing then return end
     s.outcome = 'counter'
@@ -1736,6 +1752,7 @@ function R.hook110(formula, caster, target, classes, helpers, _, item)
   s.targetStatus = statusSet(target.temporaryStatusEffects)
   s.targetHpPct = target.maxHp > 0 and 100 * target.currentHp // target.maxHp or 100
   s.foes = R.foes(classes)
+  s.now = clock()   -- 0.5.11: a heal arms "your first hit after a heal" with a clock, so it expires
   if not item then s.castId, s.action = R.castId(caster, formula.action), formula.action end
   local a = P.decide('heal', s, effective())
   if a and not item then a.mpBudget = R.castBudget(caster, formula.action, clock()) end

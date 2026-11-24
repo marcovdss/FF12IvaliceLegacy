@@ -1,5 +1,5 @@
-// Ivalice Legacy co-op overlay: the three themes compiled into the DLL (Phase 8, Marco 2026-11-16: C "Bold Modern" is
-// the default, A "Humanist" and B "Crisp" are the other built-ins).
+// Ivalice Legacy co-op overlay: the three themes compiled into the DLL ("Bold Modern" is the default, "Humanist" and
+// "Crisp" are the other built-ins).
 //
 // Each one is the artist's package as the converter wrote it (THEME-FORMAT.md 6): atlas/font.inc (glyph rows, kerning
 // rows, metrics and the run-length coded atlas, as constant tables) and theme.json (embedded as bytes and read at

@@ -243,7 +243,7 @@ class Fixture:
         for n, (node_type, acts) in self.LICENCES.items():
             licences[n] = licence_row(node_type, acts)
         self.licences = licences
-        # items: index -> action 0x52 + index; item 5 shows another action's name; sort keys reverse items 1 and 2
+        # items: index -> action 0x52 + index; item row 5 shows another action's name; sort keys reverse item rows 1 and 2
         items = []
         for k in range(64):
             row = bytearray(12)
@@ -431,7 +431,8 @@ class TablesTest(NativeCase):
                          (543, 361, 64, 81, 24))
         self.assertEqual(t.actions[ATTACK].area, 4)
         self.assertEqual([t.technicks[k].action for k in range(24)], fx.technick_actions)
-        self.assertEqual(t.items[5].display, 0x200)
+        # Row 5's +8 (0x200) is a name text link, not an action: the row is named by the action it uses (+7).
+        self.assertEqual((t.items[5].action, t.items[5].display), (0x57, 0x57))
         self.assertEqual(t.licences[182].count, 2)
         self.assertEqual(list(t.licences[182].action)[:2], [0x00, 0x01])
         self.assertEqual(t.licences[0].type, 19)
@@ -746,9 +747,9 @@ class LicenceStateTest(FixtureCase):
     def test_items_held_listed_with_quantities_and_shown_names(self):
         c = self.build(shared(items={0: 3, 1: 0x400 | 7, 2: 1, 5: 2}), seat())
         rows = pages_of(c)[PG_ITEMS]
-        # Sort keys put item 2 before item 1; the counter's upper bits are held back: 0x400|7 -> 7 owned, 6 left.
+        # Sort keys put item row 2 before item row 1; the counter's upper bits are held back: 0x400|7 -> 7 owned, 6 left.
         self.assertEqual([(e.action, e.display, e.quantity) for e in rows],
-                         [(0x52, 0x52, 3), (0x54, 0x54, 1), (0x53, 0x53, 6), (0x57, 0x200, 2)])
+                         [(0x52, 0x52, 3), (0x54, 0x54, 1), (0x53, 0x53, 6), (0x57, 0x57, 2)])
         self.assertTrue(enabled(root_entry(c, ROLE_ITEMS)))
 
     def test_items_are_greyed_on_the_available_count(self):

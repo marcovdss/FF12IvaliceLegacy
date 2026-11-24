@@ -1,5 +1,5 @@
-// Ivalice Legacy co-op overlay: the HUD theme (Phase 8, E5; Marco 2026-11-16: "a moderne look but that still feels
-// vanilla/natural but improved", direction C "Bold Modern" the default, A and B built in, player-made themes allowed).
+// Ivalice Legacy co-op overlay: the HUD theme (a modern look that still feels like the game, improved: "Bold Modern"
+// the default, two more built in, player-made themes allowed).
 //
 // A theme is data (THEME-FORMAT.md): theme.json's tokens (colours, sizes, window shape, tab, focused row, gauge, status
 // icons, the layered mark recipes, the carousel) and its font (font.h: the atlas, glyph and kerning rows). Every look
@@ -51,8 +51,8 @@ constexpr uint32_t STATUS_ICONS_MAX = 8;
 constexpr uint32_t JSON_BYTES_MAX = 64u * 1024u;
 constexpr uint32_t ICONS_JSON_BYTES_MAX = 256u * 1024u;
 constexpr uint32_t PLAYER_THEMES_MAX = ILC_THEMES_MAX - 3;   // the list holds the three built-ins first
-// gauge.ticks_every: 0 (none) or at least this fraction; the drawing caps the ticks at GAUGE_TICKS_DRAWN (review ★1:
-// a tiny fraction hung the render thread in the tick loop).
+// gauge.ticks_every: 0 (none) or at least this fraction; the drawing caps the ticks at GAUGE_TICKS_DRAWN
+// (a tiny fraction once hung the render thread in the tick loop).
 constexpr float GAUGE_TICKS_MIN = 0.02f;
 constexpr uint32_t GAUGE_TICKS_DRAWN = 50;
 // motion.* (THEME-FORMAT.md 2): the carousel's ranges.
@@ -183,6 +183,7 @@ struct tokens {
         mp_label, gambit_g, danger, anti_libra, state_hot, state, drop_rare_st, status_mark, icon_st, card_label;
 
     // ---- engine constants (no theme field; kept here so every look is in one place) ----
+    uint32_t log_dealt, log_foe, log_buff, log_ailment;   // battle log colours (0.1.64): damage dealt, foe names, statuses
     uint32_t leader_band, log_mp, log_important, log_miss, log_holding, log_dot_system, status_token_rim, ti_fill_left,
         ti_fill_right, card_top, card_bottom, card_rim, card_shine;
     float glove_bob;               // the glove's bob (units)

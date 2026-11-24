@@ -31,6 +31,28 @@ volatile uint64_t g_published_ms = 0;
 
 }  // namespace detail
 
+// A status bit that helps its bearer (0.1.64; battle_log.h): blue when it lands; every other status is an ailment (violet).
+bool helpful_status(uint32_t bit)
+{
+    switch (bit) {
+    case 17:   // Lure (the decoy holding)
+    case 18:   // Protect
+    case 19:   // Shell
+    case 20:   // Haste
+    case 21:   // Bravery
+    case 22:   // Faith
+    case 23:   // Reflect
+    case 24:   // Invisible
+    case 25:   // Regen
+    case 26:   // Float
+    case 28:   // Bubble
+    case 30:   // Libra
+        return true;
+    default:
+        return false;
+    }
+}
+
 namespace {
 
 namespace f = facts;
@@ -163,6 +185,8 @@ constexpr rgba TONES[TONE_COUNT] = {
     {0x60, 0x78, 0x3C, 0x80},   // WEAK
     {0x5C, 0x60, 0x68, 0x80},   // MISS, BLOCK, PARRY, IMMUNE
     {0x50, 0x72, 0x60, 0x80},   // HOLDING
+    {0x46, 0x62, 0x80, 0x80},   // buff (blue)
+    {0x67, 0x4B, 0x80, 0x80},   // ailment (violet)
 };
 constexpr rgba DOT_TINT[9] = {
     {0x60, 0x60, 0x68, 0x80},   // none
@@ -285,6 +309,25 @@ uint8_t main_tone(const line& l)
     return TONE_TEXT;
 }
 
+uint8_t status_tone(uint8_t icon)
+{
+    if ((icon & ICON_OFF) != 0) {
+        return TONE_DIM;
+    }
+    return helpful_status(icon & 0x1Fu) ? static_cast<uint8_t>(TONE_BUFF) : static_cast<uint8_t>(TONE_AILMENT);
+}
+
+// The colour of a status line's action name: the first status it lands (buff or ailment), else the line's own.
+uint8_t status_body_tone(const line& l, uint8_t fallback)
+{
+    for (uint32_t k = 0; k < l.icon_count; ++k) {
+        if ((l.icons[k] & ICON_OFF) == 0) {
+            return status_tone(l.icons[k]);
+        }
+    }
+    return fallback;
+}
+
 bool has_target(const line& l)
 {
     return l.target_count != 0 && l.target != l.actor;
@@ -369,13 +412,14 @@ void build(const line& l, runs& r, bool status_words)
             put_targets(r, l, " ");
         } else if (l.body[0] != '\0') {
             put(r, ": ", TONE_TEXT);
-            put(r, l.body, tone);
+            // 0.1.64 colours: a heal's action name in the healing colour; a foe's tell keeps the important one.
+            put(r, l.body, l.cls == LK_HEAL && tone == TONE_TEXT ? static_cast<uint8_t>(TONE_HEAL) : tone);
             put_targets(r, l, " on ");
         } else {
             put_targets(r, l, " on ");
         }
         if (l.count > 1 && (l.flags & LF_SINGLE_TARGET) != 0) {
-            put_number(r, " x", l.count, TONE_TEXT);
+            put_number(r, " x", l.count, TONE_DIM);
         }
         put_amounts(r, l);
         break;
@@ -390,7 +434,7 @@ void build(const line& l, runs& r, bool status_words)
         put(r, l.actor_name, l.actor_tone);
         if (l.body[0] != '\0') {
             put(r, ": ", TONE_TEXT);
-            put(r, l.body, tone);
+            put(r, l.body, tone == TONE_TEXT ? status_body_tone(l, tone) : tone);
         }
         put_targets(r, l, " on ");
         put_amounts(r, l);
@@ -406,18 +450,14 @@ void build(const line& l, runs& r, bool status_words)
         put(r, l.actor_name, l.actor_tone);
         put(r, " ", TONE_TEXT);
         put(r, l.body, tone);
-        // The reward first, then the chain, then the loot: a line cut at the log's edge loses the loot first.
+        // The reward first, then the loot: a line cut at the log's edge loses the loot first. The chain is not
+        // repeated here: our log header carries "Chain N . Lv X" for the whole fight (0.1.63: the per-kill chain
+        // repetition was noise).
         if ((l.reward & REWARD_EXP) != 0 && (l.exp != 0 || l.lp != 0)) {
             put_number(r, "  ", l.exp, tone);
             put(r, " EXP ", tone);
             put_number(r, "", l.lp, tone);
             put(r, " LP", tone);
-        }
-        if ((l.reward & REWARD_CHAIN) != 0 && l.chain != 0) {
-            put(r, "  Chain ", tone);
-            put_number(r, "", l.chain, tone);
-            put(r, " Lv ", tone);   // our own wording: the game shows the level as the counter's colour
-            put_number(r, "", static_cast<uint32_t>(l.chain_level) + 1u, tone);
         }
         if (l.extra[0] != '\0') {
             put(r, "  ", TONE_TEXT);
@@ -465,7 +505,8 @@ void build(const line& l, runs& r, bool status_words)
                 continue;   // "Penelo: Protect on Fran", not "... Protect"
             }
             put(r, " ", TONE_TEXT);
-            put(r, STATUS_NAMES[icon & 0x1F], (icon & ICON_OFF) != 0 ? static_cast<uint8_t>(TONE_DIM) : tone);
+            // 0.1.64 colours: a landing buff blue, a landing ailment violet, a wear-off dim.
+            put(r, STATUS_NAMES[icon & 0x1F], status_tone(icon));
             if ((icon & ICON_OFF) != 0) {
                 put(r, " off", TONE_DIM);
             }
