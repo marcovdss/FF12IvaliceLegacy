@@ -139,6 +139,8 @@ SOURCES += ['src/overlay/map_inflate.cpp', 'src/overlay/map_reader.cpp', 'src/ov
             'src/overlay/map_scene.cpp', 'src/overlay/map_build.cpp']
 # The 3D layer through the game's post-AA pass.
 SOURCES += ['src/overlay/menu_aa.cpp']
+# Job-tied stat growth (GA-01, GA-02) and its per-save history.
+SOURCES += ['src/growth/growth.cpp']
 MINHOOK_DIR = Path(os.environ.get('ILC_MINHOOK_DIR', str(HERE / 'build' / 'minhook')))
 MINHOOK_LOCK = 'third_party/minhook/minhook.lock.json'
 # SDL 2.32.10, static, pinned in its lock.
@@ -191,9 +193,10 @@ TEST_SOURCES += ['testsupport/diorama_input_tests.cpp']
 TEST_SOURCES += ['testsupport/backdrop_tests.cpp']
 TEST_SOURCES += ['testsupport/map_build_tests.cpp']
 TEST_SOURCES += ['testsupport/menu_aa_tests.cpp']
+TEST_SOURCES += ['testsupport/growth_tests.cpp']
 SCHEMA_TOOL = 'tools/bridge_schema.cpp'
 DEF_FILE = 'coop.def'
-CXXFLAGS = ['-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-fno-exceptions', '-fno-rtti',
+CXXFLAGS = ['-std=c++20', '-O2', '-ffp-contract=off', '-Wall', '-Wextra', '-Werror', '-fno-exceptions', '-fno-rtti',
             '-fno-stack-protector', '-fno-ident', '-ffunction-sections', '-U_FORTIFY_SOURCE',
             '-Iinclude', '-Isrc']
 LDFLAGS = ['-shared', '-s', '-static-libgcc', '-static-libstdc++', '-Wl,--entry,DllMainCRTStartup',

@@ -904,20 +904,28 @@ class DryArmEquivalenceTest(unittest.TestCase):
         if d.ILCT_FocusAttach() != 1:
             raise AssertionError('the background handlers did not register')
         d.ILCT_FocusSetKeep(0)
+        # Job growth's own handlers, with no history and a native-equal step: CORE rows that must behave like stock.
+        cls.growth = {cls.twin.index['GA-01'], cls.twin.index['GA-02']}
+        d.ILCT_GaReset()
+        d.ILCT_GaSetSetting(0)
+        pre, post = ctypes.c_int32(), ctypes.c_int32()
+        if d.ILCT_GaHookRows(ctypes.byref(pre), ctypes.byref(post)) != 1 or {pre.value, post.value} != cls.growth:
+            raise AssertionError('the GA-01/GA-02 handlers did not register')
         for row in cls.twin.patch:
-            if row != w.ut01 and row not in cls.background:
+            if row != w.ut01 and row not in cls.background and row not in cls.growth:
                 d.ILCT_PatchSetClobber(row)
             d.ILCT_PatchSetSiteArmed(row, 1)
         w.push(arg=1)
         d.ILCT_PatchSetMode(DRY)
         gates = {cls.twin.rows[r]['id'] for r in cls.twin.patch if cls.twin.info(r).gate_open}
-        if gates != {'UT-01', *BACKGROUND_ROWS}:
+        if gates != {'UT-01', *BACKGROUND_ROWS, 'GA-01', 'GA-02'}:
             raise AssertionError(f'DRY gates: {sorted(gates)}')
         cls.emu = TickEmulator(cls.twin)
 
     @classmethod
     def tearDownClass(cls):
         cls.w.d.ILCT_FocusReset()
+        cls.w.d.ILCT_GaReset()
         cls.twin.reset()
 
     def test_every_detour_behaves_exactly_like_stock_in_dry_mode(self):
@@ -928,7 +936,7 @@ class DryArmEquivalenceTest(unittest.TestCase):
             site = TWIN_BASE + r['rva']
             window = (site, site + r['hook_len'])
             patched = bytes(uc.mem_read(site, r['hook_len']))
-            core = row == self.w.ut01 or row in self.background
+            core = row == self.w.ut01 or row in self.background or row in self.growth
             ok = True
             for forced in (False, True):
                 for trial in range(self.TRIALS):

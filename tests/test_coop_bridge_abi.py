@@ -669,7 +669,7 @@ class ProtocolTest(BridgeCase):
         for op in ('GET_STATUS', 'GET_SEATS', 'GET_DEVICES', 'POP_EVENTS', 'GET_SETTINGS', 'GET_COUNTERS',
                    'TEST_SAFE_POINT'):
             self.assertEqual(self.b.call(OP[op], b'\0' * 16)[0], E['BAD_LENGTH'], op)
-        for op in (0, 12, 0x7F00, 0x7F02, 0xFFFFFFFF):   # 11 is GET_THEMES (Phase 8)
+        for op in (0, 14, 0x7F00, 0x7F02, 0xFFFFFFFF):   # 11 GET_THEMES, 12/13 GET/SET_GROWTH
             self.assertEqual(self.b.call(op)[0], E['UNKNOWN_OP'])
         sizes = {'HELLO': 'ilc_hello_reply', 'GET_STATUS': 'ilc_status', 'GET_SEATS': 'ilc_seats_reply',
                  'GET_SETTINGS': 'ilc_settings', 'TEST_SAFE_POINT': 'ilc_safe_point_result'}

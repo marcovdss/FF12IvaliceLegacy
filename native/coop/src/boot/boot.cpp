@@ -46,6 +46,7 @@
 #include "overlay/backdrop_pack.h"
 #include "overlay/backdrop_scene.h"
 #include "overlay/menu_aa.h"
+#include "growth/growth.h"
 #include "overlay/diorama_input.h"
 #include "overlay/diorama_stage.h"
 #include "overlay/hide.h"
@@ -232,7 +233,8 @@ void log_applied(const ilc_settings& s)
         l.s(")");
     }
     l.s(", camera ").u(s.shared_camera).s(", interactions ").u(s.guest_interactions).s(", towns ").u(s.town_view)
-        .s(", wait ").u(s.wait_pause).s(", guest pause ").u(s.guest_pause).s(", hud ").x(s.hud_enabled ? s.hud_elements : 0);
+        .s(", wait ").u(s.wait_pause).s(", guest pause ").u(s.guest_pause).s(", hud ").x(s.hud_enabled ? s.hud_elements : 0)
+        .s(", job growth ").u(s.job_growth);
     log::post(log::INFO, l, log::VERBOSE);
 }
 
@@ -771,6 +773,8 @@ bool run_steps()
     hud::battle_hud::attach(g_host.image_base);
     submit::attach(g_host.image_base);
     wait::attach(g_host.image_base);
+    // Not hooked (bytes or a GA-V pin differ): members grow natively; nothing else is refused.
+    growth::attach(g_host.image_base);
     gtq::seal();
     // FIRST_EPOCH until a world exists, a new one at every boundary.
     static ilc_settings applied_now;
@@ -792,6 +796,7 @@ bool run_steps()
     hud::rings::configure_from_settings(applied_now);
     hud::battle_hud::configure_from_settings(applied_now);  // after the elements' own: it sets their switches
     overlay::configure_from_settings(applied_now);
+    growth::configure_from_settings(applied_now);
     session::start(g_host.image_base, patch::now_ms());
     movement::start(g_host.image_base, patch::now_ms());
     camera::start(g_host.image_base);
@@ -894,6 +899,7 @@ DWORD WINAPI init_main(void*)
                     hud::rings::configure_from_settings(applied);
                     hud::battle_hud::configure_from_settings(applied);
                     overlay::configure_from_settings(applied);
+                    growth::configure_from_settings(applied);
                 }
             }
             const uint64_t now = patch::now_ms();
@@ -931,6 +937,7 @@ DWORD WINAPI init_main(void*)
             towns::step(now);
             party::step(now);     // retires a steering remap once movement caught up
             submit::step(now);
+            growth::step(now);
             // Jobs the game thread cannot reach get a terminal result instead of staying PENDING.
             const uint64_t last_tick = tick::stats()->last_tick_ms;
             if (now > last_tick + REAP_AFTER_MS) {

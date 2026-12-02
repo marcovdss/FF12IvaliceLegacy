@@ -473,6 +473,14 @@ function M.create(deps)
            function(st, v) st.play.guestPause = v == 1 end,
            "Yes: a guest can press Pause and open the Party menu. No: a guest's Pause and Party do nothing, even inside " ..
            'a screen the guest is driving (a shop, a dialog). Player 1 can always pause.')
+    toggle(play, 'jobGrowth', 'Job growth', {'Off', 'On'},
+           function(st) return st.play.jobGrowth and 1 or 0 end,
+           function(st, v) st.play.jobGrowth = v == 1 end,
+           "On: each level Vaan, Ashe, Fran, Balthier, Basch and Penelo gain grows by the jobs they hold at that " ..
+           "moment (one job's row, or the pair row for two). What a level gave stays while the save's growth file " ..
+           'is kept: changing jobs later changes only the levels still to come. Off: future level-ups grow ' ..
+           'natively; earlier gains stay. Works with co-op off, but needs Start co-op with the game on. Guests and ' ..
+           'Espers always grow natively.')
 
     statusRow(hud, 'hudStatus', 'HUD status', function() return P.hudStatusText() end, function() P.explainHud() end,
               'Whether the co-op HUD is drawing, and if not, why. Press for what to do.')

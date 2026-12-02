@@ -271,7 +271,7 @@ class SettingsHandshake(unittest.TestCase):
             self.assertIs(out['diagnostics']['developer'], False, 'the seed developer switch is a lab leftover: reset')
             self.assertIs(out['diagnostics']['hudTestDraw'], False, "the seed HUD test pattern is a lab leftover: reset")
             self.assertEqual(out['play'], {'sharedCamera': True, 'guestInteractions': True, 'townView': 'PLAYERS',
-                                           'waitPause': 'ALL', 'guestPause': True})
+                                           'waitPause': 'ALL', 'guestPause': True, 'jobGrowth': True})
             self.assertEqual({k: out['battleHud']['log'][k] for k in ('compactLines', 'expandedLines', 'fadeSeconds')},
                              {'compactLines': 5, 'expandedLines': 20, 'fadeSeconds': 6})
             self.assertEqual((out['battleHud']['elements']['partyTimers'], out['battleHud']['elements']['guestCursors']),
@@ -345,15 +345,15 @@ class SettingsHandshake(unittest.TestCase):
             s.load()
             doc = json.loads((root / PATH).read_text())
             doc['play'] = {'sharedCamera': 'no', 'guestInteractions': False, 'townView': 'EVERYONE', 'waitPause': 'ANY',
-                           'guestPause': 0}
+                           'guestPause': 0, 'jobGrowth': 'yes'}
             doc['battleHud']['log'].update({'compactLines': 9, 'expandedLines': 12, 'fadeSeconds': 2})
             (root / PATH).write_text(json.dumps(doc))
             lua, s = self.store(root)
             s.load()
-            self.assertEqual((s.fileStatus, s.repairs), ('repaired', 5))
+            self.assertEqual((s.fileStatus, s.repairs), ('repaired', 6))
             p, l = s.state.play, s.state.battleHud.log
-            self.assertEqual((p.sharedCamera, p.guestInteractions, p.townView, p.waitPause, p.guestPause),
-                             (True, False, 'PLAYERS', 'ANY', True))
+            self.assertEqual((p.sharedCamera, p.guestInteractions, p.townView, p.waitPause, p.guestPause, p.jobGrowth),
+                             (True, False, 'PLAYERS', 'ANY', True, True))
             self.assertEqual((l.compactLines, l.expandedLines, l.fadeSeconds), (5, 12, 6))
             # compact above expanded is refused by the store as by native
             doc['battleHud']['log'].update({'compactLines': 8, 'expandedLines': 6, 'fadeSeconds': 15})

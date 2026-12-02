@@ -36,7 +36,9 @@
     X(HUD_PROC_AGE_MAX_MS, 5000u, "PUSH_HUD_STATES: the oldest proc a record may carry")             \
     X(THEME_ID_MAX, 32u, "HUD theme: bytes of a theme id (settings hud_theme, theme list entries)")      \
     X(THEME_NAME_MAX, 32u, "HUD theme: bytes of a theme's shown name in the theme list")                 \
-    X(THEMES_MAX, 16u, "HUD theme: entries in a theme list reply (the three built-ins first)")
+    X(THEMES_MAX, 16u, "HUD theme: entries in a theme list reply (the three built-ins first)")           \
+    X(GROWTH_LEVEL_MAX, 99u, "job growth: the highest level")                                            \
+    X(GROWTH_JOB_BYTES, 200u, "job growth: bytes of a member's per-level jobs (two per level 0..99)")
 
 // Enums: X(PREFIX, NAME, value, doc) declares PREFIXNAME = value.
 #define ILC_OPS(X)                                                                                          \
@@ -51,6 +53,8 @@
     X(ILC_OP_, GET_COUNTERS, 9, "in: nothing; out: ilc_counters, the module's diagnostic counters (read-only, any state; field names in the schema). Read field by field without a lock: each field is untorn, but fields can disagree with each other") \
     X(ILC_OP_, PUSH_HUD_STATES, 10, "in: ilc_hud_states; out: nothing. 0 = kept as the latest (the HUD shows it while fresh); push from a script timer, never from a sync hook") \
     X(ILC_OP_, GET_THEMES, 11, "in: nothing; out: ilc_themes_reply, the HUD themes the Mod Menu offers (built-ins, then valid player themes)") \
+    X(ILC_OP_, GET_GROWTH, 12, "in: nothing; out: ilc_growth, the job growth history of members 0..5 for the save handler (a member whose history does not match its record now is left out); BUSY: ask again") \
+    X(ILC_OP_, SET_GROWTH, 13, "in: ilc_growth with RESET (a new game or the title) or LOAD (a loaded save's record; members left out start at their level); out: nothing. Checked against the restored records at the first world") \
     X(ILC_OP_, TEST_SAFE_POINT, 0x7F01, "debug: run the settings safe point now; NOT_AVAILABLE once the boot started its init thread")
 
 #define ILC_ERRORS(X)                                                                                       \
@@ -86,7 +90,8 @@
     X(ILC_REC_, SAFE_POINT_RESULT, 10, "")                                                                  \
     X(ILC_REC_, COUNTERS, 11, "")                                                                        \
     X(ILC_REC_, HUD_STATES, 12, "")                                                                      \
-    X(ILC_REC_, THEMES, 13, "")
+    X(ILC_REC_, THEMES, 13, "")                                                                          \
+    X(ILC_REC_, GROWTH, 14, "")
 
 #define ILC_STATES(X)                                                                                       \
     X(ILC_STATE_, INERT, 1, "no hooks, no threads, no game memory access: not started, unsupported build, duplicate copy, or shut down")\
@@ -404,6 +409,12 @@
     X(ILC_THEME_, ACTIVE, 0x04, "the theme the overlay draws with now")                                 \
     X(ILC_THEME_, SELECTED, 0x08, "the theme the applied settings ask for")
 
+#define ILC_GROWTH_FLAGS(X)                                                                              \
+    X(ILC_GROWTH_, RESET, 0x01, "SET_GROWTH: drop every history (a new game or the title)")              \
+    X(ILC_GROWTH_, LOAD, 0x02, "SET_GROWTH: the record of the save being loaded")                        \
+    X(ILC_GROWTH_, ATTACHED, 0x04, "GET_GROWTH: GA-01 and GA-02 are hooked")                             \
+    X(ILC_GROWTH_, ON, 0x08, "GET_GROWTH: the setting is on")
+
 // PAIRING_RESULT a & 0xFF. Success never changes settings: Lua commits them.
 #define ILC_PAIRING_OUTCOMES(X)                                                                             \
     X(ILC_PAIR_, READY, 1, "proved on the pad; commit the device (and the alias if a slot was learned)")    \
@@ -472,7 +483,8 @@
     E(hud_foe_flag, ilc_hud_foe_flag, uint8_t, ILC_HUD_FOE_FLAGS)                                        \
     E(hud_word_kind, ilc_hud_word_kind, uint8_t, ILC_HUD_WORD_KINDS)                                     \
     E(hud_tag, ilc_hud_tag, uint8_t, ILC_HUD_TAGS)                                                       \
-    E(theme_flag, ilc_theme_flag, uint8_t, ILC_THEME_FLAGS)
+    E(theme_flag, ilc_theme_flag, uint8_t, ILC_THEME_FLAGS)                                              \
+    E(growth_flag, ilc_growth_flag, uint8_t, ILC_GROWTH_FLAGS)
 
 // Fields: X(kind, type, name, count, min, max, doc). VAL/ARR integers range-checked inbound, REC/RECS nested,
 // PAD reserved zero bytes, BYTES opaque (checked by hand). Ranges on outbound-only records are informative.
@@ -563,7 +575,8 @@
     X(VAL, uint8_t, menu_backdrop, 1, 0, ILC_ENUM_MAX(ILC_MENU_BACKDROPS), "main menu backdrop, ilc_menu_backdrop; BLACK: the stage on black") \
     X(VAL, uint8_t, menu_backdrop_focus, 1, 0, ILC_ENUM_MAX(ILC_MENU_FOCI), "3D menu backdrop focus, ilc_menu_focus; SHARP: no blur") \
     X(VAL, uint8_t, menu_aa, 1, 0, ILC_ENUM_MAX(ILC_MENU_AAS), "main menu anti-aliasing, ilc_menu_aa; OFF: no pass") \
-    X(PAD, uint8_t, reserved_menu, 2, 0, 0, "")
+    X(VAL, uint8_t, job_growth, 1, 0, 1, "job-tied stat growth (GA-01/GA-02); 0 = future level-ups grow natively. Acts with co-op off") \
+    X(PAD, uint8_t, reserved_growth, 1, 0, 0, "")
 
 #define ILC_SETTINGS_ACK_FIELDS(X)                                                                          \
     X(REC, ilc_header, header, 1, 0, 0, "generation = the generation sent")                                 \
@@ -736,6 +749,25 @@
     X(VAL, uint32_t, scans, 1, 0, 0xFFFFFFFFu, "completed scans of the themes folder (0: the first is still running)") \
     X(PAD, uint8_t, reserved, 4, 0, 0, "")                                                               \
     X(RECS, ilc_theme_entry, entries, ILC_THEMES_MAX, 0, 0, "the first count are used, the rest all zero")
+
+#define ILC_GROWTH_MEMBER_FIELDS(X)                                                                      \
+    X(VAL, uint8_t, valid, 1, 0, 1, "1: the member's history is present; 0: every other byte is zero")   \
+    X(VAL, uint8_t, tracked_from, 1, 0, ILC_GROWTH_LEVEL_MAX, "steps to levels up to this one grew natively") \
+    X(VAL, uint8_t, max_level, 1, 0, ILC_GROWTH_LEVEL_MAX, "the level the history ends at")              \
+    X(VAL, uint8_t, fp_level, 1, 0, ILC_GROWTH_LEVEL_MAX, "fingerprint: the record's level, equal to max_level") \
+    X(VAL, uint16_t, carry_hp, 1, 0, 999, "HP gain remainder in thousandths")                            \
+    X(VAL, uint16_t, carry_mp, 1, 0, 999, "MP gain remainder in thousandths")                            \
+    X(VAL, uint32_t, fp_hp, 1, 0, 0xFFFFFFFFu, "fingerprint: the HP accumulator")                        \
+    X(VAL, uint16_t, fp_mp, 1, 0, 0xFFFFu, "fingerprint: the MP accumulator's bits")                     \
+    X(PAD, uint8_t, reserved, 2, 0, 0, "")                                                               \
+    X(ARR, uint32_t, fp_stat, 4, 0, 0xFFFFFFFFu, "fingerprint: the Str, Mag, Vit and Spd accumulators' float bits") \
+    X(BYTES, uint8_t, jobs, ILC_GROWTH_JOB_BYTES, 0, 0, "bytes 2t, 2t+1: the jobs of the step that reached level t; 255 255 = native")
+
+#define ILC_GROWTH_FIELDS(X)                                                                             \
+    X(REC, ilc_header, header, 1, 0, 0, "record_type GROWTH")                                            \
+    X(VAL, uint32_t, flags, 1, 0, ILC_ENUM_OR(ILC_GROWTH_FLAGS), "ilc_growth_flag bits")                 \
+    X(PAD, uint8_t, reserved, 4, 0, 0, "")                                                               \
+    X(RECS, ilc_growth_member, members, ILC_CHARACTERS, 0, 0, "members 0..5")
 
 #define ILC_COUNTERS_FIELDS(X)                                                                              \
     X(REC, ilc_header, header, 1, 0, 0, "record_type COUNTERS; generation = applied generation")            \
@@ -920,7 +952,9 @@
     S(ilc_hud_proc, 23, ILC_HUD_PROC_FIELDS, "")                                                         \
     S(ilc_hud_states, 24, ILC_HUD_STATES_FIELDS, "PUSH_HUD_STATES in")                                   \
     S(ilc_theme_entry, 25, ILC_THEME_ENTRY_FIELDS, "")                                                   \
-    S(ilc_themes_reply, 26, ILC_THEMES_REPLY_FIELDS, "GET_THEMES out")
+    S(ilc_themes_reply, 26, ILC_THEMES_REPLY_FIELDS, "GET_THEMES out")                                   \
+    S(ilc_growth_member, 27, ILC_GROWTH_MEMBER_FIELDS, "")                                               \
+    S(ilc_growth, 28, ILC_GROWTH_FIELDS, "GET_GROWTH out, SET_GROWTH in")
 
 #define ILC_CONST_DECL(name, value, doc) inline constexpr uint32_t ILC_##name = value;
 ILC_CONSTANTS(ILC_CONST_DECL)

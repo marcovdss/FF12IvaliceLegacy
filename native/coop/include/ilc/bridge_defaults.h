@@ -127,6 +127,7 @@ constexpr ilc_settings default_settings()
     s.menu_backdrop = ILC_MENU_BACKDROP_BLACK;
     s.menu_backdrop_focus = ILC_MENU_FOCUS_SHARP;
     s.menu_aa = ILC_MENU_AA_GAME;
+    s.job_growth = 1;
     s.kill_switch[0].kind = ILC_BIND_KEY;
     s.kill_switch[0].code = 0x77;  // F8
 

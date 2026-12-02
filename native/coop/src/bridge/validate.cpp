@@ -601,6 +601,52 @@ bool validate_settings(const ilc_settings& s, reject* out)
     return check_hotkey_clashes(s, out);
 }
 
+bool validate_growth(const ilc_growth& g, reject* out)
+{
+    using G = ilc_growth;
+    using M = ilc_growth_member;
+    if (!check_fields(g, 0, out)) {
+        return false;
+    }
+    const uint32_t mode = g.flags & (ILC_GROWTH_RESET | ILC_GROWTH_LOAD);
+    if (mode != ILC_GROWTH_RESET && mode != ILC_GROWTH_LOAD) {
+        return fail(out, ILC_E_CONFLICT, FID(G, flags), 0, 0);
+    }
+    if ((g.flags & ~(ILC_GROWTH_RESET | ILC_GROWTH_LOAD)) != 0) {
+        return fail(out, ILC_E_BAD_FIELD, FID(G, flags), 0, 0);
+    }
+    for (uint32_t k = 0; k < ILC_CHARACTERS; ++k) {
+        const M& m = g.members[k];
+        uint32_t first = 0;
+        if (m.valid == 0 || mode == ILC_GROWTH_RESET) {
+            if (!all_zero(reinterpret_cast<const uint8_t*>(&m), sizeof(m), &first)) {
+                return fail(out, ILC_E_BAD_FIELD, FID(G, members), k, first);
+            }
+            continue;
+        }
+        if (!check_fields(m, k, out)) {
+            return false;
+        }
+        if (m.max_level == 0 || m.fp_level != m.max_level) {
+            return fail(out, ILC_E_CONFLICT, FID(M, fp_level), k, 0);
+        }
+        if (m.tracked_from > m.max_level) {
+            return fail(out, ILC_E_CONFLICT, FID(M, tracked_from), k, 0);
+        }
+        for (uint32_t t = 0; t < ILC_GROWTH_JOB_BYTES / 2; ++t) {
+            const uint8_t a = m.jobs[2 * t];
+            const uint8_t b = m.jobs[2 * t + 1];
+            const bool inside = t > m.tracked_from && t <= m.max_level;
+            const bool ok = inside ? (a < 12 || a == 0xFF) && (b < 12 || b == 0xFF) && (a == 0xFF || a != b)
+                                   : a == 0xFF && b == 0xFF;
+            if (!ok) {
+                return fail(out, ILC_E_BAD_FIELD, FID(M, jobs), k, 2 * t);
+            }
+        }
+    }
+    return true;
+}
+
 bool validate_hud_states(const ilc_hud_states& s, reject* out)
 {
     using H = ilc_hud_states;

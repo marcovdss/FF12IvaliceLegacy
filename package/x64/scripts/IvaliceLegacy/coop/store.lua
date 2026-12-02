@@ -53,7 +53,8 @@ local SET = {moduleEnabled = 1, keyboardSeat = 3, colourMode = 4, logLevel = 5, 
              seats = 14, aliases = 15, subsystemsDisarm = 16, hudEnabled = 17, logExpand = 18, logFilter = 19,
              logFilterSeat = 20, hudElements = 21, sharedCamera = 22, guestInteractions = 23, townView = 24, waitPause = 25,
              guestPause = 26, logLinesCompact = 27, logLinesExpanded = 28, logFadeSeconds = 29, hudTheme = 30,
-             hudStatusIcons = 31, mainMenu = 32, vanillaHud = 33, menuBackdrop = 34, menuFocus = 35, menuAa = 36}
+             hudStatusIcons = 31, mainMenu = 32, vanillaHud = 33, menuBackdrop = 34, menuFocus = 35, menuAa = 36,
+             jobGrowth = 37}
 local SEAT = {character = 0, colour = 1, uiSounds = 2, parked = 3, device = 5, bindings = 6}
 local ECO = {present = 0, major = 1, minor = 2, patch = 3, divisor = 4, cap = 5}
 local DEV = {kind = 0, slot = 1, sdl = 3}
@@ -241,7 +242,8 @@ function M.create(opts)
                guestInteractions = rec[N.settings('guestInteractions')] == 1,
                townView = enumName('town_view', rec[N.settings('townView')]),
                waitPause = enumName('wait_pause', rec[N.settings('waitPause')]),
-               guestPause = rec[N.settings('guestPause')] == 1}
+               guestPause = rec[N.settings('guestPause')] == 1,
+               jobGrowth = rec[N.settings('jobGrowth')] == 1}
     local hud = rec[N.settings('hudElements')]
     st.battleHud = {enabled = rec[N.settings('hudEnabled')] == 1, elements = {}, log = {
       expandButton = rec[N.settings('logExpand')] == 0 and 'NONE' or enumName('pad_control', rec[N.settings('logExpand')]),
@@ -281,6 +283,7 @@ function M.create(opts)
     rec[N.settings('townView')] = enumVal('town_view', st.play.townView) or 0
     rec[N.settings('waitPause')] = enumVal('wait_pause', st.play.waitPause) or 0
     rec[N.settings('guestPause')] = st.play.guestPause and 1 or 0
+    rec[N.settings('jobGrowth')] = st.play.jobGrowth and 1 or 0
     rec[N.settings('hudTestDraw')] = st.diagnostics.hudTestDraw and 1 or 0
     rec[N.settings('developer')] = st.diagnostics.developer and 1 or 0
     local hud = 0
@@ -493,6 +496,7 @@ function M.create(opts)
         take(type(p.waitPause) == 'string' and E.wait_pause[p.waitPause] ~= nil, function() d.waitPause = p.waitPause end)
       end
       if present(p.guestPause) then take(isBool(p.guestPause), function() d.guestPause = p.guestPause end) end
+      if present(p.jobGrowth) then take(isBool(p.jobGrowth), function() d.jobGrowth = p.jobGrowth end) end
     end
     if type(loaded.diagnostics) == 'table' and present(loaded.diagnostics.hudTestDraw) then
       local v = loaded.diagnostics.hudTestDraw

@@ -5,6 +5,7 @@
 
 #include "bridge/bridge_internal.h"
 #include "control/control.h"
+#include "growth/growth.h"
 #include "ilc/bridge_abi.h"
 #include "hud/native.h"
 #include "hud/rings.h"
@@ -44,11 +45,12 @@ static_assert(UT01 >= 0 && patch::SITES[UT01].policy == ILC_SITE_POLICY_PATCH &&
                   patch::SITES[UT01].subsystem == ILC_SITE_SUBSYS_CORE && patch::SITES[UT01].kind == ILC_SITE_KIND_CALL,
               "UT-01 is the CORE call site the tick runs on");
 
-// Only the tick and the background rows may be CORE, or a dry-armed boot would run another subsystem's handler.
+// Only the tick, the background rows and job growth may be CORE, or a dry-armed boot would run another subsystem's
+// handler.
 constexpr bool core_allowed(const char* id)
 {
     return same_id(id, "UT-01") || same_id(id, "FP-01") || same_id(id, "FP-03") || same_id(id, "FP-04") ||
-           same_id(id, "IN-06");
+           same_id(id, "IN-06") || same_id(id, "GA-01") || same_id(id, "GA-02");
 }
 constexpr uint32_t core_patch_rows()
 {
@@ -60,7 +62,7 @@ constexpr uint32_t core_patch_rows()
     }
     return n;
 }
-static_assert(core_patch_rows() == 5, "the CORE PATCH rows are exactly UT-01 and the four background rows");
+static_assert(core_patch_rows() == 7, "the CORE PATCH rows are exactly UT-01, the four background rows, GA-01 and GA-02");
 
 counters g_counters;
 volatile uint32_t g_in_tick = 0;
@@ -174,6 +176,8 @@ int32_t ut01(patch::ctx* c, uint32_t epoch)
         overlay::note_picker_tick();   // the stock leader picker fades the log the same way
     }
     overlay::hide::tick(patch::current_mode() == patch::MODE_LIVE);
+    // A gameplay rule: any mode, any co-op state.
+    growth::tick(epoch);
     const int32_t decision = party::after_wanted() ? patch::CALL_AROUND : patch::RUN_ORIGINAL;
     note_cost(started);
     __atomic_store_n(&g_in_tick, 0u, __ATOMIC_RELEASE);

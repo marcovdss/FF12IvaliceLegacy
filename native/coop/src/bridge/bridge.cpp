@@ -12,6 +12,7 @@
 #include "ilc/bridge_defaults.h"
 #include "ilc/version.h"
 #include "control/control.h"
+#include "growth/growth.h"
 #include "hud/battle_hud.h"
 #include "input/input_service.h"
 #include "overlay/states.h"
@@ -36,7 +37,8 @@ namespace {
 constexpr uint32_t OPS_MASK = (1u << ILC_OP_HELLO) | (1u << ILC_OP_SET_SETTINGS) | (1u << ILC_OP_COMMAND) |
                               (1u << ILC_OP_GET_STATUS) | (1u << ILC_OP_GET_SEATS) | (1u << ILC_OP_GET_DEVICES) |
                               (1u << ILC_OP_POP_EVENTS) | (1u << ILC_OP_GET_SETTINGS) | (1u << ILC_OP_GET_COUNTERS) |
-                              (1u << ILC_OP_PUSH_HUD_STATES) | (1u << ILC_OP_GET_THEMES);
+                              (1u << ILC_OP_PUSH_HUD_STATES) | (1u << ILC_OP_GET_THEMES) |
+                              (1u << ILC_OP_GET_GROWTH) | (1u << ILC_OP_SET_GROWTH);
 
 struct bridge_state {
     SRWLOCK lock;
@@ -369,6 +371,47 @@ int32_t op_push_hud_states(const void* in, uint32_t in_len)
     return r.code;
 }
 
+// Untrusted; job growth has its own seqlocks, so no bridge lock.
+int32_t op_set_growth(const void* in, uint32_t in_len)
+{
+    constexpr uint32_t op = ILC_OP_SET_GROWTH;
+    reject r = {0, 0, 0, 0};
+    static ilc_growth rec;   // only one SET_GROWTH copies at a time: growth::set_record refuses a second as BUSY
+    static volatile uint32_t copying = 0;
+    if (__atomic_exchange_n(&copying, 1u, __ATOMIC_ACQUIRE) != 0) {
+        return record_failure(op, ILC_E_BUSY);
+    }
+    memset(&rec, 0, sizeof(rec));
+    if (in_len != sizeof(ilc_growth)) {
+        r.code = ILC_E_BAD_LENGTH;
+    } else if (!copy_from_caller(&rec, in, sizeof(rec))) {
+        r.code = ILC_E_FAULT;
+    } else if (validate_header(rec.header, in_len, ILC_REC_GROWTH, &r) && validate_growth(rec, &r)) {
+        const int32_t status = growth::set_record(rec);
+        __atomic_store_n(&copying, 0u, __ATOMIC_RELEASE);
+        return status == 0 ? 0 : record_failure(op, status);
+    }
+    __atomic_store_n(&copying, 0u, __ATOMIC_RELEASE);
+    locked hold;
+    note_reject(op, r);
+    return r.code;
+}
+
+int32_t op_get_growth(void* out, uint32_t out_cap)
+{
+    if (out_cap < sizeof(ilc_growth)) {
+        return record_failure(ILC_OP_GET_GROWTH, ILC_E_OUT_TOO_SMALL);
+    }
+    ilc_growth reply;
+    memset(&reply, 0, sizeof(reply));
+    const int32_t status = growth::get_record(&reply);
+    if (status != 0) {
+        return record_failure(ILC_OP_GET_GROWTH, status);
+    }
+    fill_header(reply.header, ILC_REC_GROWTH, sizeof(reply), 0);
+    return deliver(out, &reply, sizeof(reply));
+}
+
 int32_t op_get_status(void* out, uint32_t out_cap)
 {
     if (out_cap < sizeof(ilc_status)) {
@@ -663,7 +706,7 @@ int32_t bridge_call(uint64_t op_arg, const void* in, uint64_t in_len_arg, void* 
         return record_failure(op, ILC_E_BAD_ARGS);
     }
     const bool query = op != ILC_OP_HELLO && op != ILC_OP_SET_SETTINGS && op != ILC_OP_COMMAND &&
-                       op != ILC_OP_PUSH_HUD_STATES;
+                       op != ILC_OP_PUSH_HUD_STATES && op != ILC_OP_SET_GROWTH;
     switch (op) {
     case ILC_OP_HELLO:
     case ILC_OP_SET_SETTINGS:
@@ -676,6 +719,8 @@ int32_t bridge_call(uint64_t op_arg, const void* in, uint64_t in_len_arg, void* 
     case ILC_OP_GET_COUNTERS:
     case ILC_OP_PUSH_HUD_STATES:
     case ILC_OP_GET_THEMES:
+    case ILC_OP_GET_GROWTH:
+    case ILC_OP_SET_GROWTH:
     case ILC_OP_TEST_SAFE_POINT:
         break;
     default:
@@ -694,6 +739,8 @@ int32_t bridge_call(uint64_t op_arg, const void* in, uint64_t in_len_arg, void* 
         return op_command(in, in_len, out_cap);
     case ILC_OP_PUSH_HUD_STATES:
         return op_push_hud_states(in, in_len);   // records its own failures
+    case ILC_OP_SET_GROWTH:
+        return op_set_growth(in, in_len);        // records its own failures
     case ILC_OP_GET_STATUS:
         status = op_get_status(out, out_cap);
         break;
@@ -714,6 +761,9 @@ int32_t bridge_call(uint64_t op_arg, const void* in, uint64_t in_len_arg, void* 
         break;
     case ILC_OP_GET_THEMES:
         status = op_get_themes(out, out_cap);
+        break;
+    case ILC_OP_GET_GROWTH:
+        status = op_get_growth(out, out_cap);
         break;
     case ILC_OP_TEST_SAFE_POINT:
         status = op_test_safe_point(out, out_cap);

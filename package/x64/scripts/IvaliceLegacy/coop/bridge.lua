@@ -294,6 +294,18 @@ function M.create(opts)
     return out
   end
 
+  -- Job growth's history of members 0..5 (growth.lua turns it into the save file and back).
+  function B.get_growth()
+    if not E.op.GET_GROWTH then return nil, 'unsupported' end
+    return call(E.op.GET_GROWTH, nil, 'ilc_growth')
+  end
+
+  function B.set_growth(rec)
+    if not E.op.SET_GROWTH then return nil, 'unsupported' end
+    local bytes = type(rec) == 'string' and rec or C.encode('ilc_growth', rec)
+    return call(E.op.SET_GROWTH, bytes, nil)
+  end
+
   function B.get_devices()
     local r, err = call(E.op.GET_DEVICES, nil, 'ilc_devices_reply', 32)
     if r and r.count > schema.const.DEVICES_MAX then return nil, 'bad device count' end

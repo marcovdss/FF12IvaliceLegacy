@@ -86,6 +86,24 @@ stay close to the base game's, but each job grows the stats its weapons and role
 | White Mage | Devotion Lore | Magick +4, Magick Resist +3 | Magick +5, Magick Resist +4 |
 | Black Mage | Sorcery Lore | Magick +6 | Magick +8 |
 
+**Job growth.** Each level a character gains grows their stats in the shape of the job they hold at that moment: a
+Knight gains more HP and Vitality, a Black Mage more MP and Magick. With two jobs, the level follows that hybrid's own
+growth. Each character keeps their own base, so Basch stays sturdier than Penelo in any job. The total of every level
+equals the base game's, so only the shape changes, never the overall power.
+
+- What a level gave stays. After Reset Jobs with Montblanc, the levels already earned keep their growth, and new
+  levels follow the new job. Levels gained with no job grow as in the base game.
+- On a save from before this feature, the levels already gained stay as they were and growth by job starts from the
+  next level.
+- Each save keeps a small record of the job behind every level (`IvaliceLegacyGrowth.json` in the save's folder),
+  used when the game rebuilds a character, such as Penelo rejoining the party. If the record is missing or belongs to
+  another save, those levels count as base-game growth.
+- Gained stats are written into the save. Turning the feature off or removing the mod changes only the levels gained
+  afterwards.
+- Guests, Espers and level 99 are untouched. Gear and job stat trainings add on top as before.
+- Setting: Mod Menu, Co-op, Play, **Job growth** (On by default). It works with co-op off, as long as the co-op module
+  starts with the game.
+
 
 ## Hybrid jobs
 

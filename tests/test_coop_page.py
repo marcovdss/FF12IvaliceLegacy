@@ -32,7 +32,7 @@ TREE = [
     ('players', 'submenu', [('opCancelPlayers', 'button'), player_page(1), player_page(2), player_page(3), player_page(4),
                             ('keyboardSeat', 'carousel')]),
     ('play', 'submenu', [('sharedCamera', 'toggle'), ('guestInteractions', 'toggle'), ('townView', 'carousel'),
-                         ('waitPause', 'carousel'), ('guestPause', 'toggle')]),
+                         ('waitPause', 'carousel'), ('guestPause', 'toggle'), ('jobGrowth', 'toggle')]),
     ('hud', 'submenu', [
         ('hudStatus', 'statusButton'),
         ('hudPreset', 'carousel'),
@@ -80,6 +80,7 @@ VALUE_ROWS = {
     'townView': ('Towns show', ['Players only', 'Whole party'], 0),
     'waitPause': ('Wait mode pauses', ['Only when all are in a menu', 'When any player is in a menu'], 0),
     'guestPause': ('Guests may pause', ['No', 'Yes'], 1),
+    'jobGrowth': ('Job growth', ['Off', 'On'], 1),
     'hudPreset': ('Battle HUD', ['Off', 'Light', 'Standard', 'Full', 'Custom'], 2),
     'hudStatusIcons': ('Status icons', ['Our icons', 'Vanilla', 'Improved vanilla'], 2),
     'mainMenu': ('Main menu', ['Diorama', 'Vanilla'], 0),
@@ -139,10 +140,10 @@ class TreeTest(unittest.TestCase):
 
         first_level = (leaves(tree) + leaves(top['players'][2]) + leaves(top['play'][2]) + leaves(top['hud'][2]) +
                        [x for r in top['players'][2] if r[1] == 'submenu' for x in leaves(r[2])])
-        self.assertEqual(len(first_level), 2 + 1 + 1 + 11 + 5 + 10 + 3, 'status, co-op, the hidden settings warning; keyboard; P1 two rows and 3 x 3 player rows; 5 rules; 10 HUD rows (status, preset, theme, status icons, main menu, menu backdrop, menu backdrop focus, menu anti-aliasing, vanilla HUD, colours); 3 guest checks')
+        self.assertEqual(len(first_level), 2 + 1 + 1 + 11 + 6 + 10 + 3, 'status, co-op, the hidden settings warning; keyboard; P1 two rows and 3 x 3 player rows; 6 rules; 10 HUD rows (status, preset, theme, status icons, main menu, menu backdrop, menu backdrop focus, menu anti-aliasing, vanilla HUD, colours); 3 guest checks')
         player_facing = [r for r in walk([x for x in tree if x[0] not in ('controls', 'advanced')])
                          if r[1] not in ('submenu', 'button')]
-        self.assertEqual(len(player_facing), 2 + 1 + 1 + 11 + 5 + 10 + 7 + 6 + 3 + 3,
+        self.assertEqual(len(player_facing), 2 + 1 + 1 + 11 + 6 + 10 + 7 + 6 + 3 + 3,
                          'with the Elements and Battle log pages and the Safety page (three status rows, no button)')
         for page_id in ('players', 'play', 'hud', 'controls', 'safety', 'advanced'):
             for r in walk(top[page_id][2]):
