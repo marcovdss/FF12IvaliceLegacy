@@ -1,7 +1,7 @@
 # Ivalice Legacy
 
 ![Game](https://img.shields.io/badge/FINAL%20FANTASY%20XII-The%20Zodiac%20Age%20(PC)-1f4e79)
-![Version](https://img.shields.io/badge/version-0.1.91-2e7d32)
+![Version](https://img.shields.io/badge/version-0.1.92-2e7d32)
 ![Players](https://img.shields.io/badge/players-1--4%20couch%20co--op-6a1b9a)
 ![Status](https://img.shields.io/badge/status-early%20development-c77c02)
 
@@ -24,6 +24,10 @@ The full list, system by system, is in the [feature guide](docs/FEATURES.md). Sh
 - **Jobs.** Twelve jobs replace the Zodiac Age boards: Knight, Lancer, Warrior, Samurai, Hunter, Gunner, Chemist,
   Green Mage, Time Mage, Mystic, White Mage and Black Mage. A second job fuses both boards into one hybrid board
   (Knight + White Mage is a Paladin), 66 hybrids in all. The legendary weapons sit behind their Espers on every board.
+- **Job growth.** Each level grows a character's stats in the shape of the job held at that moment: a Knight gains
+  more HP and Vitality, a Black Mage more MP and Magick, each hybrid its own mix. The total per level stays the
+  base game's, so only the shape changes. Levels already earned keep their growth after Reset Jobs, so a character's
+  past jobs keep counting.
 - **Clan Proficiency.** Montblanc's 12 Clan ranks unlock each job's Proficiency line in three stages. A line stays
   with its job, so switching jobs costs nothing.
 - **Weapons.** Each weapon family plays differently. Axes wear Defense down over a fight, guns never miss and ignore
@@ -117,7 +121,7 @@ then deploy. Dynamic Bosses and Instanced Foes stay as shipped; the only Dynamic
 To install by hand, copy the package's `mods` and `x64` folders into the game folder and merge.
 
 To uninstall, disable the mod in Vortex or delete the files that came from the package. Normal saves are never
-touched.
+touched. Stats gained through job growth are part of your Legacy save and stay after an uninstall.
 
 ## Building from source
 
@@ -158,7 +162,6 @@ tests. The Lua tests need [Lupa](https://pypi.org/project/lupa/).
 ## Planned
 
 - LAN and online co-op
-- Stat growth that follows the current job, as in FFXI
 - A unique fight and reward for each King, and a reworked Clan Centurio
 - Job armour lines and more gear with real trade-offs
 - A signature command for each hybrid
