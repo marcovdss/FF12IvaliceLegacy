@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the party list row additions (see party_rows.h).
 #include "hud/party_rows.h"
 #include "runtime/loopback.h"
 
@@ -21,57 +20,49 @@ namespace sf = snapfacts;
 using detail::copy_bytes;
 using detail::zero_bytes;
 
-// ---- game facts (FFXII_TZA.exe 1.0.4.0, VAs at the pinned base 0x120000) --------------------------------------------
-// The party row update 0x29a0a0 calls the HP digits function 0x297d10(row, hp, status) at 0x29a550 with rbx = the
-// party-HUD record (+0x24 maximum HP). 0x297d10 returns early while hp == row+0xe0 (the HP cache) and row+0x108 (the
-// status colour entry) is null; otherwise it computes the colour (white, or a pulsing palette colour for a status
-// colour class) and calls the digit setter 0x29f6e0(first digit node, digits, 0, rgba, hp) at 0x297df1, after
-// `mov rcx, rsi` at 0x297dee (rdi = row). The cache itself is written by the caller after the call returns.
+// Row update 0x29a0a0 calls 0x297d10(row, hp, status) at 0x29a550, rbx = party-HUD record (+0x24 max HP). It returns
+// early while hp == row+0xe0 and row+0x108 is null, else calls digit setter 0x29f6e0 at 0x297df1 (rdi = row).
 constexpr uint64_t SITE_HP_CALL = 0x29A550;      // VA: `call 0x297d10` (HD-02)
 constexpr uint64_t SITE_DIGITS_CALL = 0x297DF1;  // VA: `call 0x29f6e0` after `mov rcx, rsi` (HD-03)
 constexpr uint32_t ROW_HP_CACHE = 0xE0;          // u32 in the row window: the HP the digits show
 constexpr uint32_t HUD_RECORD_HP_MAX = 0x24;     // u32 in the party-HUD record
-constexpr uint32_t HP_CACHE_FORCE = 0xFFFFFFFFu; // NOTADDR: no HP equals it: the digits are set again
-// Actors and member records (read on the co-op thread only).
-constexpr uint32_t ACTOR_ACTION = 0x714;         // u16: the action the actor performs (0xffff none)
-constexpr uint16_t ACTION_LIMIT = 0x21F;         // battle action ids are below the action table's bound
-constexpr uint32_t REC_STATE = 0x00;             // u8 of the member record: bit 2 = gambits on
+constexpr uint32_t HP_CACHE_FORCE = 0xFFFFFFFFu; // NOTADDR: no HP equals it, so the digits are set again
+// Co-op thread only.
+constexpr uint32_t ACTOR_ACTION = 0x714;         // u16, 0xffff none
+constexpr uint16_t ACTION_LIMIT = 0x21F;         // battle action ids are below this bound
+constexpr uint32_t REC_STATE = 0x00;             // u8: bit 2 = gambits on
 constexpr uint8_t REC_GAMBITS_ON = 0x04;
-constexpr uint16_t REGULARS = 6;                 // party ids 0..5: the six regulars (ilc_character order)
+constexpr uint16_t REGULARS = 6;                 // party ids 0..5, ilc_character order
 constexpr uint16_t ESPER_FIRST = 27;
 constexpr uint16_t ESPER_LAST = 39;
 
-// ---- the anchor table ------------------------------------------------------------------------------------------------
-// Layout units (the field MRP's authoring units) map to canvas units with one scale, 15/13: the stock row pitch on
-// screen (60) over the stock gap (52) [U: the root space is assumed to be the 1920x1080 authoring space]. y: the stock bottom row's top (G40.y = 228) sits at canvas 970
-// (the measured party-target geometry: rows at 790 + 60 * visual row, four rows). x: each geometry has its
-// member-name origin in canvas units (the party-target hand's tip: the measured hand at x 1184, 64 wide, and its reduced
-// form scaled 3/4 about (1972, 1027)), and every other entry is placed by its layout distance from the name entry.
+// Layout units map to canvas at 15/13 (stock pitch 60 over gap 52) in a 1920x1080 root; stock bottom row top
+// (G40.y = 228) sits at canvas 970.
 constexpr int32_t SCALE_NUM = 15;
 constexpr int32_t SCALE_DEN = 13;
 constexpr int32_t Y_LAYOUT_REF = 228;   // stock G40.y
 constexpr int32_t Y_CANVAS_REF = 970;   // its canvas y
 
 struct geometry_facts {
-    // From the field MRP (stock values and the reduced transform's values, native_facts.h).
-    int16_t g40_y;          // G40 rect y
-    int16_t gap;            // G40 gap (row pitch)
-    int16_t name_ex, name_ey;                       // G40 E19 (member name), row-relative
-    int16_t gauge_ex, gauge_ey, gauge_ew, gauge_eh; // G40 E6 (HP gauge)
-    int16_t mp_end;                                 // right end of the MP number (G40 E17 x + w)
+    // Field MRP values (native_facts.h).
+    int16_t g40_y;
+    int16_t gap;            // row pitch
+    int16_t name_ex, name_ey;                       // G40 E19 member name, row-relative
+    int16_t gauge_ex, gauge_ey, gauge_ew, gauge_eh; // G40 E6 HP gauge
+    int16_t mp_end;                                 // G40 E17 x + w
     int16_t action_dx, action_dy;                   // G50 root minus G40 root
-    int16_t label_ex, label_ey;                     // G50 E1 (ACTION label)
-    uint16_t label_scale;                           // its text scale
-    int16_t again_ex, again_ey, again_ew;           // G50 E0 (action gauge)
+    int16_t label_ex, label_ey;                     // G50 E1 ACTION label
+    uint16_t label_scale;
+    int16_t again_ex, again_ey, again_ew;           // G50 E0 action gauge
     // Canvas units.
-    int16_t cursor_left, cursor_dy;                 // the party-target hand's sprite: x, and y below the row top
-    int16_t cursor_w, cursor_h;                     // its size (native glove 64x54, reduced 48x40)
-    int16_t name_x;                                 // the member name's left edge (the hand's tip: left + w - 2)
-    int16_t edge_dx, edge_w, edge_dy, edge_inset;   // seat edge: x = name_x + edge_dx; h = pitch - 2 * inset
-    int16_t numeral_dx;                             // numeral x = edge x + numeral_dx
+    int16_t cursor_left, cursor_dy;                 // party-target hand: x, and y below the row top
+    int16_t cursor_w, cursor_h;                     // native glove 64x54, reduced 48x40
+    int16_t name_x;                                 // the hand's tip: left + w - 2
+    int16_t edge_dx, edge_w, edge_dy, edge_inset;   // x = name_x + edge_dx; h = pitch - 2 * inset
+    int16_t numeral_dx;
     uint16_t numeral_scale;
-    int16_t icon_gap, icon_dy, icon_w, icon_h, icon_stride;   // status icons, right of the MP number
-    int16_t timer_dy;                                         // time left, under its icon
+    int16_t icon_gap, icon_dy, icon_w, icon_h, icon_stride;   // right of the MP number
+    int16_t timer_dy;                                         // under its icon
     uint16_t timer_scale;
     uint16_t suffix_scale;
     int16_t suffix_dx;
@@ -79,11 +70,11 @@ struct geometry_facts {
 
 constexpr geometry_facts GEOMETRY[GEOMETRY_COUNT] = {
     // stock: G40 (202, 228, 1200, 58) gap 52; E19 (540, 8, 168, 32); E6 (680, 36, 200, 22); E17 (1014, 10, 26, 34);
-    //        G50 (170, 230) E1 (236, 0) scale 80, E0 (292, 29, 200, 24)
+    // G50 (170, 230) E1 (236, 0) scale 80, E0 (292, 29, 200, 24)
     {228, 52, 540, 8, 680, 36, 200, 22, 1040, -32, 2, 236, 0, 80, 292, 29, 200,
      1184, 8, 64, 54, 1246, -12, 4, 0, 5, -18, 80, 8, 6, 24, 30, 30, 32, 45, 60, 6},
     // reduced: G40 (122, 242, 900, 44) gap 42; E19 (405, 3, 126, 24); E6 (510, 27, 150, 17); E17 ends at 778
-    //          (x 761, w 20 at 85 %); G50 (78, 244) E1 (165, 0) scale 56, E0 (183, 20, 140, 17)
+    // (x 761, w 20 at 85 %); G50 (78, 244) E1 (165, 0) scale 56, E0 (183, 20, 140, 17)
     {242, 42, 405, 3, 510, 27, 150, 17, 778, -44, 2, 165, 0, 56, 183, 20, 140,
      1381, 5, 48, 40, 1427, -10, 4, 0, 4, -15, 64, 6, 5, 18, 22, 24, 25, 38, 48, 5},
 };
@@ -109,12 +100,12 @@ int16_t s16(int32_t v)
     return static_cast<int16_t>(v < -32768 ? -32768 : (v > 32767 ? 32767 : v));
 }
 
-// ---- colours (0x80 = 1.0) ---------------------------------------------------------------------------------------------
+// 0x80 = 1.0
 constexpr rgba half(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 0x80)
 {
     return {static_cast<uint8_t>((r + 1) / 2), static_cast<uint8_t>((g + 1) / 2), static_cast<uint8_t>((b + 1) / 2), a};
 }
-// The seat palette in ilc_colour order (the same RGB as the canvas test draw), and the gambit silver.
+// ilc_colour order, then the gambit silver.
 const rgba PALETTE[ILC_ENUM_COUNT(ILC_COLOURS)] = {
     half(70, 130, 240),   // sapphire
     half(230, 60, 70),    // ruby
@@ -125,13 +116,12 @@ const rgba PALETTE[ILC_ENUM_COUNT(ILC_COLOURS)] = {
     half(205, 127, 50),   // bronze
 };
 constexpr rgba SILVER = half(192, 200, 216);
-constexpr rgba GHOST = half(244, 212, 139);          // pale gold: the HP just lost
+constexpr rgba GHOST = half(244, 212, 139);          // the HP just lost
 constexpr rgba TEXT_WHITE = {0x80, 0x80, 0x80, 0x80};
 constexpr rgba GLOW_RED = {0x9C, 0x2C, 0x2C, 0x80};  // a little over 1.0 in red: the number glows
 constexpr uint8_t DIM_ALPHA = 0x48;
 
-// ---- module state ------------------------------------------------------------------------------------------------------
-uintptr_t g_base = 0x120000;  // NOTADDR: the pinned image base until attach
+uintptr_t g_base = 0x120000;  // NOTADDR: pinned image base until attach
 counters g_counters = {};
 volatile uint32_t g_enabled = 1;
 volatile uint32_t g_parts = PART_ALL;
@@ -140,27 +130,25 @@ patch::record_slot<rows_record> g_slot = {};
 uint32_t g_published = 0;
 uint64_t g_generation = 0;
 
-// Co-op thread: settings.
 uint8_t g_colour_mode = ILC_COLOUR_MODE_CHARACTER;
 uint8_t g_seat_colours[ILC_SEATS] = {ILC_COLOUR_GOLD, ILC_COLOUR_SAPPHIRE, ILC_COLOUR_EMERALD, ILC_COLOUR_AMETHYST};
 uint8_t g_character_colours[REGULARS] = {ILC_COLOUR_SAPPHIRE, ILC_COLOUR_PINK, ILC_COLOUR_AMETHYST,
                                          ILC_COLOUR_BRONZE,   ILC_COLOUR_EMERALD, ILC_COLOUR_GOLD};
 uint8_t g_last_geometry = GEOMETRY_NONE;
-int32_t g_forced_layout = -1;   // host tests: relayout's state as the sampler sees it
+int32_t g_forced_layout = -1;   // host tests
 
-// Game thread: the pass's ghosts and the HP colour handlers' state (one game thread runs the UI).
+// Game thread only.
 ghost g_ghosts[SNAP_MEMBERS];
-uint64_t g_glow_row = 0;       // HD-02 armed the glow for this row; HD-03 consumes it
+uint64_t g_glow_row = 0;       // HD-02 arms the glow for this row; HD-03 consumes it
 uint32_t g_glow_rgba = 0;
-uint64_t g_force_row = 0;      // HD-02 forced this row's digits: the cache goes back after the call
+uint64_t g_force_row = 0;      // HD-02 forced this row's digits; the cache is restored after the call
 uint32_t g_force_cache = 0;
 constexpr uint32_t COLOURED_MAX = 8;
-uint64_t g_coloured[COLOURED_MAX];   // rows whose digits carry our colour (compared only, never dereferenced)
+uint64_t g_coloured[COLOURED_MAX];   // compared only, never dereferenced
 uint32_t g_coloured_next = 0;
 
 void bump(volatile uint64_t& c) { __atomic_add_fetch(&c, 1, __ATOMIC_RELAXED); }
 
-// ---- the HP colour call rows -----------------------------------------------------------------------------------------
 constexpr bool same_id(const char* a, const char* b)
 {
     while (*a != '\0' && *a == *b) {
@@ -232,7 +220,6 @@ bool live()
     return __atomic_load_n(&g_attached, __ATOMIC_ACQUIRE) != 0 && patch::subsystem_live(ILC_SUBSYS_RENDER);
 }
 
-// ---- co-op thread: the record ------------------------------------------------------------------------------------------
 void withdraw_record()
 {
     if (g_published != 0) {
@@ -302,9 +289,7 @@ bool sample(uint64_t now, rows_record* out)
             }
         }
     }
-    // "Choosing..." sits in the native ACTION label's place, left of the row: exactly where a guest's menu window slides
-    // out (couch layout, layout.h). So it is shown only for Player 1 (whose menu is at the bottom-left) and only while
-    // no guest window is open; a guest's own window already shows what that guest is choosing.
+    // "Choosing..." sits where a guest window slides out: P1 only, and only while no guest window is open.
     frontend::seat_view views[frontend::SEATS];
     bool guest_open = false;
     for (uint32_t s = 0; s < frontend::SEATS; ++s) {
@@ -330,7 +315,6 @@ bool sample(uint64_t now, rows_record* out)
     return true;
 }
 
-// ---- game thread: the pass ----------------------------------------------------------------------------------------------
 struct emitter {
     canvas& cv;
     uint32_t left;
@@ -373,37 +357,43 @@ const row_extra* extra_for(const rows_record* rec, uint16_t member)
 
 bool is_esper(uint16_t member) { return member >= ESPER_FIRST && member <= ESPER_LAST; }
 
-// A short triangle-wave nudge (the native cursor's bob), 0..4 canvas units over 600 ms.
+// Triangle-wave bob like the native cursor: 0..4 canvas units over 600 ms.
 int32_t jab(uint64_t now)
 {
     const uint32_t t = static_cast<uint32_t>(now % 600);
     return static_cast<int32_t>(t < 300 ? t * 4 / 300 : (600 - t) * 4 / 300);
 }
 
-// Sort key of a status icon: beneficial first, then the soonest to run out (unknown time last), then the bit.
+// Ailments, then timed buffs, then gear buffs; soonest to expire first within a group.
 uint32_t pick_key(const status_pick& p)
 {
-    const uint32_t group = beneficial(p.id) ? 0u : 1u;
+    const uint32_t group = p.group;
     const uint32_t secs = p.seconds < 0 ? 0xFFFFu : (p.seconds > 0xFFFE ? 0xFFFEu : static_cast<uint32_t>(p.seconds));
     return group << 24 | secs << 8 | p.id;
 }
 
-}  // namespace
+}
 
-// Timed statuses that count down (the snapshot keeps a duration only for those), ordered by pick_key; the first
-// `cap` are returned.
+// Gear statuses (+0x3C) and ailments like Silence have no countdown: seconds -1.
 uint32_t pick_statuses(const hud_unit& u, uint32_t tick_scale, status_pick* out, uint32_t cap)
 {
+    constexpr uint32_t HIDDEN = (1u << 0) | (1u << 29) | (1u << 30);
+    const uint32_t active = (u.status_timed | u.status_lasting) & ~HIDDEN;
     status_pick all[SNAP_STATUS_IDS];
     uint32_t n = 0;
     for (uint32_t id = 1; id < SNAP_STATUS_IDS; ++id) {
-        if (u.duration[id] <= 0 || id == 29) {
-            continue;  // not counting down (HP Critical is not a timed status)
+        if ((active >> id & 1u) == 0) {
+            continue;
         }
         status_pick p{};
         p.id = static_cast<uint8_t>(id);
-        p.seconds = (id == STATUS_DOOM || id == STATUS_PETRIFY) ? u.duration[id] - 1
-                                                                : seconds_left(u.duration[id], tick_scale);
+        p.group = static_cast<uint8_t>(!beneficial(id) ? 0 : (u.duration[id] > 0 ? 1 : 2));
+        if (u.duration[id] <= 0) {
+            p.seconds = -1;
+        } else {
+            p.seconds = (id == STATUS_DOOM || id == STATUS_PETRIFY) ? u.duration[id] - 1
+                                                                    : seconds_left(u.duration[id], tick_scale);
+        }
         uint32_t at = n++;
         while (at > 0 && pick_key(all[at - 1]) > pick_key(p)) {
             all[at] = all[at - 1];
@@ -416,15 +406,27 @@ uint32_t pick_statuses(const hud_unit& u, uint32_t tick_scale, status_pick* out,
     return take;
 }
 
+uint32_t cycle_overflow(status_pick* picks, uint32_t n, uint32_t slots, uint64_t now_ms)
+{
+    if (slots == 0) {
+        return 0;
+    }
+    if (n <= slots) {
+        return n;
+    }
+    const uint32_t rest = n - (slots - 1);
+    picks[slots - 1] = picks[slots - 1 + static_cast<uint32_t>((now_ms / CYCLE_MS) % rest)];
+    return slots;
+}
+
 namespace {
 
 void draw_row(emitter& em, const anchor& a, const hud_unit& u, const row_extra* ex, const rows_record* rec,
               const hud_snapshot& s, uint32_t row_index, uint64_t now, uint32_t pieces)
 {
     if (is_esper(u.member)) {
-        return;  // the Esper row has its own layout (G47): nothing of ours on it
+        return;  // the Esper row has its own layout (G47)
     }
-    // Seat edge and numeral.
     const bool seated = u.seat >= 1 && u.seat <= SNAP_SEATS;
     const uint8_t colour_index = ex != nullptr ? ex->colour
                                                : (seated && rec != nullptr ? rec->seat_colour[u.seat - 1] : COLOUR_NONE);
@@ -449,7 +451,6 @@ void draw_row(emitter& em, const anchor& a, const hud_unit& u, const row_extra* 
     if ((u.flags & UNIT_PRESENT) == 0) {
         return;
     }
-    // Damage ghost on the HP gauge.
     if (row_index < SNAP_MEMBERS) {
         const uint32_t shown = ghost_step(g_ghosts[row_index], u.member, u.hp, u.hp_max, now);
         if (shown > u.hp && u.hp_max != 0 && (pieces & PART_GHOST) != 0) {
@@ -460,10 +461,12 @@ void draw_row(emitter& em, const anchor& a, const hud_unit& u, const row_extra* 
             em.sprite(ATLAS_PARTYTOP_4_C, 0, 5, 1, x0, a.gauge_y, GHOST, x1 - x0, a.gauge_h);
         }
     }
-    // Timed statuses with the time left.
-    status_pick picks[MAX_STATUS_ICONS];
+    status_pick picks[SNAP_STATUS_IDS];
     const uint32_t tick_scale = (s.head.flags & SNAP_TICKS) != 0 ? s.tick_scale : 0;
-    const uint32_t n = (pieces & PART_TIMERS) != 0 ? pick_statuses(u, tick_scale, picks, MAX_STATUS_ICONS) : 0;
+    const uint32_t n = (pieces & PART_TIMERS) != 0
+                           ? cycle_overflow(picks, pick_statuses(u, tick_scale, picks, SNAP_STATUS_IDS), MAX_STATUS_ICONS,
+                                            now)
+                           : 0;
     for (uint32_t k = 0; k < n; ++k) {
         const int32_t x = a.status_x + static_cast<int32_t>(k) * a.status_stride;
         rgba tint = TEXT_WHITE;
@@ -476,8 +479,7 @@ void draw_row(emitter& em, const anchor& a, const hud_unit& u, const row_extra* 
             em.text(x + a.timer_dx, a.status_y + a.timer_dy, t, tint, a.timer_scale);
         }
     }
-    // Action line: "Choosing..." in the ACTION label's place while the seat's menu is open and nothing is performed.
-    // Never the action's target: it only adds clutter, and the target lines show it, as in vanilla.
+    // Never the action's target: the target lines already show it, as in vanilla.
     if (ex == nullptr || (pieces & PART_ACTION) == 0) {
         return;
     }
@@ -489,9 +491,8 @@ void draw_row(emitter& em, const anchor& a, const hud_unit& u, const row_extra* 
     }
 }
 
-}  // namespace
+}
 
-// ---- geometry -----------------------------------------------------------------------------------------------------------
 uint8_t geometry_of(uint32_t layout_state)
 {
     switch (layout_state) {
@@ -503,7 +504,7 @@ uint8_t geometry_of(uint32_t layout_state)
     case relayout::LAYOUT_FAILED:
         return GEOMETRY_STOCK;
     default:
-        return GEOMETRY_NONE;  // not looked at, unloaded, invalid, foreign or busy: no layout we know
+        return GEOMETRY_NONE;  // not looked at, unloaded, invalid, foreign or busy
     }
 }
 
@@ -515,7 +516,7 @@ int32_t row_layout_y(uint8_t geometry, uint32_t index, uint32_t rows)
 
 int32_t canvas_y(uint8_t geometry, int32_t layout_y)
 {
-    (void)geometry;  // one mapping for both: the reduced rows keep the stock parent
+    (void)geometry;  // the reduced rows keep the stock parent
     return Y_CANVAS_REF + scale(layout_y - Y_LAYOUT_REF);
 }
 
@@ -565,7 +566,6 @@ bool row_anchor(uint8_t geometry, uint32_t index, uint32_t rows, anchor* out)
     return true;
 }
 
-// ---- rules ----------------------------------------------------------------------------------------------------------------
 bool low_hp(uint32_t hp, uint32_t hp_max, uint32_t status)
 {
     if (hp == 0 || (status & STATUS_KO) != 0) {
@@ -580,7 +580,7 @@ bool low_hp(uint32_t hp, uint32_t hp_max, uint32_t status)
 
 uint32_t glow_rgba(uint64_t now_ms)
 {
-    // A smoothstep triangle: 0 -> 1 -> 0 over the period; the alpha dips to GLOW_LOW_ALPHA at the middle.
+    // Smoothstep triangle over the period; alpha dips to GLOW_LOW_ALPHA at the middle.
     const uint32_t t = static_cast<uint32_t>(now_ms % GLOW_PERIOD_MS);
     const uint32_t tri = static_cast<uint32_t>(t * 2 <= GLOW_PERIOD_MS ? (t * 2048) / GLOW_PERIOD_MS
                                                                         : ((GLOW_PERIOD_MS - t) * 2048) / GLOW_PERIOD_MS);
@@ -686,11 +686,11 @@ rgba colour_rgba(uint8_t colour_index)
 uint32_t ghost_step(ghost& g, uint16_t member, uint32_t hp, uint32_t hp_max, uint64_t now_ms)
 {
     if (g.member != member || g.hp_max != hp_max || hp_max == 0) {
-        g = ghost{member, 0, hp_max, hp, hp, 0};   // another member in this row, or the maximum changed: start over
+        g = ghost{member, 0, hp_max, hp, hp, 0};   // new member in this row or max changed
         return hp;
     }
     if (hp < g.hp) {
-        // A hit: the ghost keeps what it shows now (a second hit extends it) and holds again.
+        // A second hit extends the ghost from what it shows now.
         const uint32_t showing = ghost_step(g, member, g.hp, hp_max, now_ms);
         g.from = showing;
         g.hit_ms = now_ms;
@@ -699,7 +699,7 @@ uint32_t ghost_step(ghost& g, uint16_t member, uint32_t hp, uint32_t hp_max, uin
     }
     g.hp = hp;
     if (hp >= g.from || g.hit_ms == 0) {
-        g.from = hp;   // healed past the ghost (a heal shows no ghost)
+        g.from = hp;   // a heal shows no ghost
         return hp;
     }
     const uint64_t since = now_ms >= g.hit_ms ? now_ms - g.hit_ms : 0;
@@ -710,14 +710,12 @@ uint32_t ghost_step(ghost& g, uint16_t member, uint32_t hp, uint32_t hp_max, uin
         g.from = hp;
         return hp;
     }
-    // Drain: smoothstep from `from` down to hp.
     const uint64_t t = ((since - GHOST_HOLD_MS) * 1024) / GHOST_DRAIN_MS;   // 0..1024
     const uint64_t s = (t * t * (3072 - 2 * t)) >> 20;                       // 0..1024
     const uint64_t span = g.from - hp;
     return g.from - static_cast<uint32_t>((span * s) / 1024);
 }
 
-// ---- module -----------------------------------------------------------------------------------------------------------------
 bool attach(uintptr_t image_base)
 {
     g_base = image_base;
@@ -753,7 +751,7 @@ void step(uint64_t now_ms)
         return;
     }
     {
-        ILC_LOOPBACK_COPY_STATIC(rows_record, FAM_ROWS, next, seam);  // the seam (host tests: the loopback codec)
+        ILC_LOOPBACK_COPY_STATIC(rows_record, FAM_ROWS, next, seam);  // host tests: the loopback codec
         g_slot.publish(seam);
     }
     g_published = 1;
@@ -805,7 +803,7 @@ void draw(canvas& cv, const driver::pass_input& in)
                       in.now_ms <= rec.sampled_ms + RECORD_STALE_MS;
     if (!have) {
         bump(g_counters.no_record);
-        return;  // the geometry is in the record: without it nothing is placed (the native list is unchanged)
+        return;  // no geometry: nothing placed
     }
     if (rec.enabled == 0) {
         return;
@@ -814,19 +812,19 @@ void draw(canvas& cv, const driver::pass_input& in)
         bump(g_counters.no_geometry);
         return;
     }
-    // Rows are bottom-anchored by the number of rows the HUD shows: rank them among the used slots.
+    // Bottom-anchored by the number the HUD shows.
     uint32_t rows = 0;
     for (uint32_t k = 0; k < s.member_count && k < SNAP_MEMBERS; ++k) {
         rows += s.members[k].member != sf::MEMBER_NONE ? 1u : 0u;
     }
-    // The pass's own cap, or less when the frame keeps the open menu windows' floor back (canvas::reserve).
+    // Less when the frame holds the menus' floor back.
     const uint32_t share = cv.room() < PASS_MAX_COMMANDS ? cv.room() : PASS_MAX_COMMANDS;
     emitter em{cv, share};
     const uint32_t pieces = parts();
     anchor at[SNAP_MEMBERS];
     bool placed[SNAP_MEMBERS];
-    uint32_t on_row[SNAP_MEMBERS];   // party-target hands already on each row
-    zero_bytes(at, sizeof(at));       // explicit: the game thread calls no C runtime function
+    uint32_t on_row[SNAP_MEMBERS];
+    zero_bytes(at, sizeof(at));       // the game thread calls no C runtime function
     zero_bytes(placed, sizeof(placed));
     zero_bytes(on_row, sizeof(on_row));
     uint32_t rank = 0;
@@ -840,8 +838,7 @@ void draw(canvas& cv, const driver::pass_input& in)
             draw_row(em, at[k], u, extra_for(&rec, u.member), &rec, s, k, in.now_ms, pieces);
         }
     }
-    // Party-target cursors: each seat whose target page points at a party row, in that seat's colour; a second
-    // hand on the same row steps left.
+    // A second hand on the same row steps left.
     for (uint32_t seat = 0; seat < SNAP_SEATS && (pieces & PART_CURSORS) != 0; ++seat) {
         const seat_target& t = s.seats[seat];
         if (t.on_page == 0 || t.handle == 0) {
@@ -864,7 +861,7 @@ void draw(canvas& cv, const driver::pass_input& in)
     }
 }
 
-// ---- the HP colour call rows (game thread, inside the party row update) ----------------------------------------------------
+// Game thread, inside the party row update.
 int32_t hp_call(patch::ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -880,7 +877,7 @@ int32_t hp_call(patch::ctx* c, uint32_t epoch)
     const bool glow = enabled() && (parts() & PART_GLOW) != 0 && load(c->rbx + HUD_RECORD_HP_MAX, &hp_max) &&
                       low_hp(static_cast<uint32_t>(c->rdx), hp_max, static_cast<uint32_t>(c->r8));
     if (!glow && coloured < 0) {
-        return patch::RUN_ORIGINAL;  // the common case: nothing of ours on this row
+        return patch::RUN_ORIGINAL;
     }
     uint32_t cache = 0;
     if (!load(row + ROW_HP_CACHE, &cache) || !store_u32(row + ROW_HP_CACHE, HP_CACHE_FORCE)) {
@@ -941,7 +938,6 @@ status_view status()
     return v;
 }
 
-// ---- host tests -------------------------------------------------------------------------------------------------------------
 void test_reset()
 {
     zero_bytes(const_cast<counters*>(&g_counters), sizeof(counters));
@@ -1020,4 +1016,4 @@ const ghost* test_ghosts()
     return g_ghosts;
 }
 
-}  // namespace ilc::hud::party_rows
+}

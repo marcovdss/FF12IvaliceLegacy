@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the co-op switches (see control.h).
 #include "control/control.h"
 
 #include <string.h>
@@ -17,7 +16,7 @@ namespace ilc::control {
 namespace {
 
 constexpr uint32_t ISOLATION = static_cast<uint32_t>(ILC_SUBSYS_INPUT_ISOLATION);
-constexpr uint32_t GUESTS = ILC_ACTIVE_SEATS_MAX;  // seats 2..GUESTS can toggle (P1 never)
+constexpr uint32_t GUESTS = ILC_ACTIVE_SEATS_MAX;  // seats 2..GUESTS can toggle, P1 never
 constexpr uint32_t TOGGLE_BIT = 1u << ILC_ACTION_TOGGLE_CONTROL;
 static_assert(ILC_ACTIVE_SEATS_MAX <= ILC_SEATS, "seat cap");
 static_assert(uint32_t{STATE_ON} == uint32_t{ILC_COOP_SWITCH_ON} &&
@@ -25,7 +24,7 @@ static_assert(uint32_t{STATE_ON} == uint32_t{ILC_COOP_SWITCH_ON} &&
                   uint32_t{STATE_OFF} == uint32_t{ILC_COOP_SWITCH_OFF},
               "the status field reports these states as they are");
 
-// ---- shared with the UI tick and the bridge (atomics) ----------------------------------------------------------
+// Shared with the UI tick and the bridge.
 volatile uint32_t g_state = STATE_ON;
 volatile uint32_t g_kill_request = 0;     // 0 none, 1 off, 2 on (bridge command)
 volatile uint32_t g_settings_mask = 0;    // the last mask a settings record asked for
@@ -37,7 +36,7 @@ volatile uint32_t g_parked = 0;
 volatile uint32_t g_capture_posted = 0;  // the bridge queued an on/off key capture
 counters g_counters;
 
-// ---- co-op thread only ---------------------------------------------------------------------------------------------
+// Co-op thread only.
 struct keys {
     uint8_t kill[ILC_KILL_SWITCH_BINDINGS];  // VK (keyboard or mouse button), 0 = none
 };
@@ -56,10 +55,10 @@ bool g_override_sticky[ILC_SEATS] = {};  // the input service is not running: th
 input::snapshot g_snapshot;     // too large for the stack
 uint32_t g_log[16];
 uint32_t g_log_count = 0;
-uint32_t g_capture_word = 0;       // the input service's on/off key capture word, as last seen
-uint64_t g_capture_post_until = 0; // a queued capture holds the keys until then (the input thread takes it)
-uint64_t g_capture_since = 0;      // the current hold began (0 = no hold)
-bool g_capture_capped = false;     // this hold ran past the cap: ignored until the word moves
+uint32_t g_capture_word = 0;       // as last seen
+uint64_t g_capture_post_until = 0; // a queued capture holds the keys until then
+uint64_t g_capture_since = 0;      // 0 = no hold
+bool g_capture_capped = false;     // ran past the cap: ignored until the word moves
 int64_t g_test_capture_word = -1;
 
 void bump(volatile uint64_t& c, uint64_t by = 1)
@@ -89,7 +88,7 @@ uint32_t settings_mask()
     return options::effective_subsystems(applied);
 }
 
-// Is the co-op on/off key being captured (control.h)? Then key samples only record state.
+// While the on/off key is being captured, key samples only record state.
 bool capture_holds(uint64_t now)
 {
     if (__atomic_exchange_n(&g_capture_posted, 0u, __ATOMIC_ACQ_REL) != 0) {
@@ -102,7 +101,7 @@ bool capture_holds(uint64_t now)
     g_capture_word = word;
     if (moved) {
         g_capture_capped = false;  // a new start or an end: a fresh hold
-        g_capture_post_until = 0;  // the input thread has taken the queued capture: its word rules from now on
+        g_capture_post_until = 0;  // the input thread took the queued capture: its word rules from now on
     }
     const bool holds = (word & 1u) != 0 || moved || now < g_capture_post_until;
     if (!holds) {
@@ -124,9 +123,7 @@ bool capture_holds(uint64_t now)
     return true;
 }
 
-// A press edge needs this sample and the previous one in the foreground (no edge out of an alt-tab). While the
-// on/off key is being captured no sample is trusted: the keys' state is recorded and nothing fires. Only the
-// kill-switch keys are read here (host-only); the guests' drop-in/out keys arrive as action edges.
+// An edge needs this and the previous sample in the foreground (no edge out of an alt-tab).
 bool read_kill_key(bool hold)
 {
     bool kill = false;
@@ -159,8 +156,7 @@ bool read_kill_key(bool hold)
     return kill;
 }
 
-// Every guest's drop-in/out (pad, keyboard owner's keys, and the other guests' own toggle keys, which the action
-// layer reads for them) arrives as a TOGGLE_CONTROL press edge.
+// Every guest's drop-in/out arrives as a TOGGLE_CONTROL press edge.
 uint32_t read_action_toggles()
 {
     uint32_t toggles = 0;
@@ -173,8 +169,7 @@ uint32_t read_action_toggles()
     return toggles;
 }
 
-// The live park bits: the input service's (its PARK command, the Mod Menu's), with a toggle's own bit on top until
-// the service reports it. P1's bit is always 0.
+// Plus a toggle's own bit until the service reports it. P1's bit is always 0.
 uint32_t park_bits(uint64_t now)
 {
     uint32_t service = 0;
@@ -207,7 +202,7 @@ void toggle_seat(uint32_t s, uint64_t now, uint32_t current)
     g_override_value = park ? (g_override_value | bit) : (g_override_value & ~bit);
     g_override_until[s] = now + OVERRIDE_HOLD_MS;
     g_override_sticky[s] = posted == ILC_E_NOT_READY;  // no service: the toggle is the only park source
-    camera::request_reset();  // every toggle resets the shared camera in place (snap to the new centre: no fly-in)
+    camera::request_reset();  // snap to the new centre, no fly-in
     bump(g_counters.toggles);
 }
 
@@ -219,8 +214,7 @@ void begin_release(uint64_t now)
 
 bool release_done(uint64_t now)
 {
-    // Isolation has released every pad and the Wait engine holds no pause (it gives a pause back at its next UI
-    // tick once co-op is off), or the cap ran out.
+    // The Wait engine gives a pause back at its next UI tick once co-op is off.
     if (isolation::release_settled() && !wait::owned()) {
         bump(g_counters.released_by_settle);
     } else if (now - g_release_t0 >= RELEASE_CAP_MS) {
@@ -237,7 +231,7 @@ void kill_on(uint64_t now)
     session::set_live_enabled(false);
     __atomic_store_n(&g_drop_pending, 0u, __ATOMIC_RELEASE);  // the kill switch's sequence supersedes it
     if (!g_releasing_for_drop) {
-        begin_release(now);  // an ordered drop already in progress keeps its start time
+        begin_release(now);  // an ordered drop in progress keeps its start time
     }
     g_releasing_for_drop = false;
     __atomic_store_n(&g_state, STATE_RELEASING, __ATOMIC_RELEASE);
@@ -250,7 +244,7 @@ void finish_kill(uint64_t now)
     }
     const uint32_t current = patch::subsystems_mask();
     if (!apply_mask(current & ~ISOLATION) || !apply_mask(0)) {
-        return;  // retried next beat; the release stays published meanwhile
+        return;  // retried next beat; the release stays published
     }
     isolation::end_release();
     __atomic_store_n(&g_drop_pending, 0u, __ATOMIC_RELEASE);
@@ -267,7 +261,7 @@ void revive()
     bump(g_counters.revives);
 }
 
-}  // namespace
+}
 
 void configure_from_settings(const ilc_settings& s)
 {
@@ -278,11 +272,11 @@ void configure_from_settings(const ilc_settings& s)
         if (b.kind == ILC_BIND_KEY && !mouse_vk) {  // mouse buttons as KEY codes are refused (validator too)
             k.kill[i] = static_cast<uint8_t>(b.code);
         } else if (b.kind == ILC_BIND_MOUSE && b.code == 2) {
-            k.kill[i] = 2;  // VK_RBUTTON; the left button is never a kill switch (the validator refuses it too)
+            k.kill[i] = 2;  // VK_RBUTTON; the left button is never a kill switch
         }
     }
     if (!g_configured || memcmp(&k, &g_keys, sizeof(k)) != 0) {
-        g_prev_focused = false;  // the next sample only records the keys' state: a rebind never fires at once
+        g_prev_focused = false;  // the next sample only records state: a rebind never fires at once
     }
     g_keys = k;
     g_configured = true;
@@ -305,13 +299,11 @@ void step(uint64_t now_ms)
         if (want_off) {
             kill_on(now_ms);
         } else if (g_releasing_for_drop && __atomic_load_n(&g_drop_pending, __ATOMIC_ACQUIRE) == 0) {
-            // A later settings record wanted INPUT_ISOLATION back before the drop ran: nothing to drop, and
-            // isolation must leave its release (else it would publish release-only records for good).
+            // INPUT_ISOLATION came back before the drop ran: leave the release or it keeps publishing release-only records.
             isolation::end_release();
             g_releasing_for_drop = false;
             bump(g_counters.drops_cancelled);
         } else if (__atomic_load_n(&g_drop_pending, __ATOMIC_ACQUIRE) != 0) {
-            // A settings record turned INPUT_ISOLATION off: release first, then apply the record's mask.
             if (!g_releasing_for_drop) {
                 g_releasing_for_drop = true;
                 begin_release(now_ms);
@@ -327,8 +319,7 @@ void step(uint64_t now_ms)
     } else if (want_on) {
         revive();
     } else if (patch::subsystems_mask() != 0) {
-        // OFF holds by itself: a mask computed before the kill and applied late by the UI tick (its retry after a
-        // busy lock) is taken back on the next beat.
+        // A mask applied late by the UI tick's retry is taken back on the next beat.
         if (apply_mask(0)) {
             bump(g_counters.off_reasserted);
         }
@@ -349,7 +340,7 @@ void step(uint64_t now_ms)
         }
     }
     __atomic_store_n(&g_parked, current, __ATOMIC_RELEASE);
-    session::set_live_parked(current);  // the session step that follows sees it: stock on the same beat
+    session::set_live_parked(current);  // the following session step sees it: stock on the same beat
 }
 
 void post_kill(bool off)
@@ -382,11 +373,11 @@ uint32_t mask_for_safe_point(uint32_t requested)
     }
     const uint32_t current = patch::subsystems_mask();
     if (state == STATE_RELEASING) {
-        return current;  // the kill switch's sequence owns the mask until it has finished
+        return current;  // the kill switch's sequence holds the mask until it has finished
     }
     if ((current & ISOLATION) != 0 && (requested & ISOLATION) == 0) {
         __atomic_store_n(&g_drop_pending, 1u, __ATOMIC_RELEASE);
-        return requested | ISOLATION;  // isolation stays until its release has run (the co-op thread drops it)
+        return requested | ISOLATION;  // isolation stays until its release has run
     }
     if ((requested & ISOLATION) != 0) {
         __atomic_store_n(&g_drop_pending, 0u, __ATOMIC_RELEASE);  // a later record wants it back: nothing to drop
@@ -471,4 +462,4 @@ uint32_t test_mask_log(uint32_t* out, uint32_t max)
     return n;
 }
 
-}  // namespace ilc::control
+}

@@ -1,8 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: exports for the guest battle-menu model (src/menu).
-//
-// The catalog builder, the model and the Gambits state are pure and passed through unchanged. The tables come
-// either from section files the test passes (as the External File Loader would load them) or from synthetic game
-// memory read through the live reader. Four seat menus live here so a test can drive them like the co-op thread.
+// Host tests only: the guest battle-menu model. Tables come from section files or synthetic memory via the live reader.
 #include <string.h>
 
 #include "menu/catalog.h"
@@ -25,11 +21,9 @@ seat_menu g_seats[4];
 
 seat_menu* seat_at(uint32_t seat) { return seat < 4 ? &g_seats[seat] : nullptr; }
 
-}  // namespace
+}
 
-// The same four seat menus, for the target and request tests (testsupport/submit_tests.cpp).
 seat_menu* menu_test_seat(uint32_t seat) { return seat_at(seat); }
-// The tables the menu exports use, for the cost and help tests (testsupport/cost_help_tests.cpp).
 catalog_tables* menu_test_tables() { return &g_tables; }
 
 extern "C" {
@@ -121,7 +115,7 @@ int32_t ILCT_MenuSeatCommit(uint32_t seat, const catalog* c, commit_result* resu
     return s ? model_commit(&s->model, *c, result) : -100;
 }
 
-// op: 0 open, 1 close, 2 toggle, 3 navigate(a, wrap b), 4 navigate page(a, size b), 5 confirm, 6 back,
+// 0 open, 1 close, 2 toggle, 3 navigate(a, wrap b), 4 navigate page(a, size b), 5 confirm, 6 back,
 // 7 set target count(a), 8 cycle group(a, available b)
 int32_t ILCT_MenuSeatOp(uint32_t seat, uint32_t op, int32_t a, uint32_t b, menu_event* out)
 {

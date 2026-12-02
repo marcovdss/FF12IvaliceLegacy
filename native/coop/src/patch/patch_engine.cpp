@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the patch layer around MinHook (see patch_engine.h for the rules).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <tlhelp32.h>
@@ -13,7 +12,7 @@
 
 using namespace ilc::patch;
 
-// Read by the stubs (patch_stubs.cpp): one gate byte and one continuation per site row.
+// Read by the stubs: one gate byte and one continuation per site row.
 extern "C" {
 volatile uint8_t ilc_patch_gate[SITE_COUNT];
 void* volatile ilc_patch_tramp[SITE_COUNT];
@@ -32,7 +31,7 @@ uint64_t default_clock()
     return GetTickCount64();
 }
 
-// Everything below is changed only under g_lock; the stubs and dispatch() read it without the lock.
+// Changed only under g_lock; the stubs and dispatch() read without it.
 SRWLOCK g_lock = SRWLOCK_INIT;
 uint64_t (*volatile g_clock)() = default_clock;
 liveness g_live = {0, 0, 0, 0, 0};
@@ -41,11 +40,11 @@ handler_fn volatile g_handlers[SITE_COUNT];
 after_fn volatile g_after[SITE_COUNT];   // call rows only
 handler_fn volatile g_stale[SITE_COUNT];  // CORE rows only: runs when the liveness sample is coherent but stale
 bool g_site_armed[SITE_COUNT];
-bool g_hooked[SITE_COUNT];   // MH_CreateHook succeeded for the row and the hook is ours
+bool g_hooked[SITE_COUNT];   // MH_CreateHook succeeded and the hook is ours
 volatile uint32_t g_subsystems = 0;  // closed until an applied settings record opens them
 volatile uint32_t g_mode = MODE_DRY;   // first boot is dry-armed
-volatile uint32_t g_faulted = 0;       // latched fault bits (atomic OR; cleared only by test_release_all)
-volatile uint64_t g_stale_fallbacks = 0;  // slow paths sent to stock by a stale or torn liveness sample
+volatile uint32_t g_faulted = 0;       // atomic OR; cleared only by test_release_all
+volatile uint64_t g_stale_fallbacks = 0;  // stale or torn liveness fallbacks
 uint32_t g_state = STATE_IDLE;
 uintptr_t g_base = 0;
 bool g_mh_initialized = false;
@@ -53,9 +52,9 @@ uint32_t g_inject_stage = TEST_NONE;
 uint32_t g_inject_row = 0;
 uint32_t g_mh_calls = 0;
 quiesce_hook_fn volatile g_quiesce_hook = nullptr;
-void* g_original[SITE_COUNT];  // MinHook's trampoline per row, as MH_CreateHook returned it
+void* g_original[SITE_COUNT];  // as MH_CreateHook returned it
 
-// The quiescence probe's working set: static, so nothing is allocated while threads are suspended.
+// Static so nothing is allocated while threads are suspended.
 DWORD g_probe_ids[QUIESCE_MAX_THREADS];
 HANDLE g_probe_handles[QUIESCE_MAX_THREADS];
 
@@ -81,13 +80,11 @@ bool island_row(uint32_t row)
     return island::is_call_row(row);
 }
 
-// MinHook owns the row (hooked and not a call row).
 bool mh_row(uint32_t row)
 {
     return g_hooked[row] && !island_row(row);
 }
 
-// ---- MinHook calls, counted -----------------------------------------------------------------------------------
 MH_STATUS mh_initialize() { ++g_mh_calls; return MH_Initialize(); }
 MH_STATUS mh_uninitialize() { ++g_mh_calls; return MH_Uninitialize(); }
 MH_STATUS mh_create(void* target, void* detour, void** original) { ++g_mh_calls; return MH_CreateHook(target, detour, original); }
@@ -95,14 +92,10 @@ MH_STATUS mh_remove(void* target) { ++g_mh_calls; return MH_RemoveHook(target); 
 MH_STATUS mh_queue_enable(void* target) { ++g_mh_calls; return MH_QueueEnableHook(target); }
 MH_STATUS mh_queue_disable(void* target) { ++g_mh_calls; return MH_QueueDisableHook(target); }
 MH_STATUS mh_apply() { ++g_mh_calls; return MH_ApplyQueued(); }
-// MH_DisableHook is never used. In MinHook 1.3.4 EnableHook() freezes the threads with ACTION_ENABLE whether it
-// enables or disables, so a disable leaves any thread that sits in the trampoline there (found by the image-twin
-// drills). The queued path (MH_QueueDisableHook + MH_ApplyQueued, ACTION_APPLY_QUEUED) and MH_RemoveHook on an
-// enabled hook (ACTION_DISABLE) move such a thread back to the original bytes; the layer only uses those.
+// MH_DisableHook is never used: in MinHook 1.3.4 it freezes threads with ACTION_ENABLE and leaves a thread sitting in
+// the trampoline there. MH_QueueDisableHook + MH_ApplyQueued and MH_RemoveHook on an enabled hook move it back.
 
-// ---- reading the image ---------------------------------------------------------------------------------------
-// True if [address, address + size) lies on committed pages without PAGE_GUARD/PAGE_NOACCESS, all executable
-// when `executable` is set.
+// Committed pages without PAGE_GUARD/PAGE_NOACCESS, all executable when `executable` is set.
 bool range_usable(const void* address, size_t size, bool executable)
 {
     const uintptr_t end = reinterpret_cast<uintptr_t>(address) + size;
@@ -127,7 +120,7 @@ bool read_bytes(void* dst, const void* src, size_t size, bool executable)
     return range_usable(src, size, executable) && ilc::copy_from_caller(dst, src, size);
 }
 
-// Every checked byte of a call row except the four rel32 bytes still holds its pinned value.
+// Every checked byte except the four rel32 bytes.
 bool call_row_rest_pinned(uintptr_t base, const site& s)
 {
     uint8_t buffer[CHECKED_MAX];
@@ -144,7 +137,7 @@ bool call_row_rest_pinned(uintptr_t base, const site& s)
     return true;
 }
 
-// 1 = the row's checked bytes match; 0 = they differ; -1 = unreadable.
+// 1 = match; 0 = differ; -1 = unreadable.
 int row_matches(uintptr_t base, const site& s, uint32_t from = 0)
 {
     uint8_t buffer[CHECKED_MAX];
@@ -182,7 +175,7 @@ int32_t finish(report* out, int32_t result, int32_t row = -1, int32_t detail = 0
     return result;
 }
 
-// Preflight without the lock (callers hold it). `skip` receives the PATCH rows whose GATE row did not match.
+// Callers hold the lock. `skip` receives the PATCH rows whose GATE row did not match.
 int32_t preflight_locked(uintptr_t base, report* out, bool skip[SITE_COUNT])
 {
     for (uint32_t row = 0; row < SITE_COUNT; ++row) {
@@ -217,14 +210,14 @@ int32_t preflight_locked(uintptr_t base, report* out, bool skip[SITE_COUNT])
         return finish(out, BAD_SIZE);
     }
 
-    // GATE rows first: a mismatch (or an unreadable gate) skips the row it gates.
+    // A mismatching or unreadable gate skips the row it gates.
     for (uint32_t row = 0; row < SITE_COUNT; ++row) {
         const site& s = SITES[row];
         if (s.policy == ILC_SITE_POLICY_GATE && row_matches(base, s) != 1 && s.gate < SITE_COUNT) {
             skip[s.gate] = true;
         }
     }
-    // OPTIONAL PATCH rows (the HUD frame hook): a mismatch skips the row itself, as a failed gate would.
+    // OPTIONAL PATCH rows (the HUD frame hook) skip themselves on mismatch.
     for (uint32_t row = 0; row < SITE_COUNT; ++row) {
         const site& s = SITES[row];
         if (s.policy == ILC_SITE_POLICY_PATCH && (s.flags & ILC_SITE_FLAG_OPTIONAL) != 0 && row_matches(base, s) != 1) {
@@ -252,7 +245,7 @@ int32_t preflight_locked(uintptr_t base, report* out, bool skip[SITE_COUNT])
             return finish(out, SITE_MISMATCH, static_cast<int32_t>(row));
         }
     }
-    // A hook window (the bytes MinHook relocates) must not overlap any other checked row.
+    // A hook window must not overlap any other checked row.
     for (uint32_t row = 0; row < SITE_COUNT; ++row) {
         const site& a = SITES[row];
         if (a.policy != ILC_SITE_POLICY_PATCH || skip[row]) {
@@ -306,8 +299,7 @@ void close_all_gates()
     }
 }
 
-// The site holds E9 -> relay, the relay is MinHook's FF 25 00000000 <our stub>, and every other checked byte is
-// still the pinned original.
+// E9 -> relay, relay = MinHook's FF 25 00000000 <our stub>, every other checked byte pinned.
 bool site_holds_our_jump(uintptr_t base, uint32_t row)
 {
     const site& s = SITES[row];
@@ -334,16 +326,15 @@ bool site_holds_our_jump(uintptr_t base, uint32_t row)
     return row_matches(base, s, HOOK_JUMP) == 1;
 }
 
-// ---- quiescence ------------------------------------------------------------------------------------------------
 struct probe_result {
     int32_t result;     // OK, QUIESCE_BUSY or QUIESCE_FAILED
-    int32_t busy_row;   // first row whose window holds a thread, or -1
+    int32_t busy_row;   // or -1
     uint32_t probed;
     uint32_t busy;
     uint32_t vanished;
 };
 
-// The row whose hook window holds `rip`, or -1. Only rows this install will hook count.
+// -1 if none; only rows this install will hook count.
 int32_t window_holding(uintptr_t base, const bool skip[SITE_COUNT], uint64_t rip)
 {
     for (uint32_t row = 0; row < SITE_COUNT; ++row) {
@@ -359,9 +350,8 @@ int32_t window_holding(uintptr_t base, const bool skip[SITE_COUNT], uint64_t rip
     return -1;
 }
 
-// One probe: list the other threads (before suspending anything), suspend them all, read each RIP, resume them
-// all. Between the first SuspendThread and the last ResumeThread only OpenThread/SuspendThread/GetThreadContext/
-// ResumeThread/CloseHandle run, on static arrays: no heap, no lock.
+// Between the first SuspendThread and the last ResumeThread only Open/Suspend/GetThreadContext/Resume/CloseHandle
+// run, on static arrays: no heap, no lock.
 probe_result quiesce_probe(uintptr_t base, const bool skip[SITE_COUNT])
 {
     probe_result r = {OK, -1, 0, 0, 0};
@@ -395,7 +385,7 @@ probe_result quiesce_probe(uintptr_t base, const bool skip[SITE_COUNT])
         return r;
     }
 
-    // Suspend everything first, so the RIPs are one consistent picture.
+    // Suspend everything first so the RIPs are one consistent picture.
     for (uint32_t k = 0; k < count; ++k) {
         HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE,
                                    g_probe_ids[k]);
@@ -406,9 +396,9 @@ probe_result quiesce_probe(uintptr_t base, const bool skip[SITE_COUNT])
         }
         g_probe_handles[k] = thread;
         if (thread == nullptr && gone) {
-            ++r.vanished;  // exited after the snapshot (an exiting thread cannot be inside game code)
+            ++r.vanished;  // exited after the snapshot
         } else if (thread == nullptr) {
-            ++r.busy;  // exists but cannot be opened or suspended: its RIP is unknown, so it counts as inside
+            ++r.busy;  // cannot be opened or suspended: RIP unknown, counts as inside
         }
     }
     for (uint32_t k = 0; k < count; ++k) {
@@ -419,7 +409,7 @@ probe_result quiesce_probe(uintptr_t base, const bool skip[SITE_COUNT])
         alignas(16) CONTEXT context;
         memset(&context, 0, sizeof(context));
         context.ContextFlags = CONTEXT_CONTROL;
-        int32_t row = -2;  // unreadable context: treated as busy (position unknown)
+        int32_t row = -2;  // unreadable context: position unknown, treated as busy
         if (GetThreadContext(g_probe_handles[k], &context)) {
             row = window_holding(base, skip, context.Rip);
         }
@@ -443,10 +433,8 @@ probe_result quiesce_probe(uintptr_t base, const bool skip[SITE_COUNT])
     return r;
 }
 
-// Undo an install. `enabled` = MH_ApplyQueued was called, so threads may have run the hooks: disable them all,
-// check the bytes, send every stub to its restored site and keep the buffers. Otherwise nothing was ever
-// enabled: remove the hooks (their buffers are freed) and uninitialise MinHook.
-// `foreign_row` (not-enabled path only): a row another module wrote; it is not ours to verify.
+// `enabled`: threads may have run the hooks, so disable, verify, point stubs at restored sites and keep the buffers.
+// Otherwise remove the hooks and uninitialise MinHook. `foreign_row`: written by another module, not ours to verify.
 int32_t rollback(uintptr_t base, report* out, bool enabled, int32_t foreign_row = -1)
 {
     close_all_gates();
@@ -459,15 +447,14 @@ int32_t rollback(uintptr_t base, report* out, bool enabled, int32_t foreign_row 
         bool queued = true;
         for (uint32_t row = 0; row < SITE_COUNT; ++row) {
             if (!mh_row(row) || (g_inject_stage == TEST_FAIL_DISABLE && g_inject_row == row)) {
-                continue;  // (test) the injected row's disable is never queued: its jump stays
+                continue;  // test: the injected row's disable is never queued
             }
             if (mh_queue_disable(site_va(base, SITES[row])) != MH_OK) {
                 queued = false;
             }
         }
         if (!queued || mh_apply() != MH_OK) {
-            // One row at a time, still through the queue (see above): queue its disable and apply. A row that is
-            // already off is a no-op for ApplyQueued.
+            // One row at a time, still through the queue; ApplyQueued on an already disabled row is a no-op.
             for (uint32_t row = 0; row < SITE_COUNT; ++row) {
                 if (mh_row(row) && !(g_inject_stage == TEST_FAIL_DISABLE && g_inject_row == row)) {
                     mh_queue_disable(site_va(base, SITES[row]));
@@ -475,8 +462,7 @@ int32_t rollback(uintptr_t base, report* out, bool enabled, int32_t foreign_row 
                 }
             }
         }
-        // Call rows: the pinned rel32s go back inside one thread freeze. The islands stay mapped if any rel32 was
-        // ever written (a thread may be on an island); every slot points at its callee.
+        // Pinned rel32s go back in one freeze; islands stay mapped if a rel32 was ever written (a thread may be on one).
         const bool ever_committed = island::committed();
         island::revert(base, g_inject_stage == TEST_FAIL_DISABLE ? g_inject_row : SITE_COUNT);
         if (!ever_committed) {
@@ -486,11 +472,8 @@ int32_t rollback(uintptr_t base, report* out, bool enabled, int32_t foreign_row 
             if (g_hooked[row]) {
                 const bool back = row_matches(base, SITES[row]) == 1;
                 restored = restored && back;
-                // A thread still inside the stub's fast path continues at the restored original code, but only
-                // where the original bytes are verified back. Where they are not (the jump may still lead to this
-                // stub), the continuation stays MinHook's trampoline: its buffer stays mapped, so it stays valid,
-                // and pointing at the site would loop site -> stub -> site forever. A call row's continuation is
-                // its callee either way (its stub never jumps back to the site).
+                // Point the fast path at the site only where its bytes are verified restored; otherwise keep MinHook's trampoline,
+                // since site -> stub -> site would loop. A call row's continuation is its callee either way.
                 if (back && !island_row(row)) {
                     ilc_patch_tramp[row] = site_va(base, SITES[row]);
                 }
@@ -519,7 +502,7 @@ int32_t rollback(uintptr_t base, report* out, bool enabled, int32_t foreign_row 
     return restored ? OK : ROLLBACK_FAILED;
 }
 
-}  // namespace
+}
 
 namespace ilc::patch {
 
@@ -556,8 +539,7 @@ int32_t install(uintptr_t base, report* out)
         return finish(out, NOTHING_TO_PATCH);
     }
 
-    // 0. Quiescence: no other thread may sit inside a window we will overwrite. Retry a few times; refuse if one
-    //    stays there. Nothing has been written and MinHook is untouched, so the state stays IDLE.
+    // No thread may sit inside a window about to be overwritten; a refusal leaves the state IDLE.
     probe_result probe = {OK, -1, 0, 0, 0};
     for (uint32_t attempt = 0; attempt < QUIESCE_ATTEMPTS; ++attempt) {
         probe = quiesce_probe(base, skip);
@@ -585,7 +567,7 @@ int32_t install(uintptr_t base, report* out)
         hook(QUIESCE_PHASE_CLEAN, out->quiesce_retries);
     }
 
-    // 1. Create every hook. MinHook allocates its buffers and writes trampolines; the game image is untouched.
+    // MinHook allocates its buffers and writes trampolines; the game image is untouched.
     const MH_STATUS init = mh_initialize();
     if (init != MH_OK) {
         g_state = STATE_RETIRED;
@@ -610,7 +592,7 @@ int32_t install(uintptr_t base, report* out)
         ilc_patch_tramp[row] = original;  // unreachable until the jumps are written
         g_original[row] = original;
     }
-    // 1a. Call rows: islands near the image, each jumping to its stub; the image is still untouched.
+    // Call rows: islands near the image; still no image byte written.
     {
         const uint32_t fail_row = g_inject_stage == TEST_FAIL_CREATE ? g_inject_row : SITE_COUNT;
         const int32_t made = island::prepare(base, skip, fail_row);
@@ -633,8 +615,7 @@ int32_t install(uintptr_t base, report* out)
         }
     }
 
-    // 2. Enable them together: MinHook suspends the other threads, fixes their instruction pointers and writes
-    //    the jumps. MinHook's own heap holds its thread list, so nothing allocates while threads are suspended.
+    // MinHook suspends the other threads, fixes their RIPs and writes the jumps; its own heap holds the thread list.
     for (uint32_t row = 0; row < SITE_COUNT; ++row) {
         if (mh_row(row)) {
             const MH_STATUS queued = mh_queue_enable(site_va(base, SITES[row]));
@@ -644,16 +625,13 @@ int32_t install(uintptr_t base, report* out)
             }
         }
     }
-    // 2a. Last look before the jumps go in: creating the hooks took time, and another module may have written a
-    //     site meanwhile. Any PATCH row that no longer holds its pinned bytes aborts on the not-enabled path.
-    //     REQUIRE rows must still be stock, and every GATE row must still decide what it decided at preflight
-    //     (a concurrent writer at the gate, e.g. a mod rewriting the approach to a gated site).
+    // Last look before the jumps go in: another module may have written a site, or flipped a GATE decision, meanwhile.
     if (g_inject_stage == TEST_CHANGE_BEFORE_APPLY) {
         if (const quiesce_hook_fn hook = g_quiesce_hook) {
             hook(QUIESCE_PHASE_BEFORE_APPLY, g_inject_row);
         }
     }
-    // A gated row may have several GATE rows: what they decide together now must equal what they decided then.
+    // What a row's GATE rows decide together now must equal what they decided then.
     static bool skip_now[SITE_COUNT];
     for (uint32_t row = 0; row < SITE_COUNT; ++row) {
         skip_now[row] = false;
@@ -664,7 +642,7 @@ int32_t install(uintptr_t base, report* out)
             skip_now[s.gate] = true;
         }
         if (s.policy == ILC_SITE_POLICY_PATCH && (s.flags & ILC_SITE_FLAG_OPTIONAL) != 0 && skip[row]) {
-            skip_now[row] = true;  // skipped at preflight as rewritten: not hooked, so no gate decision can flip it
+            skip_now[row] = true;  // skipped at preflight as rewritten
         }
     }
     for (uint32_t row = 0; row < SITE_COUNT; ++row) {
@@ -688,14 +666,14 @@ int32_t install(uintptr_t base, report* out)
         const int32_t undone = rollback(base, out, true);
         return finish(out, undone == OK ? APPLY_FAILED : ROLLBACK_FAILED, -1, applied);
     }
-    // 2b. Call rows: the rel32s, all in one freeze of the other threads (no instruction pointer inside one).
+    // Call rows: the rel32s, all in one freeze.
     const int32_t committed = island::commit(base);
     if (committed != island::ISLAND_OK) {
         const int32_t undone = rollback(base, out, true);
         return finish(out, undone == OK ? ISLAND_COMMIT_FAILED : ROLLBACK_FAILED, -1, committed);
     }
 
-    // 3. Every site must now hold MinHook's jump to our stub, with the rest of its window untouched.
+    // Every site must now hold MinHook's jump to our stub with the rest of its window untouched.
     for (uint32_t row = 0; row < SITE_COUNT; ++row) {
         if (!g_hooked[row]) {
             continue;
@@ -779,8 +757,7 @@ void set_armed(bool armed)
 
 void heartbeat(uint32_t epoch)
 {
-    // One writer. seq goes odd, the pair changes, seq goes even: a reader that saw either odd or two different
-    // values discards its sample.
+    // seq goes odd, the pair changes, seq goes even; a reader that saw odd or two values discards.
     const uint32_t odd = (g_live.seq + 1u) | 1u;  // the writer always leaves seq even, so this is seq + 1
     __atomic_store_n(&g_live.seq, odd, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
@@ -837,8 +814,7 @@ bool try_apply_subsystems(uint32_t mask)
 void fault_subsystem(uint32_t bits)
 {
     __atomic_or_fetch(&g_faulted, bits, __ATOMIC_ACQ_REL);
-    // The dispatcher reads g_faulted on every slow-path entry; close the fast-path gates now if the lock is free,
-    // otherwise the next recompute does it.
+    // Close the gates now if the lock is free, otherwise the next recompute does it.
     if (TryAcquireSRWLockExclusive(&g_lock)) {
         recompute_gates();
         ReleaseSRWLockExclusive(&g_lock);
@@ -973,7 +949,7 @@ int32_t test_release_all()
     if (g_mh_initialized) {
         for (uint32_t row = 0; row < SITE_COUNT; ++row) {
             if (mh_row(row)) {
-                mh_remove(site_va(g_base, SITES[row]));  // an enabled hook: removed with ACTION_DISABLE (see above)
+                mh_remove(site_va(g_base, SITES[row]));  // enabled hook: removed with ACTION_DISABLE
                 restored = restored && row_matches(g_base, SITES[row]) == 1;
             }
         }
@@ -1024,14 +1000,12 @@ void* const* test_trampoline_array()
     return const_cast<void* const*>(ilc_patch_tramp);
 }
 
-}  // namespace ilc::patch
+}
 
 namespace {
 
-// The checks every slow path repeats without the lock: a gate byte may lag a mode change or a latched fault.
-// True = the handler may run, with the sampled epoch. *stale (when not null) is set when everything but the
-// liveness heartbeat allows the handler: armed exactly 1 and a coherent sample, but too old (or epoch 0). A CORE row
-// with a stale handler runs it then, for clean-up that must not wait for the co-op thread (wait.h).
+// A gate byte may lag a mode change or latched fault. *stale is set when only the heartbeat age (or epoch 0) refuses;
+// a CORE row then runs its stale handler for clean-up that must not wait for the co-op thread.
 bool may_run(uint32_t row, handler_fn handler, uint32_t* epoch, bool* stale = nullptr)
 {
     const site& s = SITES[row];
@@ -1058,9 +1032,9 @@ bool may_run(uint32_t row, handler_fn handler, uint32_t* epoch, bool* stale = nu
 
 enum call_exit : uint64_t { EXIT_TAIL = 0, EXIT_RETURN = 1, EXIT_AROUND = 2 };
 
-}  // namespace
+}
 
-// The MinHook rows' slow path. Runs on whichever game thread reached the site: no lock, no allocation, no I/O.
+// MinHook rows' slow path on whichever game thread reached the site: no lock, no allocation, no I/O.
 extern "C" uint64_t ilc_patch_dispatch(ctx* c)
 {
     const uint32_t row = static_cast<uint32_t>(c->index);  // written by our own stub, always < SITE_COUNT
@@ -1083,9 +1057,8 @@ extern "C" uint64_t ilc_patch_dispatch(ctx* c)
     return stock;
 }
 
-// The call rows' slow path (call_stubs.cpp): ctx->index arrives as the call index k and leaves as the row. The
-// return value is the continuation; ctx->reserved the exit mode (TAIL: jump there with the return address kept;
-// RETURN: pop it and continue there; AROUND: call there, then ilc_call_after).
+// ctx->index arrives as call index k and leaves as the row. ctx->reserved gets the exit mode:
+// TAIL jumps keeping the return address, RETURN pops it, AROUND calls then ilc_call_after.
 extern "C" uint64_t ilc_call_dispatch(ctx* c)
 {
     const uint32_t k = static_cast<uint32_t>(c->index);
@@ -1105,7 +1078,7 @@ extern "C" uint64_t ilc_call_dispatch(ctx* c)
         __atomic_add_fetch(&st.stock, 1, __ATOMIC_RELAXED);
         const handler_fn on_stale = stale ? __atomic_load_n(&g_stale[row], __ATOMIC_ACQUIRE) : nullptr;
         if (on_stale != nullptr) {
-            on_stale(c, epoch);  // clean-up only: the callee runs as it is whatever it returns
+            on_stale(c, epoch);  // clean-up only: the callee runs as it is
         }
         return stock;
     }
@@ -1122,8 +1095,7 @@ extern "C" uint64_t ilc_call_dispatch(ctx* c)
     return stock;
 }
 
-// After the callee returned (CALL_AROUND): the row's after-handler sees what it returned. Returns where to
-// continue (the original return address unless the after-handler set ctx->resume).
+// Returns the original return address unless the after-handler set ctx->resume.
 extern "C" uint64_t ilc_call_after(ctx* c)
 {
     const uint32_t row = static_cast<uint32_t>(c->index);

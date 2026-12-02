@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the shared camera (see camera.h).
 #include "camera/camera.h"
 
 #include <math.h>
@@ -11,10 +10,8 @@
 #include "session/reader.h"
 #include "session/session.h"
 
-// The CM-07 continuation: xmm6 *= the boom the handler left in xmm2's low lane, then back to the game right after
-// the replaced mulss. xmm2 is dead at 0x32CD79: it is volatile across the call at 0x32CD74 just before, nothing up to
-// 0x32CD8B reads it, and 0x32CD8B reloads it (`movss xmm2,[rsi+0x34]`), with no branch in between. No stack use, and
-// mulss changes no flags.
+// CM-07 continuation: xmm6 *= the boom in xmm2's low lane. xmm2 is dead at 0x32CD79 (volatile across the call at
+// 0x32CD74, reloaded at 0x32CD8B); mulss changes no flags.
 extern "C" {
 void* volatile ilc_camera_cm07_return = nullptr;
 extern const char ilc_camera_cm07_scale[];
@@ -29,7 +26,6 @@ asm(".text\n"
 namespace ilc::camera {
 namespace {
 
-// ---- game facts (FFXII_TZA.exe 1.0.4.0; VAs at the pinned base) ---------------------------------------------------
 constexpr uint64_t PINNED_BASE = 0x120000;
 constexpr uint64_t CAMERA_MASTER = 0x2AED630;   // VA: +0x90 eye xyz, +0xA0 focus xyz
 constexpr uint64_t PRIMARY_RIG = 0x2098060;     // VA: +0x30 yaw, +0x34 pitch, +0x38 boom, +0x40 flags
@@ -91,7 +87,6 @@ static_assert(patch::SITES[ROW_CM02].subsystem == ILC_SITE_SUBSYS_CAMERA &&
                   patch::SITES[ROW_CM07].subsystem == ILC_SITE_SUBSYS_CAMERA,
               "camera rows carry the CAMERA arm bit");
 
-// ---- state ------------------------------------------------------------------------------------------------------
 patch::record_slot<pose_record> g_pose;
 patch::record_slot<collision_record> g_collision;
 counters g_counters;
@@ -154,14 +149,12 @@ bool fresh(uint64_t stamp_ms)
     return true;
 }
 
-// ---- hook bodies -------------------------------------------------------------------------------------------------
 int32_t body01(patch::ctx* c, const pose_record& r)
 {
     if ((r.head.flags & CAM_ACTIVE) == 0 || !fresh(r.stamp_ms)) {
         return patch::RUN_ORIGINAL;
     }
-    // The pose is published at the co-op beat; the game renders faster. Predict along the focus velocity for the
-    // record's age (at most 50 ms), as the render-rate resampler would.
+    // The pose is published at the co-op beat but the game renders faster: predict along the focus velocity (max 50 ms).
     const uint64_t now = patch::now_ms();
     double age = static_cast<double>(now - r.stamp_ms) / 1000.0;
     age = age < PREDICT_MAX_S ? age : PREDICT_MAX_S;
@@ -176,7 +169,7 @@ int32_t body01(patch::ctx* c, const pose_record& r)
     return patch::RESUME;
 }
 
-// The boom the rig multiplication uses: rig boom + extra, only for the primary rig and never against a wall.
+// Only for the primary rig and never against a wall.
 bool zoom_total(const patch::ctx* c, const pose_record& r, float* total)
 {
     if ((r.head.flags & CAM_ACTIVE) == 0 || !fresh(r.stamp_ms)) {
@@ -196,7 +189,7 @@ bool zoom_total(const patch::ctx* c, const pose_record& r, float* total)
 
 int32_t body06(patch::ctx* c, const pose_record& r)
 {
-    // mulss xmm3, [rsi+0x38] with rig boom + extra instead; the two movss that follow run as they are.
+    // Replaces mulss xmm3,[rsi+0x38]; the two movss after it run as they are.
     float total;
     if (!zoom_total(c, r, &total)) {
         return patch::RUN_ORIGINAL;
@@ -209,8 +202,7 @@ int32_t body06(patch::ctx* c, const pose_record& r)
 
 int32_t body07(patch::ctx* c, const pose_record& r)
 {
-    // mulss xmm6, [rsi+0x38] with rig boom + extra: XMM6 is not in the saved state, so the continuation thunk does
-    // the multiplication with the boom handed over in xmm2's low lane (dead here; see the thunk). Restored by the stub.
+    // Replaces mulss xmm6,[rsi+0x38]: XMM6 is not saved, so the thunk multiplies by the boom in xmm2.
     float total;
     if (!zoom_total(c, r, &total)) {
         return patch::RUN_ORIGINAL;
@@ -222,17 +214,16 @@ int32_t body07(patch::ctx* c, const pose_record& r)
 
 using query_fn = uint32_t (*)(uint64_t, float*, float*, float*, uint64_t, uint64_t);
 
-// The collision query wrapper (call row: registers at the query's entry; ctx->rsp points at the return address,
-// stack arguments 5 and 6 at +0x28/+0x30).
+// Call row at the query's entry: ctx->rsp points at the return address, stack args 5 and 6 at +0x28/+0x30.
 int32_t body_collision(patch::ctx* c, const collision_record& r)
 {
     const uint32_t count_caps = r.capsule_count < MAX_CAPSULES ? r.capsule_count : MAX_CAPSULES;
     if ((r.head.flags & CAM_ACTIVE) == 0 || (count_caps == 0 && r.escape_max2 <= 0.0f)) {
-        return patch::RUN_ORIGINAL;  // nothing to classify: the game's own query, untouched
+        return patch::RUN_ORIGINAL;  // nothing to classify: the game's own query
     }
     const uint32_t row = static_cast<uint32_t>(c->index);
     const query_fn query = reinterpret_cast<query_fn>(patch::trampoline(row));  // call rows: the callee
-    uint64_t back = 0;  // the return address: read before anything runs, so a failed read is the game's own call
+    uint64_t back = 0;  // read first, so a failed read is the game's own call
     uint64_t stack[2];
     float start[4], end[4];
     if (query == nullptr || !read_game(c->rsp, &back, sizeof(back)) ||
@@ -282,7 +273,7 @@ int32_t body_collision(patch::ctx* c, const collision_record& r)
             result = 0;
             break;
         }
-        // Ask again from just past this hit, along the original ray (never backwards, never past 98% of it).
+        // Re-query from just past this hit along the original ray, never backwards and never past 98% of it.
         const float sx = end[0] - start[0], sz = end[2] - start[2];
         const float length = sqrtf(sx * sx + sz * sz);
         if (!(length > 1.0e-6f)) {
@@ -312,14 +303,13 @@ int32_t body_collision(patch::ctx* c, const collision_record& r)
     return patch::RESUME;
 }
 
-// ---- co-op thread ------------------------------------------------------------------------------------------------
 void withdraw_all()
 {
     g_pose.withdraw();
     g_collision.withdraw();
 }
 
-}  // namespace
+}
 
 void start(uintptr_t image_base)
 {
@@ -350,7 +340,6 @@ void step(uint64_t now_ms)
         withdraw_all();
         return;
     }
-    // Roles: P1 if alive, each manual guest with an actor that is not down.
     session::game_reader rd(g.base);
     member m[MAX_MEMBERS];
     uint32_t n = 0;
@@ -384,10 +373,7 @@ void step(uint64_t now_ms)
         native_ready = d >= 0.0 && d <= g.ctl.t.native_seed_max_distance;
     }
     if (reset_requested && g.active && requested) {
-        // A seat toggle while the shared camera stays on (still two or more roles): reset in place, as the reference
-        // does on a toggle. A fresh controller (new reset epoch: the hooks snap) seeds at the new party centre on this
-        // very step and the records keep publishing, so the game's camera never takes over in between and nothing
-        // waits for the game's focus to come back near the party. The three-sample wait is for off-to-on only.
+        // A seat toggle with two or more roles left resets in place; the three-sample wait applies to off-to-on only.
         reset(g.ctl);
         reset(g.latch);
         g.have_signature = 0;
@@ -418,7 +404,6 @@ void step(uint64_t now_ms)
 
     const frame f = update(g.ctl, m, n, dt);
 
-    // The rig and the camera master: the limiter's inputs.
     float rig[3] = {};
     uint32_t flags = 0;
     const bool rig_ok = rd.read(rd.global(PRIMARY_RIG) + RIG_YAW, rig, sizeof(rig)) &&
@@ -560,4 +545,4 @@ void* cm07_thunk()
     return const_cast<char*>(ilc_camera_cm07_scale);
 }
 
-}  // namespace ilc::camera
+}

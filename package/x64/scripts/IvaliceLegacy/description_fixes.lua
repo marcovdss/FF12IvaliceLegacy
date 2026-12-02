@@ -4,8 +4,7 @@ local M = {}
 function M.decorate(base, corrections)
   assert(type(base) == 'table' and type(base.database) == 'table', 'Missing description database')
   assert(type(corrections) == 'table', 'Missing description corrections')
-  -- Validate the entire update before touching shared metadata. A failed load
-  -- must leave the original database intact for the caller's fallback.
+  -- Validate the whole update first: a failed load must leave the database intact for the caller's fallback.
   for group, entries in pairs(corrections) do
     assert(type(entries) == 'table', 'Invalid description entries')
     local target = base.database[group]

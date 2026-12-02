@@ -1,7 +1,5 @@
--- Greatsword-only cleave for the Attack area experiment. The area lives on Attack (action 150) itself, which every
--- weapon and many foes share, so this decides per target which Attack hits keep the sweep: a party member's
--- greatsword sweeps foes; every other Attack hits only the unit it was aimed at, and a sweep never reaches an ally
--- (the engine hands allies standing near the target to 228 too). Decides only; the Forge adapter applies it.
+-- Greatsword-only cleave: the area lives on Attack (action 150), shared by every weapon, and the engine hands allies near
+-- the target to 228 too, so this decides per target which Attack hits keep the sweep.
 local M = {}
 M.version = '0.2.0'
 
@@ -27,9 +25,8 @@ function M.new(deps)
     lines = 0
   end
 
-  -- s: action, initial (aimed-at unit address, 0 when unknown), target (this unit's address), casterType, casterId,
-  -- category (caster's main-hand weapon category, nil when unknown), targetType, targetId, clock.
-  -- Returns nil for anything that isn't an Attack hit on a bystander, else 'sweep' or 'skip'.
+  -- s: action, initial (aimed-at unit address, 0 when unknown), target, casterType, casterId, category, targetType, targetId,
+  -- clock. Returns nil unless an Attack hit on a bystander, else 'sweep' or 'skip'.
   function filter:decide(s)
     if type(s) ~= 'table' or s.action ~= ATTACK then return nil end
     if not integer(s.target, 1, 0x7FFFFFFFFFFF) then return nil end

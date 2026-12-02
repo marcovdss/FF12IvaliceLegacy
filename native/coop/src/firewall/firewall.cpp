@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the co-op-thread half of the input firewall (see firewall.h).
 #include "firewall/firewall.h"
 
 #include <string.h>
@@ -17,7 +16,7 @@ namespace ilc::firewall {
 namespace detail {
 patch::record_slot<fw_record> g_slot;
 counters g_counters;
-}  // namespace detail
+}
 
 namespace {
 
@@ -31,19 +30,18 @@ void bump(volatile uint64_t& counter, uint64_t n = 1)
 }
 
 struct scheduler {
-    uint16_t button;           // the current (or last) pulse
+    uint16_t button;           // the current or last pulse
     uint8_t source;            // seat (1..) whose edge it carries
-    uint8_t rr;                // the guest seat served last
+    uint8_t rr;
     uint64_t until;            // reads high while now < until
-    uint64_t next_free;        // the next pulse may start at or after this
-    uint16_t pending[ILC_SEATS];   // index = seat - 1 (index 0 = P1's parity pulse)
+    uint64_t next_free;
+    uint16_t pending[ILC_SEATS];   // index = seat - 1; index 0 = P1's parity pulse
     uint64_t pending_at[ILC_SEATS];
-    uint8_t requested[ILC_SEATS];  // the pending PARTY edge is a native Party request (kept outside native screens)
+    uint8_t requested[ILC_SEATS];  // the pending PARTY edge is a native Party request
     uint64_t target_info_next;
     uint32_t last_p1_kind;
 };
 
-// Co-op thread only.
 struct core {
     bool started;
     uintptr_t image_base;
@@ -52,17 +50,19 @@ struct core {
     uint8_t kbm_seat;
     uint8_t guest_devices;
     uint8_t prompt_ready;
-    uint8_t prompt_foe;        // the last prompt read named a live foe
-    uint32_t prompt_why;       // prompt_block bits of the last beat
-    uint64_t prompt_ms;        // the last beat the prompt was ready without the grace (0 none)
-    uint32_t last_p1_mask;     // P1's mask in the record composed last beat (what the game read since)
+    uint8_t prompt_foe;
+    uint32_t prompt_why;
+    uint64_t prompt_ms;        // ready without the grace, 0 none
+    uint64_t prompt_any_ms;    // non-foe prompt highlighted, P1 armed or not, 0 none
+    uint8_t prompt_near;
+    uint32_t last_p1_mask;     // what the game read since last beat
     menu_report menus;
-    bool menus_posted;         // a report exists, posted at beat menus_beat in epoch menus_epoch (0: before a beat)
+    bool menus_posted;         // posted at menus_beat in menus_epoch
     uint32_t menus_epoch;
-    uint32_t seen_epoch;       // the epoch of the last beat
+    uint32_t seen_epoch;
     uint64_t menus_beat;
-    uint64_t beats;            // steps since start
-    uint8_t last_switched_on;  // the switch at the previous beat (an off/on edge drops the report)
+    uint64_t beats;
+    uint8_t last_switched_on;  // an off/on edge drops the report
     scheduler sched;
     uint32_t decide;           // DECIDE_CIRCLE / DECIDE_CROSS
     bool decide_known;
@@ -88,15 +88,14 @@ void drop_pending(uint32_t index)
     }
 }
 
-// ---- game reads (co-op thread, fault-safe) ---------------------------------------------------------------------
+// Co-op thread, fault-safe.
 bool pointer_set(session::game_reader& r, uintptr_t va)
 {
     uintptr_t p = 0;
     return r.ptr(r.global(va), &p) && p != 0;
 }
 
-// The stock command tree is the active menu: its slot holds the tree's callback and the active-menu global names
-// that slot.
+// Its slot holds the tree's callback and the active-menu global names that slot.
 bool tree_active(session::game_reader& r)
 {
     uintptr_t ui = 0;
@@ -115,12 +114,8 @@ bool target_info_open(session::game_reader& r)
            window != 0;
 }
 
-// A foe's prompt never becomes P1's CONFIRM (it would open nothing useful and could start an attack): a live actor
-// (registry 0, the entry's actor carries this very handle) whose unit type is a foe's (1, 4, 7), unless it is a
-// treasure chest (name key 434) or a mimic asleep as a chest. In 0.1.60, at a chest (handle 0x10000d, registry 0)
-// our prompt_ready stayed 0 while the game's own prompt read 2, and P1's A opened the co-op menu: the only term that
-// can drop a state-2 prompt to 0 here is this check. The fork excluded only live, targetable foes (its foe list); an
-// entry without an actor of its own, or named as a chest, is never one.
+// Live actor (registry 0) with foe unit type 1, 4 or 7. Chests (name key 434) and sleeping mimics are not foes:
+// their state-2 prompt must survive or P1's A opens the co-op menu.
 bool foe_target(session::game_reader& r, uint32_t handle)
 {
     if (((handle >> facts::HANDLE_REGISTRY_SHIFT) & 0x0F) != 0) {
@@ -164,8 +159,7 @@ uint8_t prompt_state(session::game_reader& r)
     }
     uint32_t state = 0;
     uint32_t handle = 0;
-    // The descriptor wins when the scan published a usable target (can_use): state 1 (highlighted: the keyboard's
-    // Enter interacts there, and in combat FF12 keeps a door or chest prompt at 1) or 2 (selected).
+    // State 1 counts too: Enter interacts there, and in combat a door or chest prompt stays at 1.
     if (can_use != 0 && d_state >= facts::PROMPT_HIGHLIGHTED && d_handle != 0) {
         state = d_state;
         handle = d_handle;
@@ -209,7 +203,7 @@ beat_inputs gather(uint64_t now)
     beat_inputs in = {};
     session::session_record s;
     if (session::read(&s)) {
-        in.epoch = s.head.epoch;  // the epoch the session published (the liveness epoch of this beat)
+        in.epoch = s.head.epoch;  // the liveness epoch of this beat
         in.generation = s.head.generation;
         in.gates = s.head.flags;
         in.facts = s.facts;
@@ -243,8 +237,7 @@ beat_inputs gather(uint64_t now)
         in.iso_flags = iso.head.flags;
         in.p1_slot = iso.p1_slot;
     }
-    // Edges since the last beat. A new epoch, a re-seeded or overrun cursor gives none (no press from before is
-    // ever replayed into a new world).
+    // A new epoch or a re-seeded / overrun cursor yields no edges, so no press is replayed into a new world.
     const bool new_epoch = in.epoch != g.cursor_epoch;
     g.cursor_epoch = in.epoch;
     for (uint32_t seat = 1; seat <= ACTIVE_SEATS; ++seat) {
@@ -255,9 +248,7 @@ beat_inputs gather(uint64_t now)
             in.pad_pressed[seat - 1] = d.pad_pressed;
         }
     }
-    // The menu report counts only while it is fresh: posted in this epoch (or before the first beat since start),
-    // within the last MENU_REPORT_BEATS beats. A switch edge drops it, so a stalled menu layer never leaves P1
-    // without its stock frontends.
+    // A stale menu report never leaves P1 without its stock frontends.
     if (g.last_switched_on != 0xFF && in.switched_on != g.last_switched_on) {
         g.menus_posted = false;
     }
@@ -269,7 +260,7 @@ beat_inputs gather(uint64_t now)
     if (g.menus_posted && g.beats - g.menus_beat <= MENU_REPORT_BEATS) {
         in.menus = g.menus;
         if (g.menus_beat + 1 != g.beats) {
-            in.menus.party_pulse = 0;  // a request pulse is one beat's decision: an older report never repeats it
+            in.menus.party_pulse = 0;  // a request pulse is one beat's decision
         }
     } else {
         g.menus_posted = false;
@@ -279,9 +270,8 @@ beat_inputs gather(uint64_t now)
     return in;
 }
 
-}  // namespace
+}
 
-// ---- one beat --------------------------------------------------------------------------------------------------
 fw_record beat(const beat_inputs& in, uint64_t now)
 {
     using namespace session;
@@ -291,7 +281,6 @@ fw_record beat(const beat_inputs& in, uint64_t now)
     rec.p1_slot = 0xFF;
     const menu_report& m = in.menus;
     const bool native_menu = (in.facts & (FACT_MENU | FACT_MODAL)) != 0 || in.paused != 0;
-    // A screen the guests' edges may drive: not P1's own battle frontend (menu_report.p1_battle).
     const bool guest_screen = native_menu && m.p1_battle == 0;
 
     policy_inputs pi = {};
@@ -312,21 +301,27 @@ fw_record beat(const beat_inputs& in, uint64_t now)
     pi.desktop_guest = in.kbm_seat >= 2 && in.kbm_seat <= ACTIVE_SEATS ? 1 : 0;
     pi.presenter = m.presenter_live;
     pi.leader_gate = m.leader_gate;
+    pi.vanilla_block = m.vanilla_block;
     const contract c = pi.active != 0 ? derive(pi) : contract{};
     const policy p = pi.active != 0 ? masks(c) : policy{};
-    // P1's world prompt: ready while the replacement withholds P1's buttons, P1's co-op menu is closed and a
-    // non-foe prompt is highlighted, or was so within PROMPT_GRACE_MS (the menu and replacement terms still hold).
+    // Ready while P1's buttons are withheld, its menu is closed and a non-foe prompt is (or within the grace was) highlighted.
     const bool pulses_on = pi.active != 0 && in.driver == 0;  // a guest driving a native menu owns it alone
     const bool prompt_terms = pulses_on && c.p1_replacement != 0 && m.p1_open == 0;
     const bool prompt_now = prompt_terms && in.prompt_state >= facts::PROMPT_HIGHLIGHTED;
     if (prompt_now) {
         g.prompt_ms = now != 0 ? now : 1;
     } else if (!prompt_terms || in.prompt_foe != 0) {
-        g.prompt_ms = 0;   // a foe highlighted ends the grace at once: A must never reach the game on a foe
+        g.prompt_ms = 0;   // a foe ends the grace at once: A must never reach the game on a foe
     }
     const bool prompt_ready = prompt_now || (prompt_terms && g.prompt_ms != 0 && now >= g.prompt_ms &&
                                              now - g.prompt_ms <= PROMPT_GRACE_MS);
     g.prompt_ready = prompt_ready ? 1 : 0;
+    if (pi.active != 0 && in.prompt_state >= facts::PROMPT_HIGHLIGHTED) {
+        g.prompt_any_ms = now != 0 ? now : 1;
+    } else if (pi.active == 0 || in.prompt_foe != 0) {
+        g.prompt_any_ms = 0;
+    }
+    g.prompt_near = g.prompt_any_ms != 0 && now >= g.prompt_any_ms && now - g.prompt_any_ms <= PROMPT_GRACE_MS ? 1 : 0;
     g.prompt_why = prompt_ready ? 0u
                                 : (pi.active == 0 ? static_cast<uint32_t>(PB_INACTIVE) : 0u) |
                                       (in.driver != 0 ? static_cast<uint32_t>(PB_DRIVER) : 0u) |
@@ -339,9 +334,9 @@ fw_record beat(const beat_inputs& in, uint64_t now)
     rec.p1_mask = p1_prompt_mask(p.p1_mask, c, prompt_ready);
     rec.other_mask = p.other_mask;
     rec.refused = p.refused;
+    rec.p1_menus = pi.active != 0 && menus_own(pi) ? 1 : 0;
     uint32_t flags = p.flags;
 
-    // Which pad object is P1's (see firewall.h).
     const bool routed = (in.iso_flags & ISO_ROUTED) != 0;
     if (!routed) {
         flags |= FWF_P1_ALL_PADS;
@@ -366,7 +361,6 @@ fw_record beat(const beat_inputs& in, uint64_t now)
     }
     rec.head.flags = pi.active != 0 ? flags : 0;
 
-    // ---- pulses ----
     scheduler& sc = g.sched;
     p1_inputs p1 = {};
     p1.replacement = c.p1_replacement;
@@ -380,7 +374,7 @@ fw_record beat(const beat_inputs& in, uint64_t now)
     p1.prompt_state = in.prompt_state;
     p1.target_info = in.target_info;
     p1.target_info_due = now >= sc.target_info_next ? 1 : 0;
-    // The record the game read since the last beat (composed then): CONFIRM unmasked means P1's A reached it natively.
+    // CONFIRM unmasked in the record the game read: P1's A reached the prompt natively.
     p1.confirm_native = (g.last_p1_mask & M_CONFIRM) == 0 ? 1 : 0;
     g.last_p1_mask = rec.head.flags != 0 ? rec.p1_mask : 0u;
     if (!pulses_on) {
@@ -408,7 +402,6 @@ fw_record beat(const beat_inputs& in, uint64_t now)
             uint32_t gid = guest_pulse(in.act_pressed[k], in.act_held[k], guest_screen, options::guest_pause());
             if (gid == 0 && (m.quickening & QB_CHAIN) != 0 &&
                 (in.act_pressed[k] & (1u << ILC_ACTION_QUICKENING)) != 0) {
-                // A native Quickening chain: the guest presses its own link (the slot's button on P1's device).
                 if ((m.quickening & QB_COMMAND) != 0 && m.quickening_command_seat == seat) {
                     gid = facts::SEM_COMMAND;
                 } else if ((m.quickening & QB_CONFIRM) != 0 && m.quickening_confirm_seat == seat) {
@@ -421,11 +414,10 @@ fw_record beat(const beat_inputs& in, uint64_t now)
                 sc.requested[k] = 0;
             } else if (sc.pending[k] != 0 && sc.pending[k] != facts::SEM_PAUSE && sc.requested[k] == 0 &&
                        !guest_screen && (m.quickening & QB_CHAIN) == 0) {
-                drop_pending(k);  // the native screen (or chain) it was meant for has closed
+                drop_pending(k);  // its native screen or chain has closed
             }
         }
-        // A native Party request (the co-op menu layer's transaction): one PARTY edge from the requesting seat, which
-        // opens P1's stock Party screen outside any native screen. P1's parity pulse keeps its slot if it has one.
+        // One PARTY edge opens P1's stock Party screen outside any native screen.
         const uint32_t ps = m.party_pulse;
         if (ps >= 1 && ps <= ACTIVE_SEATS && (ps == 1 || (in.seat_playing & (1u << (ps - 1))) != 0) &&
             (ps != 1 || sc.pending[0] == 0)) {
@@ -445,7 +437,6 @@ fw_record beat(const beat_inputs& in, uint64_t now)
             pick = 0;
         } else {
             for (uint32_t step = 1; step <= ACTIVE_SEATS - 1 && pick < 0; ++step) {
-                // guest seats 2..ACTIVE_SEATS, starting after the one served last
                 const uint32_t last = sc.rr >= 2 ? sc.rr : ACTIVE_SEATS;
                 const uint32_t seat = 2 + ((last - 2 + step) % (ACTIVE_SEATS - 1));
                 if (sc.pending[seat - 1] != 0) {
@@ -478,7 +469,6 @@ fw_record beat(const beat_inputs& in, uint64_t now)
     return rec;
 }
 
-// ---- co-op thread ----------------------------------------------------------------------------------------------
 void start(uintptr_t image_base, uint64_t now_ms)
 {
     (void)now_ms;
@@ -547,6 +537,11 @@ uint32_t p1_prompt_why()
     return g.prompt_why;
 }
 
+bool p1_prompt_near()
+{
+    return g.prompt_near != 0;
+}
+
 uint32_t decide_button()
 {
     return g.decide_known ? g.decide : facts::DECIDE_CROSS;
@@ -580,7 +575,8 @@ bool menus_own_p1()
         return false;
     }
     fw_record r;
-    return detail::g_slot.read(r) && (r.head.flags & (FWF_ACTIVE | FWF_GATE)) == (FWF_ACTIVE | FWF_GATE);
+    return detail::g_slot.read(r) && (r.head.flags & (FWF_ACTIVE | FWF_GATE)) == (FWF_ACTIVE | FWF_GATE) &&
+           r.p1_menus != 0;
 }
 
 patch::record_slot<fw_record>& slot()
@@ -608,4 +604,4 @@ void test_set_image_base(uintptr_t base)
     g_test_image_base = base;
 }
 
-}  // namespace ilc::firewall
+}

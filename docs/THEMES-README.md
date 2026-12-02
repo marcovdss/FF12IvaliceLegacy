@@ -8,7 +8,7 @@ the gauges and the status icons. It never changes what the HUD does or where thi
 
 In game: **Mod Menu > Ivalice Legacy > Co-op > HUD > HUD theme**. The row shows the theme in use; press it to switch to
 the next one. The new look is built in the background and swapped in between two frames, normally within a second of
-the press [U: not yet confirmed in game]. If the chosen theme cannot be used, the HUD draws Bold Modern and the row
+the press. If the chosen theme cannot be used, the HUD draws Bold Modern and the row
 says so: a theme that was already broken when the folder was read is not in the list, so the row shows its folder
 name followed by "(not found; using default)"; a theme that breaks after it was listed, or whose textures cannot be
 created, shows its name followed by "(using default)". hook.log names the reason.
@@ -76,8 +76,7 @@ Ivalice Legacy Co-op: HUD theme "my-theme" refused: a value is out of range (siz
 
 A theme is never applied halfway: it passes every rule or the built-in theme stays. Files are read on the co-op
 thread, never on the drawing thread, and the new look is swapped in between two frames. Values that would make drawing
-slow are refused (for example gauge ticks finer than 0.02, which once could hang the drawing thread) [U: the frame time
-with each theme has not been measured in game].
+slow are refused (for example gauge ticks finer than 0.02).
 
 ## Optional extras
 

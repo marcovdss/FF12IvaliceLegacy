@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the HUD frame hook HD-01 and the native replay of a canvas frame (see canvas.h).
 #include "hud/canvas.h"
 
 #include "hud/battle_log.h"
@@ -18,7 +17,7 @@ namespace detail {
 
 counters g_counters = {};
 
-}  // namespace detail
+}
 
 namespace {
 
@@ -50,7 +49,7 @@ static_assert(ROW_H0 >= 0 && patch::SITES[ROW_H0].policy == ILC_SITE_POLICY_PATC
                   patch::SITES[ROW_H0].subsystem == ILC_SUBSYS_RENDER,
               "the frame hook is a RENDER call row (a call row may call game functions)");
 
-// The native functions the replay calls, each pinned by its HD-V row (checked again at attach).
+// Each pinned by its HD-V row and checked again at attach.
 struct pin {
     const char* row;
     uint64_t va;
@@ -83,7 +82,7 @@ using bar_fn = void (*)(void* context, int32_t x, int32_t y, int32_t w, int32_t 
 using texture_fn = uint64_t (*)(const char* name);
 using scissor_fn = void (*)(void* context);
 
-uintptr_t g_base = 0x120000;  // NOTADDR: the pinned image base until attach
+uintptr_t g_base = 0x120000;  // NOTADDR: pinned image base until attach
 volatile uint32_t g_pins_ok = 0;
 volatile uint32_t g_attached = 0;
 volatile uint32_t g_inject_fault = 0;
@@ -93,8 +92,7 @@ uint64_t game(uint64_t va)
     return g_base + (va - facts::PINNED_BASE);
 }
 
-// Every read of game memory in the frame hook goes through the probe's hot-path cache (probe.h: load_game,
-// read_game): one VirtualQuery per read on the game's large regions cost milliseconds per frame (0.1.53, F1/F2).
+// Uses the probe's hot-path cache: a VirtualQuery per read on large regions costs milliseconds.
 template <typename T>
 bool load(uint64_t address, T* out)
 {
@@ -106,15 +104,15 @@ void bump(volatile uint64_t& c)
     __atomic_add_fetch(&c, 1, __ATOMIC_RELAXED);
 }
 
-// ---- game-thread state (the hook is not re-entered: one game thread draws the UI) --------------------------------
+// One game thread draws the UI; the hook is not re-entered.
 struct pending {
     uint64_t manager;
     uint64_t context;
-    uint32_t layer;  // the frame driver's gate said yes this frame (driver.h): the co-op layer is drawn and stamped
+    uint32_t layer;  // the frame driver's gate passed: the co-op layer is drawn and stamped
     uint32_t reserved;
 };
 pending g_pending = {};
-frame g_frame;                               // the copy being replayed
+frame g_frame;
 alignas(16) uint8_t g_pristine[facts::CONTEXT_SIZE];
 alignas(16) uint8_t g_work[facts::CONTEXT_SIZE];
 alignas(16) uint8_t g_params[facts::PARAMS_SIZE + 0x30];
@@ -123,31 +121,28 @@ alignas(16) uint32_t g_colours[4];
 alignas(16) int16_t g_uvwh[4];
 alignas(16) uint32_t g_bar_rgba[1];
 alignas(16) uint8_t g_noclip[facts::CONTEXT_SIZE];   // all zero: CONTEXT_CLIP clear, so the scissor setter lifts the clip
-uint64_t g_clip_context = 0;   // the context whose clip the replay sets back (the log manager's, live during HD-01)
+uint64_t g_clip_context = 0;   // the log manager's, live during HD-01
 
 struct ring_state {
     uint64_t start, end, cursor;
-    uint64_t sampled_ms;  // module clock of the sample (a longer gap than RING_GAP_MS is not one frame's traffic)
-    uint64_t spacing_ms;  // its distance to the sample before, when at most RING_SLOW_MS (0 = none: the cadence rule)
+    uint64_t sampled_ms;  // a gap over RING_GAP_MS is not one frame's traffic
+    uint64_t spacing_ms;  // 0 = none (the cadence rule)
     uint32_t valid;
 };
 ring_state g_ring = {};
 budget_view g_budget = {};
 
-// A resolved atlas for this replay: registry entry and the eXt block's readable extent. Looked up afresh on every
-// replay, as in 0.1.53 (0.1.55: the 0.1.54 cache across frames could keep a registry entry the game had replaced while
-// the old one still looked valid). The lookups are cheap now that the reads around them skip VirtualQuery.
+// Looked up every replay: a cross-frame cache could keep a registry entry the game replaced.
 struct atlas_cache {
     uint64_t entry;
-    uint64_t ext;        // address of the 'eXt' block
-    uint32_t size;       // block size (bounded by the committed region)
-    uint16_t frames;     // offsets inside the block
+    uint64_t ext;        // 'eXt' block
+    uint32_t size;       // bounded by the committed region
+    uint16_t frames;
     uint16_t clut_groups;
     uint32_t state;      // 0 unresolved, 1 resolved, 2 failed
 };
 atlas_cache g_atlas[ATLAS_COUNT];
 
-// The game functions the replay calls (host tests may substitute stand-ins: test_set_natives).
 struct natives {
     text_draw_fn text_draw;
     text_params_fn text_params;
@@ -186,7 +181,7 @@ void atlas_forget_all()
     }
 }
 
-// ---- sprite tables in the TIM2 eXt block: (atlas, page, sheet, cell) -> registry entry, UV, size and CLUT -------
+// TIM2 eXt sprite tables: (atlas, page, sheet, cell) -> registry entry, UV, size and CLUT.
 bool ext_read(const atlas_cache& a, uint32_t offset, void* out, uint32_t n)
 {
     if (offset > a.size || n > a.size - offset) {
@@ -261,20 +256,20 @@ bool resolve_sprite(const cmd& c, sprite_frame* out, texture_fn by_name)
     out->v = static_cast<int16_t>(v);
     out->w = static_cast<int16_t>(packed & 0xFFF);
     out->h = static_cast<int16_t>((packed >> 12) & 0xFFF);
-    // A command's palette override stays inside the cell's own CLUT group (0 = the cell's own palette).
+    // Stays inside the cell's own CLUT group; 0 = the cell's own palette.
     const uint32_t within = c.palette != 0 ? static_cast<uint32_t>(c.palette - 1) & 0xF : palette & 0xF;
     out->clut = static_cast<uint8_t>(clut_base + within);
     return out->w > 0 && out->h > 0;
 }
 
-// ---- the replay (inside guard::call) ------------------------------------------------------------------------------
+// Runs inside guard::call.
 struct replay_job {
     const frame* f;
     uint64_t drawn;
     uint64_t texts, sprites, bars, skipped;
-    uint64_t chars;     // characters of the texts drawn
-    uint64_t clips;     // scissor calls (the lift and the restore)
-    uint32_t finished;  // the replay reached its end (stored after the last game call)
+    uint64_t chars;
+    uint64_t clips;     // lift and restore
+    uint32_t finished;  // stored after the last game call
 };
 
 void reset_work()
@@ -286,7 +281,7 @@ void replay(void* arg)
 {
     replay_job& job = *static_cast<replay_job*>(arg);
     if (__atomic_load_n(&g_inject_fault, __ATOMIC_RELAXED) != 0) {
-        asm volatile("movq 8, %%rax" : : : "rax", "memory");  // a load from address 8: the fault drill
+        asm volatile("movq 8, %%rax" : : : "rax", "memory");  // the fault drill
     }
     const natives n = current_natives();
     const auto text_draw = n.text_draw;
@@ -295,16 +290,15 @@ void replay(void* arg)
     const auto batch_sprite = n.batch_sprite;
     const auto batch_end = n.batch_end;
     const auto bar = n.bar;
-    atlas_forget_all();  // every atlas is looked up again in each replay (see atlas_cache)
-    // The clip: the log manager's rect is the render scissor while HD-01 runs (hud_facts.h, HD-V12). Lifted for the
-    // canvas, which covers the whole HUD, and set back from the log manager's own context afterwards.
+    atlas_forget_all();
+    // The log manager's rect is the render scissor during HD-01 (HD-V12): lifted for the canvas, restored after.
     const uint64_t clip_back = g_clip_context;
     if (clip_back != 0 && n.scissor != nullptr) {
         n.scissor(g_noclip);
         ++job.clips;
     }
     const frame& f = *job.f;
-    uint32_t in_batch = 0;  // sprites in the open batch (0 = none open)
+    uint32_t in_batch = 0;  // 0 = none open
     const auto close_batch = [&]() {
         if (in_batch != 0) {
             batch_end(g_batch, g_work);
@@ -377,13 +371,7 @@ void replay(void* arg)
     job.finished = 1;
 }
 
-// ---- budget: the render ring's traffic between two frames ----------------------------------------------------------
-// Sampled once on every hook call while attached, whatever the frame then draws (an empty layer, the stock log,
-// nothing), so the delta is always about one frame's traffic. A baseline from a call more than RING_GAP_MS ago (the
-// HUD tree did not draw in between: a load, a movie, the main menu) is not charged to this frame: the delta is
-// dropped and this sample is the baseline from here. The exception is a slow frame rate: calls at most RING_SLOW_MS
-// apart and at most twice the spacing before are consecutive frames (under 10 fps every delta would otherwise be a
-// gap and the budget would measure nothing). The peak decays once per charged sample; a gap leaves it as it was.
+// Baselines older than RING_GAP_MS (load, movie, main menu) drop, except at slow steady rates. The peak decays per sample.
 void ring_sample(uint64_t now)
 {
     uint64_t arena = 0;
@@ -408,7 +396,7 @@ void ring_sample(uint64_t now)
             used = cursor >= g_ring.cursor ? cursor - g_ring.cursor : (end - g_ring.cursor) + (cursor - start);
             charged = true;
         } else {
-            bump(detail::g_counters.ring_gaps);  // not one frame: nothing charged, the baseline restarts here
+            bump(detail::g_counters.ring_gaps);  // not one frame: nothing charged, the baseline restarts
         }
     }
     g_ring = {start, end, cursor, now, spacing, 1};
@@ -421,8 +409,7 @@ void ring_sample(uint64_t now)
     g_budget.cursor = cursor;
 }
 
-// Once per hook call (h0 clears the flag): at the draw decision when the frame gets that far (after the native log
-// draw for a call-around), otherwise before the hook hands the log draw back to the game.
+// Once per hook call (h0 clears it), at the draw decision or before the log draw returns to the game.
 uint32_t g_sampled = 0;
 void sample_once()
 {
@@ -432,7 +419,6 @@ void sample_once()
     }
 }
 
-// This frame's sample (sample_once) against the limits.
 bool ring_allows(uint64_t ours)
 {
     g_budget.ours = ours;
@@ -444,10 +430,7 @@ bool ring_allows(uint64_t ours)
     return ours <= RING_OURS_MAX && g_budget.peak + ours <= safe;
 }
 
-// What the game's batch and bar draws put into the render ring for this replay: the cursor now against the sample
-// taken just before it (sample_once). Sprites and bars allocate there as they are drawn, so a replay that drew some
-// and moved the cursor by nothing reached the game's functions without output (counted; the boot logs a warning). A
-// diagnostic reading only: nothing is decided on it. Text uses the font batch and is not seen here.
+// Sprites or bars drawn but the ring cursor did not move. Text uses the font batch and is not seen here.
 void note_output(uint64_t ring_draws)
 {
     if (ring_draws == 0 || g_ring.valid == 0) {
@@ -467,8 +450,7 @@ void note_output(uint64_t ring_draws)
     }
 }
 
-// A draw matrix that maps the layout somewhere: every element finite, and a 2D part that is not singular (an all-zero
-// matrix draws everything at one point).
+// Every element finite and a non-singular 2D part (all zeros draws everything at one point).
 bool matrix_usable(const float m[16])
 {
     for (uint32_t k = 0; k < 16; ++k) {
@@ -482,11 +464,10 @@ bool matrix_usable(const float m[16])
     return det > 1e-6f || det < -1e-6f;
 }
 
-// The frame drawn on this hook call, or the reason it is not. True when the co-op layer was presented (replayed to
-// its end, or empty).
+// True when the layer was presented (replayed to its end, or empty).
 bool draw_frame(uint32_t epoch)
 {
-    sample_once();  // before any reason not to draw: an empty or refused frame still moves the baseline
+    sample_once();  // an empty or refused frame still moves the baseline
     const uint64_t now = patch::now_ms();
     bool layer = g_pending.layer != 0;
     const bool test = test_draw_on() && latest(g_frame) && g_frame.head.epoch == epoch && g_frame.count != 0 &&
@@ -502,13 +483,12 @@ bool draw_frame(uint32_t epoch)
         bump(detail::g_counters.declined_context);
         return false;
     }
-    // The log manager is a child of the log background window, which slides and fades with the log. Draw in the
-    // top-most ancestor's context instead (the HUD tree's root space): a window's context stays set at +0x38 while
-    // its children draw, so every ancestor of the window drawing now has a live one.
+    // The log manager slides and fades with the log background, so draw in the top-most ancestor's context; a window's
+    // context stays set at +0x38 while its children draw.
     uint64_t window = g_pending.manager;
     uint64_t context = g_pending.context;
     uint32_t depth = 0;
-    bool root = false;   // the walk ended on a window with no parent (a root of the HUD tree)
+    bool root = false;   // a root of the HUD tree
     for (; depth < facts::ANCESTORS_MAX; ++depth) {
         uint64_t parent = 0;
         uint64_t parent_context = 0;
@@ -531,9 +511,7 @@ bool draw_frame(uint32_t epoch)
         bump(detail::g_counters.declined_context);
         return false;
     }
-    // The draw matrix. A context's own matrix is used when it is usable; a root's context has none (hud_facts.h:
-    // CONTEXT_CHILD_SPACE), so the root space is the matrix the root hands its children. A frame with no usable matrix
-    // is not drawn at all (everything at scale 0 would be invisible while the menus still took input).
+    // A root's context has no matrix (CONTEXT_CHILD_SPACE): use the space it hands its children. No matrix, no draw.
     float m[16];
     copy_bytes(m, g_pristine, sizeof(m));
     g_budget.source = MATRIX_CONTEXT;
@@ -558,8 +536,7 @@ bool draw_frame(uint32_t epoch)
         bump(detail::g_counters.declined_context);
         return false;
     }
-    // The co-op layer (driver.h): the element passes compose this frame from the snapshot, the Diagnostics test frame
-    // (if any) underneath them. Without a coherent snapshot only the test frame is drawn, and nothing is stamped.
+    // Without a coherent snapshot only the test frame is drawn, unstamped.
     const frame* f = test ? &g_frame : nullptr;
     if (layer) {
         const frame* composed = nullptr;
@@ -581,23 +558,23 @@ bool draw_frame(uint32_t epoch)
     }
     if (f->count == 0) {
         if (layer) {
-            driver::presented(now);  // an empty layer (no menu open, nothing to show) is presented too
+            driver::presented(now);  // an empty layer is presented too
         }
         return layer;
     }
     if (!ring_allows(ring_estimate(*f))) {
-        bump(detail::g_counters.declined_budget);  // nothing drawn, so the menu layer was not presented either
+        bump(detail::g_counters.declined_budget);  // nothing drawn, so the menu layer was not presented
         return false;
     }
-    g_clip_context = g_pending.context;   // the context handed to the log draw: the clip in force now
+    g_clip_context = g_pending.context;   // the clip in force now
     replay_job job = {f, 0, 0, 0, 0, 0, 0, 0, 0};
     const int32_t r = guard::call(replay, &job);
     g_clip_context = 0;
     if (r == guard::FAULTED) {
         bump(detail::g_counters.faults);
-        patch::fault_subsystem(ILC_SUBSYS_RENDER);  // stock from the next frame
-        driver::faulted();                          // and the co-op menus idle from the next beat
-        atlas_forget_all();                         // nothing cached survives a fault
+        patch::fault_subsystem(ILC_SUBSYS_RENDER);
+        driver::faulted();                          // the co-op menus idle from the next beat
+        atlas_forget_all();
         return false;
     }
     if (r != guard::RETURNED || job.finished == 0) {
@@ -626,16 +603,13 @@ bool armed()
            patch::subsystem_live(ILC_SUBSYS_RENDER);
 }
 
-}  // namespace
+}
 
 namespace {
 
-// ---- the frame hook's own cost ------------------------------------------------------------------------------------
-// The time spent in h0 and h0_after (our work and the game's draw calls the replay makes; the native log draw in
-// between excluded), summed per hook call and published when the next call starts: last, max, and a total for the
-// average. Time-stamp counter ticks; the counters record turns them into microseconds.
-uint64_t g_hook_ticks = 0;   // this call so far
-uint32_t g_hook_open = 0;    // a call is being summed
+// h0 + h0_after TSC ticks (native log draw excluded), published at the next call.
+uint64_t g_hook_ticks = 0;
+uint32_t g_hook_open = 0;
 
 void hook_call_starts()
 {
@@ -643,7 +617,7 @@ void hook_call_starts()
         const uint64_t spent = g_hook_ticks;
         __atomic_store_n(&detail::g_counters.hook_ticks_last, spent, __ATOMIC_RELAXED);
         if (spent > __atomic_load_n(&detail::g_counters.hook_ticks_max, __ATOMIC_RELAXED)) {
-            __atomic_store_n(&detail::g_counters.hook_ticks_max, spent, __ATOMIC_RELAXED);  // one writer: the game thread
+            __atomic_store_n(&detail::g_counters.hook_ticks_max, spent, __ATOMIC_RELAXED);  // single writer: the game thread
         }
         __atomic_add_fetch(&detail::g_counters.hook_ticks_total, spent, __ATOMIC_RELAXED);
         __atomic_add_fetch(&detail::g_counters.hook_calls, 1, __ATOMIC_RELAXED);
@@ -655,9 +629,8 @@ void hook_call_starts()
 int32_t h0_body(patch::ctx* c, uint32_t epoch);
 void h0_after_body(patch::ctx* c, uint32_t epoch);
 
-}  // namespace
+}
 
-// ---- the hook -------------------------------------------------------------------------------------------------------
 int32_t h0(patch::ctx* c, uint32_t epoch)
 {
     const uint64_t started = __rdtsc();
@@ -676,18 +649,15 @@ void h0_after(patch::ctx* c, uint32_t epoch)
 
 namespace {
 
-// HD-01, call row: registers at the log draw's entry (rcx = log manager, rdx = its draw context). The log draw always
-// runs; only when a canvas may be drawn (the co-op layer this frame, or the Diagnostics test draw) is it called
-// around, so the after-handler draws on top of the native log.
+// HD-01 at the log draw's entry (rcx = log manager, rdx = draw context); the after-handler draws over the native log.
 int32_t h0_body(patch::ctx* c, uint32_t epoch)
 {
     bump(detail::g_counters.reached);
-    overlay::note_hud(c->rcx, c->rdx);   // the overlay's HUD heartbeat: the HUD tree draws this frame
-    g_sampled = 0;  // the ring is sampled once per call, whatever the call then does (sample_once)
+    overlay::note_hud(c->rcx, c->rdx);   // the overlay's HUD heartbeat
+    g_sampled = 0;
     const bool ok = armed() && c->rcx != 0 && c->rdx != 0;
     const bool layer = ok && driver::frame_gate(epoch, patch::now_ms());
-    // Our overlay's battle log was presented within the last frames: the stock log text draw is skipped at this call
-    // (the heartbeat above is already noted, and the log windows keep their draw bit, so HD-01 keeps running).
+    // The log windows keep their draw bit, so HD-01 keeps running while the stock log text is skipped.
     if (ok && !layer && !test_draw_on() && overlay::log_replaces_native(patch::now_ms())) {
         sample_once();
         battle_log::note_native_hidden();
@@ -704,8 +674,7 @@ int32_t h0_body(patch::ctx* c, uint32_t epoch)
     g_pending.context = c->rdx;
     g_pending.layer = layer ? 1u : 0u;
     if (layer && battle_log::replaces_native(epoch, patch::now_ms())) {
-        // The co-op battle log replaces the native one: the layer is drawn here, at the same point in the HUD tree,
-        // and the native log draw is skipped. If the layer cannot be drawn this frame, the native log draws instead.
+        // If the layer cannot be drawn, the native log draws instead.
         if (draw_frame(epoch)) {
             battle_log::note_native_hidden();
             c->resume = game(facts::LOG_DRAW_RETURN);
@@ -727,9 +696,8 @@ void h0_after_body(patch::ctx* c, uint32_t epoch)
     draw_frame(epoch);
 }
 
-}  // namespace
+}
 
-// ---- attach and views -----------------------------------------------------------------------------------------------
 bool attach(uintptr_t image_base)
 {
     g_base = image_base;
@@ -777,7 +745,6 @@ status_view status()
     return v;
 }
 
-// ---- host tests -------------------------------------------------------------------------------------------------------
 void test_reset()
 {
     zero_bytes(const_cast<counters*>(&detail::g_counters), sizeof(counters));
@@ -834,7 +801,7 @@ int32_t test_replay(const frame& f, uint64_t context)
     if (!copy_from_caller(g_pristine, reinterpret_cast<const void*>(context), sizeof(g_pristine))) {
         return -1;
     }
-    g_clip_context = 0;   // no hook call around it: nothing to lift or set back
+    g_clip_context = 0;   // no hook call around it: nothing to lift
     replay_job job = {&f, 0, 0, 0, 0, 0, 0, 0, 0};
     const int32_t r = guard::call(replay, &job);
     if (r == guard::FAULTED) {
@@ -850,4 +817,4 @@ int32_t test_row()
     return ROW_H0;
 }
 
-}  // namespace ilc::hud
+}

@@ -1,22 +1,6 @@
--- A greatsword's basic Attack sweeps an area (the cleave filter at stage 228 keeps the foes around the target).
---
--- 0.3.0 (Marco, 2026-11-16: "better to just do half damage to every foe around it from total, so changing weapons at
--- the right moment becomes player agency"): the aimed target takes the full hit. Every foe the sweep reaches takes half
--- of that hit's total (the aimed hit as this stage received it), not half of its own hit, so its own Defense does not
--- matter. A landed hit never drops below 1 (Excalipur hits for 1, and half of 1 would be no hit at all).
--- 0.2.0 halved every hit of the swing, the aimed target included, so the text ("half damage around it") was true of
--- nobody and a lone boss was hit at half strength.
---
--- Facts the engine has not confirmed yet, and what this does about each (all three print one line in game):
---  * The hit order of the aimed and the swept foes in one swing is unknown. The aimed hit records its amount; a swept
---    hit that arrives within SWING_WINDOW of a record of the same caster uses it. A swept hit with no record falls back
---    to half of its own hit (the old rule, never stronger than the new one). Two swings settle the order: if a
---    swept hit came first and the aimed hit follows within the window, twice, the module stays on the fallback for the
---    session ("sweep order=swept-first"); if a swept hit used a record, twice, it is "aimed-first". One observation
---    only logs "order seen". Correct in both orders.
---  * formula.initialTargetPointer at this stage. Equal to the target's address means the aimed foe; another nonzero
---    address means a swept foe; 0 means the engine named no aim (a counter, say): the first such hit of a swing is the
---    aimed foe (so a lone swing is never cut), and any later one within SWING_WINDOW takes half of the recorded hit. A build where the field cannot be read keeps the 0.2.0 rule (half of every hit).
+-- Greatsword cleave: the aimed foe takes the full hit, each swept foe half of the aimed hit (min 1).
+-- Hit order in a swing is unknown: an aimed hit records its amount, a swept hit within SWING_WINDOW uses it, else half
+-- its own. initialTargetPointer 0 (no aim named) counts the first hit of a swing as aimed.
 local M = {version = '0.3.0'}
 
 M.SWEEP_SHARE = 0.5
@@ -60,12 +44,10 @@ function M.decide(formula, caster, target, amount, now)
   if role == 'unreadable' then
     return math.max(1, math.floor(amount * M.SWEEP_SHARE)), 'unreadable-half'
   end
-  -- the caster's last recorded aimed hit, if it is still the same swing
   local rec = swings[who]
   local inSwing = now > 0 and rec ~= nil and now >= rec.at and now - rec.at <= M.SWING_WINDOW
   if role == 'none' and inSwing then
-    -- No aim named, but a hit of this caster was already taken as the aimed one within the swing window: this is a
-    -- swept hit whose aim the engine did not name. It takes half of the recorded amount, never the full hit.
+    -- No aim named, but this caster's aimed hit is already recorded in this swing: a swept hit, half the record.
     return math.max(1, math.floor(rec.amount * M.SWEEP_SHARE)), 'none-of-aimed'
   end
   if role == 'aimed' or role == 'none' then
@@ -99,7 +81,6 @@ function M.decide(formula, caster, target, amount, now)
   return math.max(1, math.floor(amount * M.SWEEP_SHARE)), 'swept-of-own'
 end
 
--- For tests and for a new campaign.
 function M.reset()
   swings, unmatched, order, logged, aimedEvidence, sweptEvidence = {}, {}, nil, {}, 0, 0
 end
@@ -118,8 +99,7 @@ function M.wrap165(original)
         if ok and type(new) == 'number' then formula.target.removedHp = new end
       end
     end
-    -- Native Attack Boost / Double Edged, then Proficiency and the later drain
-    -- stages all see this amount, so recoil and leech stay consistent.
+    -- Attack Boost / Double Edged, Proficiency and the later drain stages all see this amount.
     return original(formula, caster, target, functions, classes, helpers)
   end
 end

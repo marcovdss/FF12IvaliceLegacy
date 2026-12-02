@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op overlay: a strict, bounded JSON reader for theme files (theme.json, icons.json).
+// Strict, bounded JSON reader for theme files (theme.json, icons.json).
 //
 // RFC 8259 grammar only: no comments, no trailing commas, no NaN/Infinity, UTF-8 text (validated), strings unescaped
 // (\uXXXX with surrogate pairs), duplicate keys in one object refused. Everything is bounded by the caller's arena:

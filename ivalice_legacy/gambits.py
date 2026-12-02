@@ -1,9 +1,5 @@
-"""Gambit labels, help text and link repairs, plus renames in the same word-table format.
-
-Text is applied through the record indices the gambit table actually references:
-a name index is not a row number. Unselected strings keep their exact bytes, and
-every condition, target type, price, page and order survives except the listed fixes.
-"""
+"""Gambit labels, help text and link repairs, plus renames in the same word-table format."""
+# Text goes through the record indices the gambit table references: a name index is not a row number.
 import hashlib
 import struct
 

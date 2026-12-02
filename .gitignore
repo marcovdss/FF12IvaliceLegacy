@@ -12,3 +12,7 @@ __pycache__/
 
 # Status-icon art derived from the game's own icons (packaged locally, never published).
 package/x64/scripts/config/IvaliceLegacy/icons/
+
+# Menu backdrop packs built from the player's own map files (packaged locally, never published).
+*.bdpk
+package/x64/scripts/config/IvaliceLegacy/backdrops/

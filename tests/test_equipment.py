@@ -1,4 +1,3 @@
-"""Tests for the equipment field writer (synthetic tables; the real-table check runs with IVALICE_LEGACY_GAME)."""
 from pathlib import Path
 import os
 import struct
@@ -12,7 +11,6 @@ SIZE = 52
 
 
 def synthetic(rows, blocks):
-    """rows = [(category, {offset: byte}, link), ...]; blocks = [bytes24, ...]; link = 24 * block index."""
     entry = 32
     attributes = entry + SIZE * len(rows)
     out = bytearray(b'st2e' + struct.pack('<IH', len(rows), SIZE) + bytes(2) + struct.pack('<IIII', entry, 0, 0, attributes))
@@ -93,8 +91,6 @@ class EquipmentTest(unittest.TestCase):
                 self.apply(items=[{'contentId': 0x1000, 'category': 'Dagger', 'set': {'category': change}}])
 
     def test_icon_model_and_flag_bits(self):
-        # Display fields every category has (icon +4, model +48) and the two flag bits of +7 (licence-free 0x10,
-        # flying 0x04, which a shield may carry too); each touches only its own bytes.
         shield = eq.CATEGORIES.index('Shield')
         self.section = synthetic([(DAGGER, {7: 0x12, 4: 1}, 0), (shield, {7: 0x34, 48: 0x0F, 49: 1}, 0)], [bytes(24)])
         out = self.apply(items=[
@@ -175,7 +171,7 @@ class EquipmentTest(unittest.TestCase):
 
 
 BATTLE_HARNESS, COUNTER_AUGMENT = 4471, 6
-# Zephyr Collar (native Jade Collar): Attack Boost replaces Anti-Libra, which no foe's Libra ever reads (0.1.37).
+# Zephyr Collar (native Jade Collar): Attack Boost replaces Anti-Libra, which no foe's Libra ever reads.
 ZEPHYR_COLLAR, EVASION_BOOST, ANTI_LIBRA, ATTACK_BOOST = 4458, 4, 41, 49
 
 
@@ -216,7 +212,6 @@ class RealTableTest(unittest.TestCase):
         self.assertTrue(all(result[entry + r * size + 39] == 15 for r in daggers))
 
     def test_weapons_pillar_values(self):
-        """0.1.34 weapons pillar: the numbers of the approved design tables, read back from the built table."""
         import json
         from ivalice_legacy.vbf import VBF
         patch = json.loads((Path(__file__).resolve().parents[1] / 'patches/arsenal.json').read_text(encoding='utf-8'))
@@ -255,7 +250,6 @@ class RealTableTest(unittest.TestCase):
         self.assertEqual({c: (field(c, 'evade'), field(c, 'magickEvade')) for c in shields}, shields)
 
     def test_battle_harness_counter(self):
-        """0.1.35 (C-1): the Battle Harness gives the Counter augment (6) with Strength +2; Safety (1) is gone."""
         import json
         from ivalice_legacy.vbf import VBF
         patch = json.loads((Path(__file__).resolve().parents[1] / 'patches/arsenal.json').read_text(encoding='utf-8'))
@@ -269,7 +263,6 @@ class RealTableTest(unittest.TestCase):
         self.assertEqual(result[attributes + link + eq.ATTRIBUTE['strength'][0]], 2)
 
     def test_zephyr_collar_attack_boost(self):
-        """0.1.37: the built Zephyr Collar row gives Attack Boost (49), not Anti-Libra (41)."""
         import json
         from ivalice_legacy.vbf import VBF
         patch = json.loads((Path(__file__).resolve().parents[1] / 'patches/arsenal.json').read_text(encoding='utf-8'))
@@ -285,18 +278,14 @@ class RealTableTest(unittest.TestCase):
 
 
 class ArsenalRecipeTest(unittest.TestCase):
-    """Static checks of patches/arsenal.json (no game needed)."""
 
     def test_battle_harness_keeps_its_native_counter(self):
-        """0.1.35 (C-1): no edit to the Battle Harness row or its shared block, so it gives Counter and Strength +2."""
         import json
         patch = json.loads((Path(__file__).resolve().parents[1] / 'patches/arsenal.json').read_text(encoding='utf-8'))
         self.assertNotIn(BATTLE_HARNESS, {i['contentId'] for i in patch['items']})
         self.assertFalse(any(BATTLE_HARNESS in a['users'] for a in patch['attributes']))
 
     def test_zephyr_collar_trades_anti_libra_for_attack_boost(self):
-        """0.1.37: Anti-Libra only hides a target from Libra, and no foe casts Libra on the party. Attack Boost
-        (Forge function 165, +20% physical damage) takes its place; no other piece of gear gives either augment."""
         import json
         patch = json.loads((Path(__file__).resolve().parents[1] / 'patches/arsenal.json').read_text(encoding='utf-8'))
         rows = {i['contentId']: i for i in patch['items']}

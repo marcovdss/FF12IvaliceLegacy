@@ -1,22 +1,3 @@
-"""Host tests for town visibility (native/coop/src/towns). No game run, nothing deployed; the exe is only read
-(IVALICE_LEGACY_GAME, a copy) for the image-twin and emulator classes.
-
-* the rules on plain values: which party ids count as controlled (P1, manual guests; never a parked guest or a
-  fourth seat), the engine's town mode, the slot filter (1, 2, 3 players in a party of 4, story allies controlled
-  and uncontrolled, no leader -> nothing written), what a rebuild would change;
-* the rebuild planner: world gate, settle times (show fast, hide after the identity settle), one push for a burst
-  of changes, minimum interval, caps, degraded (stock town arm), a new world settles again;
-* the TW-01 handler natively on saved machine states and synthetic memory: fail-open in every refused condition,
-  the register/pointer contract, town mode only, and the exact slots it blanks;
-* the rebuild operation on synthetic memory (the game's function replaced by a stub): every refusal calls nothing,
-  pool full is reported, and through the queue the job is refused outside a valid world;
-* the co-op-thread step: the record it publishes, the job it asks for, debounce and the result it collects;
-* unicorn on the hooked twin: the game's layout builder 0x3266C0 run from its entry to its bind loop's end with the
-  game's own field-mode and town predicate on synthetic party blocks: town/non-town layouts and bind calls for 1, 2
-  and 3 players in a party of 4, story allies, identical to the original bytes whenever the filter must not act
-  (dry-arm, record missing, PARTY bit clear, no Companions arm, scripted modes); and the UT-01 tick running the
-  rebuild job calls 0x37CA80 once with a Win64-aligned stack before the stock tick.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -141,7 +122,6 @@ def pure_dll():
 
 def session_record(seats=None, epoch=EPOCH, gates=None, phase=PHASE['FIELD'], facts=0x10, world_epoch=3,
                    generation=gt.GEN) -> Record:
-    """seats = {s: (member, flags)}; facts 0x10 = player control on."""
     rec = Record()
     rec.head.epoch, rec.head.generation = epoch, generation
     rec.head.flags = GATE['WORLD'] if gates is None else gates
@@ -352,8 +332,6 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(self.plan(700, world=4), PUSH)
 
     def test_a_swap_never_rebuilds(self):
-        # P1 (0) and P2 (2): the leader moves to 2 and, 200 ms later, the session swaps the seats. P1's character
-        # stays controlled through the swap, so the key never changes and neither body needs a rebuild.
         d = self.d
         for now, (allowed, leader) in ((0, (bits(0, 2), 0)), (100, (bits(0, 2), 2)), (300, (bits(2, 0), 2))):
             key = allowed | bits(leader)
@@ -416,7 +394,6 @@ def town_world() -> TownWorld:
 
 
 class Party:
-    """The party block, location, area table, task pointer and town arm in a synthetic image."""
 
     def __init__(self, img: Image, town=True, area=7, mode=0, leader=0, roster=(0, 1, 2, 3), current=None,
                  arm=FULL_PARTY_ARM):
@@ -632,7 +609,6 @@ class RebuildOperationTest(unittest.TestCase):
         self.assertEqual(self.d.ILCT_TownRematerializeCalls(), 1)
 
     def test_the_job_is_world_gated_in_the_queue(self):
-        """With the session core reporting no valid world, the push is refused; the op itself refuses too."""
         d = self.d
         world_img = Image()
         try:
@@ -653,7 +629,6 @@ class RebuildOperationTest(unittest.TestCase):
 
 @unittest.skipUnless(NATIVE and GAME, 'requires the pinned MSYS2 g++ and IVALICE_LEGACY_GAME (a copy of the exe)')
 class StepTest(unittest.TestCase):
-    """The co-op-thread step on synthetic memory, with the session record published directly."""
 
     def setUp(self):
         self.m = town_world()
@@ -677,7 +652,6 @@ class StepTest(unittest.TestCase):
         return v
 
     def run_beats(self, start, count, rec, drain=True):
-        """count beats of 20 ms; the UT-01 drain between beats when drain=True. Returns the beat times pushed at."""
         pushed = []
         for k in range(count):
             now = start + 20 * k
@@ -703,14 +677,11 @@ class StepTest(unittest.TestCase):
         self.assertEqual(self.d.ILCT_TownRecord(r), 0)
 
     def options(self, town_view):
-        """The player options word (runtime/options.h): only town_view changes here."""
         f = self.d.ILCT_OptSet
         f.argtypes = [ctypes.c_char_p]
         f(bytes([1, 1, town_view, 0, 1, 5, 20, 6]))
 
     def test_town_view_party_allows_everyone_and_only_shows(self):
-        """Settings town_view PARTY (0.1.53): the record allows every member (the filter hides nobody) and the planner
-        asks once for the bodies a players-only town had hidden; PLAYERS again hides them once more."""
         reset = self.d.ILCT_OptReset
         try:
             self.options(1)
@@ -831,8 +802,6 @@ class BuilderEmulationTest(unittest.TestCase):
         self.m.d.ILCT_TownPublish(town_record(bits(0, 2)))
 
     def world(self, uc, roster=(0, 1, 2, 3), leader=0, town=True, mode=0, bound=None, arm=FULL_PARTY_ARM):
-        """Party block and area table in scratch memory, the twin's globals pointing at them; slot actors bound to
-        `bound` (default: the roster, as Full Party left them), each with its battle record."""
         bound = list(roster) if bound is None else list(bound)
         values = list(roster) + [NONE] * (9 - len(roster))
         for k in range(5):
@@ -866,7 +835,6 @@ class BuilderEmulationTest(unittest.TestCase):
         return st
 
     def run_pair(self, trial, **world):
-        """Original bytes, then the hooked site, from the same state."""
         emu, uc, twin = self.emu, self.emu.uc, self.m.twin
         row = self.m.row
         r = twin.rows[row]
@@ -987,8 +955,6 @@ class BuilderEmulationTest(unittest.TestCase):
 @unittest.skipUnless(NATIVE and GAME and pe.unicorn is not None and pe.capstone is not None,
                      'requires the pinned MSYS2 g++, IVALICE_LEGACY_GAME, unicorn and capstone')
 class RebuildJobEmulationTest(unittest.TestCase):
-    """The UT-01 tick on the hooked twin drains OP_TOWN_REBUILD: it calls the game's 0x37CA80 once (entered with
-    RSP = 8 mod 16), then the stock UI tick, and the job completes APPLIED. Refused preconditions call nothing."""
 
     REMAT, TICK = 0x37CA80, 0x290CF0  # VAs: re-materialize, the UI manager tick (UT-01 callee)
 

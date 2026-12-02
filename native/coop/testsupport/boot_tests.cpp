@@ -1,8 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the boot's ILCT_Boot* exports.
-//
-// A host test tells the boot which process it runs in (image base, the x64 folder, the process id for mutex names,
-// the instance-guard name), can pause the init thread at a step, and reads the status, the marker table and the
-// lifecycle event order. Nothing here is reachable from the shipped DLL.
+// Host tests only: the boot's process facts, init-thread pause, status, markers and lifecycle order.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -33,7 +29,7 @@ void pause_hook(uint32_t step)
     __atomic_store_n(&g_paused_at, 0u, __ATOMIC_RELEASE);
 }
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -119,8 +115,7 @@ int32_t ILCT_BootWaitSettled(uint32_t timeout_ms)
     return test_wait_settled(timeout_ms) ? 1 : 0;
 }
 
-// Pauses the init thread when it reaches `step` (ilc_boot_step, or 0x80 = just before arming) until
-// ILCT_BootResume. 0 = no pause.
+// step: ilc_boot_step, or 0x80 = just before arming. 0 = no pause.
 void ILCT_BootPauseAt(uint32_t step)
 {
     __atomic_store_n(&g_release, 0u, __ATOMIC_RELEASE);

@@ -1,5 +1,3 @@
-"""The co-op Mod Menu page built with the real Lua modules under lupa, on the enforcing Mod Menu double
-(coop_menu_double.py). Shared by the page tests; nothing here touches the game, Vortex or a save."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -26,10 +24,6 @@ return P, calls, mm
 
 
 class PageEnv:
-    """Everything a page test needs. ``config`` is the loader's config table (loadJson/saveJson): ``saved`` holds the
-    files it wrote; ``seed`` seeds coop.json before the store loads (a Lua table or None).
-    ``files`` (a dict of path -> text, optional) is the filesystem the store reads and writes plain text through (the Safety
-    rows read and rewrite other mods' settings files there); ``self.files`` is the live Lua table."""
 
     def __init__(self, seed=None, files=None):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
@@ -74,7 +68,6 @@ class PageEnv:
                                             self.flows, self.page_mod, vision)
 
     def lt(self, obj):
-        """A Python dict/list as a Lua table, recursively (lupa hands dicts to Lua as foreign objects)."""
         if isinstance(obj, dict):
             return self.lua.table_from({k: self.lt(v) for k, v in obj.items()})
         if isinstance(obj, (list, tuple)):
@@ -93,7 +86,6 @@ class PageEnv:
         return self.calls.tables[1]
 
     def tree(self, rows=None):
-        """The registered rows as a nested list: ``(id, type)`` or ``(id, type, [children])``."""
         rows = self.table().schema if rows is None else rows
         out = []
         for k in range(1, len(rows) + 1):
@@ -121,7 +113,6 @@ class PageEnv:
         return [row.options[k] for k in range(1, len(row.options) + 1)]
 
     def go_ready(self, **native):
-        """Make the bridge answer ``ready`` and give the page a native status (a Lua table of the given fields)."""
         fields = {'state': 6, 'stateName': 'READY', 'reason': 17, 'reasonDetail': 0, 'bootFlags': 0, 'coopSwitch': 0,
                   'appliedSubsystems': 0xFF, 'acceptedGeneration': 1, 'appliedGeneration': 1, 'hudReport': 0}
         fields.update(native)

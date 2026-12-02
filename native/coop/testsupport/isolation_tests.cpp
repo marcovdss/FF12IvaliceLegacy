@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the input-isolation exports (ILCT_Iso*).
+// Host tests only: input isolation.
 #include <string.h>
 
 #include "focus/focus.h"
@@ -10,17 +10,17 @@
 using namespace ilc;
 
 namespace {
-volatile uint32_t g_fake_flee_word = 0;  // bits 63..32 epoch, 31..0 seats, as the movement subsystem publishes
+volatile uint32_t g_fake_flee_word = 0;  // bits 63..32 epoch, 31..0 seats
 volatile uint32_t g_fake_flee_epoch = 0;
 uint32_t fake_flee(uint32_t epoch)
 {
     return epoch != 0 && epoch == g_fake_flee_epoch ? g_fake_flee_word : 0u;
 }
-}  // namespace
+}
 
 extern "C" {
 
-// Replace the movement subsystem's flee word with a fixed (epoch, seats); epoch 0 restores the real source.
+// epoch 0 restores the real source.
 void ILCT_IsoFakeFlee(uint32_t epoch, uint32_t seats)
 {
     g_fake_flee_epoch = epoch;
@@ -64,7 +64,7 @@ void ILCT_IsoBlock(const ilc_xinput_gamepad* pad, uint32_t extra, int32_t flee, 
     isolation::platform_block(*pad, extra, flee != 0, out);
 }
 
-// which: 1 IN-01, 2 IN-02, 3 IN-03, 5 IN-05 (the fail-open handlers, called directly); 6 IN-06 (the focus setting's)
+// which: 1 IN-01, 2 IN-02, 3 IN-03, 5 IN-05, 6 IN-06
 int32_t ILCT_IsoCall(uint32_t which, patch::ctx* c, uint32_t epoch)
 {
     switch (which) {
@@ -111,7 +111,7 @@ void ILCT_IsoConfigure(const ilc_settings* s)
     isolation::configure_from_settings(*s);
 }
 
-// session: nullptr = no session record. Returns the record compose() builds (and advances the release counter).
+// session nullptr = no record. Advances the release counter.
 void ILCT_IsoCompose(uint32_t epoch, uint64_t generation, const session::session_record* s, isolation::iso_record* out)
 {
     *out = isolation::compose(epoch, generation, s);

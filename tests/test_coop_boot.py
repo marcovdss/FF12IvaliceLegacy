@@ -1,28 +1,3 @@
-"""Boot matrix for the co-op module: FF12Hinit, FF12HinitDone and FF12Hcleanup against the image twin (the pinned
-FFXII_TZA.exe mapped at 0x120000 in this test process), with a temporary game folder. No game run, nothing deployed;
-the exe is only read (point IVALICE_LEGACY_GAME at a copy; its SHA-256 is pinned by sites.inc).
-
-Each scenario loads a fresh copy of the host-test DLL (its own boot state, patch layer, MinHook and input service) and
-tells its boot which process it runs in: image base, the x64 folder of the temporary game folder, the process id for
-mutex names, and a private instance-guard name. The image twin itself belongs to the shared Twin; every scenario
-releases its own hooks and the twin is re-mapped afterwards.
-
-Matrix:
-* Co-op module Off (and an unreadable or invalid settings file): DISABLED; no init thread, no input thread, no hook,
-  no allocation near the image, no file written, the twin byte-identical;
-* every Ivalice Together blocking marker (files, loaded module, both mutexes, the three region magics, the install
-  marker), and uncertain checks: BLOCKED with that marker bit, nothing armed; residue alone does not block;
-* wrong base / unreadable headers / not AMD64 / wrong timestamp / wrong SizeOfImage: INERT, UNSUPPORTED_BUILD, and
-  not even the instance guard is created;
-* a second copy (guard held), a second FF12Hinit, and a copy that never got FF12Hinit: inert;
-* happy path: the init thread starts the input service (SDL_Init on the service's own thread), installs every hook
-  dry-armed (all non-CORE gates closed, subsystem bits closed, UT-01 open), arms the liveness record; FF12HinitDone
-  gives READY; a pushed settings record reaches the subsystem mask and the input service at the safe point;
-* cleanup ordering: disarm, then join the init thread, then stop the input service; hooks stay installed; cleanup
-  during start-up aborts before anything is armed; Together appearing before the install still blocks; a patch
-  conflict faults with the site in the status.
-The parser and the detector are also tested on their own (tables).
-"""
 from __future__ import annotations
 
 import ctypes
@@ -188,7 +163,6 @@ def events(d) -> list[int]:
 
 
 class GameFolder:
-    """A temporary game folder: x64/ (and scripts/config/IvaliceLegacy/ when settings are written)."""
 
     def __init__(self):
         self.root = Path(tempfile.mkdtemp(prefix='ilc-boot-game-'))
@@ -217,7 +191,6 @@ class GameFolder:
 
 
 def low_region(magic: bytes, offset: int) -> int:
-    """A 64 KiB committed allocation in the low 2 GiB holding `magic` at `offset`."""
     for address in range(0x10000000, 0x70000000, 0x01000000):
         base = _k32.VirtualAlloc(address, 0x10000, 0x3000, 0x04)
         if base:
@@ -227,7 +200,6 @@ def low_region(magic: bytes, offset: int) -> int:
 
 
 class Instrument(unittest.TestCase):
-    """Shared helpers: the twin, fresh boot copies, and the "nothing happened" checks."""
 
     @classmethod
     def setUpClass(cls):
@@ -326,7 +298,7 @@ class SettingsSwitchTest(unittest.TestCase):
             ('{"schema":1,"module":{"enabledAtStart":0}}', (SETTINGS_INVALID, INVALID_VALUE, False)),
             ('{"schema":1,"module":{"enabledAtStart":null}}', (SETTINGS_INVALID, INVALID_VALUE, False)),
             ('{"schema":1,"module":true}', (SETTINGS_INVALID, INVALID_VALUE, False)),
-            # Schema 2 (0.1.53, store.lua M.SCHEMA) keeps module.enabledAtStart where schema 1 had it: both are read.
+            # Schema 2 (store.lua M.SCHEMA) keeps module.enabledAtStart where schema 1 had it: both are read.
             ('{"schema":2,"module":{"enabledAtStart":true}}', (SETTINGS_ON, 0, False)),
             ('{"schema":2,"module":{"enabledAtStart":false}}', (SETTINGS_OFF, 0, False)),
             ('{"schema":2}', (SETTINGS_ON, 0, True)),
@@ -461,7 +433,6 @@ class TogetherDetectTest(unittest.TestCase):
 
 
 def make_marker(game: GameFolder, m: Marker):
-    """Creates one Together marker from the module's own table; returns the undo function."""
     text = m.text.decode()
     if m.kind == MARKER_FILE:
         path = game.x64 / text.replace('\\', os.sep)
@@ -627,7 +598,6 @@ class BootRefusalTest(Instrument):
 
 @unittest.skipUnless(NATIVE and GAME, 'requires the pinned MSYS2 g++ and IVALICE_LEGACY_GAME (a copy of the exe)')
 class BootLiveTest(Instrument):
-    """Scenarios where the init thread runs: the input service starts for real on this PC (no game)."""
 
     def settle(self, d, timeout=20.0):
         self.assertEqual(d.ILCT_BootWaitSettled(int(timeout * 1000)), 1, f'init thread did not settle: {status(d).reason}')
@@ -635,8 +605,6 @@ class BootLiveTest(Instrument):
     def push(self, d, generation: int, mask: int, park_p2: bool):
         record = bytearray(S.defaults())
         struct.pack_into('<I', record, S.locate('ilc_settings', ['header', 'generation'])[0], generation)
-        # The record carries a developer disarm override (0.1.53): the mask asked for is every subsystem but those
-        # bits, honoured with developer options on.
         every = sum(S.enums['subsystem'].values())
         struct.pack_into('<I', record, S.locate('ilc_settings', ['subsystems_disarm'])[0], every & ~mask)
         if mask != every:
@@ -680,8 +648,6 @@ class BootLiveTest(Instrument):
             span = pe.written_bytes(r)
             expected[span.start:span.stop] = image[span.start:span.stop]
         self.assertEqual(image, bytes(expected), 'bytes outside the jumps and rel32s changed')
-        # Dry-armed: DRY mode, subsystem bits closed, every non-CORE gate closed; UT-01 and the four background rows
-        # (the player's own setting, acting with every subsystem off) open.
         self.assertEqual((d.ILCT_PatchMode(), d.ILCT_PatchSubsystems()), (0, 0))
         gates = self.gates(d)
         self.assertEqual({k for k, (g, _) in gates.items() if g}, {'UT-01', 'FP-01', 'FP-03', 'FP-04', 'IN-06'})
@@ -699,8 +665,6 @@ class BootLiveTest(Instrument):
         # The game finished starting.
         d.FF12HinitDone()
         self.assert_status(d, 'READY', 'DRY_ARMED', 0)
-        # Settings pushed by Lua reach the arm bits and the input service at the safe point. That first applied record
-        # takes the layer LIVE once its mask is in: the armed subsystems' rows open next to the CORE rows, no others.
         self.push(d, 1, 0x05, park_p2=True)
         self.assertEqual((d.ILCT_PatchSubsystems(), d.ILCT_PatchMode()), (0, 0), 'staged is not applied')
         self.assertEqual(d.ILCT_TickRun(1), 2, 'PARTY live: the stock tick runs from our frame (CALL_AROUND)')
@@ -740,8 +704,6 @@ class BootLiveTest(Instrument):
         self.assertEqual(events(d).count(EV['CLEANUP_BEGIN']), 1)
 
     def test_guest_interactions_that_cannot_attach_set_their_boot_flag_and_the_rest_arms(self):
-        """interaction::attach() fails (fault injected after it armed its rows; it disarms them again): the boot latches
-        INTERACTIONS_FAILED and arms as usual. Control: the happy path above has exactly the six usual flags."""
         self.game.module_switch(True)
         d = self.boot_copy()
         d.ILCT_IxFailAttach.argtypes, d.ILCT_IxFailAttach.restype = [ctypes.c_uint32], None
@@ -869,8 +831,6 @@ class BootLiveTest(Instrument):
 
     # ---- the DRY -> LIVE switch, the Status reason, the kill switch after LIVE, the counters and the stall drill ----
     def push_record(self, d, generation: int, mask: int, developer: int | None = None):
-        """mask: the subsystems the record asks for. developer None: on whenever the mask needs the disarm override;
-        0 or 1: exactly that (with 0 the override is ignored and every subsystem is asked for)."""
         record = bytearray(S.defaults())
         struct.pack_into('<I', record, S.locate('ilc_settings', ['header', 'generation'])[0], generation)
         every = sum(S.enums['subsystem'].values())
@@ -911,7 +871,6 @@ class BootLiveTest(Instrument):
         return d
 
     def party_minhook_row(self, d) -> int:
-        """A PARTY row hooked through MinHook, given the host-safe test handler (its real handler would read the game)."""
         for row in self.twin.patch:
             info = pe.SiteInfo()
             d.ILCT_PatchSiteInfo(row, ctypes.byref(info))
@@ -922,10 +881,6 @@ class BootLiveTest(Instrument):
         self.fail('no MinHook row of PARTY')
 
     def test_live_switch_reason_and_kill_switch_after_live(self):
-        """Booted: DRY / DRY_ARMED. The first applied record goes LIVE but, with mask 0, still reports DRY_ARMED (every
-        non-CORE row stock); a record arming PARTY reports LIVE. The kill switch then keeps LIVE (it changes the mask,
-        never the mode): DRY_ARMED with every non-CORE gate closed while off; back on, the settings' mask
-        returns at the next safe point and LIVE with it."""
         d = self.booted_ready()
         core = {'UT-01', 'FP-01', 'FP-03', 'FP-04', 'IN-06'}
         self.assert_status(d, 'READY', 'DRY_ARMED', 0)
@@ -975,10 +930,6 @@ class BootLiveTest(Instrument):
         self.assertEqual(self.counters(d)['tick_live_switches'], 1, 'never switched again')
 
     def test_stall_drill(self):
-        """The developer stall: the co-op thread sleeps once; after 2 s without a heartbeat every detour runs stock (a
-        PARTY row with the test handler: stock, counted as a stale fallback, its handler not run), the Status stays as
-        it was (no fault is latched); when the thread wakes it heartbeats, reports COMMAND_RESULT with the time slept,
-        and the same row runs its handler again. Refused while the developer flag is 0 and while a stall runs."""
         d = self.booted_ready()
         row = self.party_minhook_row(d)
         self.push_record(d, 1, 0x04, developer=0)
@@ -1035,7 +986,6 @@ class BootLiveTest(Instrument):
         self.wait_for(lambda: self.counters(d)['stalls_done'] == 2, 1.0, 'the second stall')
 
     def test_stall_ends_at_once_on_shutdown(self):
-        """A stall in progress never holds up the exit: cleanup's stop event ends the sleep and the thread joins."""
         d = self.booted_ready()
         self.push_record(d, 1, 0, developer=1)
         d.ILCT_TickRun(1)
@@ -1059,8 +1009,6 @@ class BootStaticTest(unittest.TestCase):
         self.assertFalse(any(n.startswith('ILCT_') for n in names))
 
     def test_detection_names_live_only_in_the_detection_file(self):
-        # The other mod's markers are spelled once, in src/boot/together_detect.cpp (the provenance tool's
-        # allowed detection path); tests take them from the module's own table.
         source = (pe.COOP / 'src' / 'boot' / 'together_detect.cpp').read_text(encoding='utf-8')
         table = markers(fresh_test_dll()) if GAME else []
         for m in table:

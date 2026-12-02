@@ -1,24 +1,3 @@
-"""Host tests for the guests' interaction prompt (native/coop/src/interaction/prompt.*, IX-21). No game run, nothing
-deployed; the exe is only read (IVALICE_LEGACY_GAME, a copy) for the image twin.
-
-* the site row: IX-21 is an OPTIONAL MOVEMENT call row on the prompt drawer's only call (0x2c6352 -> 0x2c7f90), its
-  signature one hit; the game bytes it relies on (the drawer's arguments, the functions it calls, the key and frame
-  tables) are pinned at attach and match the exe (attach on the twin);
-* the rules: the native marker's level per published state, a usable level shown as the "!" only while P1's leader
-  is busy for an object that animates it (never for the guest's own action word), the label string the setter
-  builds (message prefix, button glyph, name), and the animation as the native widget keeps it (pop from 0 on a new
-  marker, a higher level restarts its table, a lower one shows at rest, the fade in and out, the label time, the
-  frame divisor, a record that went away);
-* the handlers on a synthetic ctx with doubles of the game's object, sprite, key and scale functions: stock while no
-  guest has a marker; one marker per guest whose scan found something, anchored to that guest's overhead record, with
-  the drawer's frame, colour, scale and offsets, and for a usable level the label node (built once per object,
-  appended to list D, white or grey, faded with the marker); nothing without an anchor, a texture or the overhead
-  fade; never more than the pool holds; the registers the game handed over are untouched;
-* the co-op thread's record on a synthetic image: a manual guest that steers its character and whose own scan found
-  something; AI-controlled, parked or menu seats, P1's leader, the setting off, a modal, a request in flight or a hold
-  give none; usable levels drop to the "!" only while P1's leader is busy for an object that animates it; the
-  find's name and resource travel with the record for the label.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -99,7 +78,6 @@ def stats(d) -> Counters:
 
 
 def prompt_record(seats, epoch=EPOCH) -> PromptRecord:
-    """seats = {k: (actor, object, level[, text, resource])}"""
     r = PromptRecord()
     r.head.epoch, r.head.generation = epoch, gt.GEN
     for k, row in seats.items():
@@ -120,7 +98,6 @@ _world = None
 
 
 def world():
-    """The twin installed, LIVE, armed, every subsystem bit (the HUD's world, nothing of the HUD attached)."""
     global _world
     if _world is None:
         _world = th.HudWorld()
@@ -252,7 +229,6 @@ class RulesTest(unittest.TestCase):
 @native_test
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
 class HandlerTest(unittest.TestCase):
-    """IX-21's handler and after-handler on host memory with doubles of the game's functions."""
 
     CAP = 128
     P2, P3, P4, FOE = 0x00100001, 0x00400002, 0x00500003, 0x00600009
@@ -269,8 +245,6 @@ class HandlerTest(unittest.TestCase):
         d.ILCT_IxPromptUseDoubles(1)
         self.img = Image()
         d.ILCT_IxPromptSetImageBase(self.img.base)
-        # battle_4_p: texture entry -> resource; header = resource + 0x30 (frames at +0x10, sheet starts at +0x14);
-        # the prompt drawer's sheet index at resource +0x44.
         self.atlases = self.img.alloc(0x400)
         self.texture = self.img.alloc(0x100)
         self.resource = self.img.alloc(0x1000)
@@ -538,9 +512,6 @@ class HandlerTest(unittest.TestCase):
 @native_test
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
 class ComposeTest(unittest.TestCase):
-    """interaction::step() composes the prompt record from the session, the guests' private finds and the actors.
-    The synthetic image and its helpers are test_coop_interaction's CoopThreadTest fixture (borrowed, not
-    inherited: its own tests stay in their module)."""
 
     entry, actor, publish, step = (ix.CoopThreadTest.entry, ix.CoopThreadTest.actor, ix.CoopThreadTest.publish,
                                    ix.CoopThreadTest.step)

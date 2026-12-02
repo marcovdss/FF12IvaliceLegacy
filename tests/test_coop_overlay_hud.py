@@ -1,28 +1,3 @@
-"""Host tests for the co-op HUD on our overlay (native/coop/src/overlay/hud_scene, hide, feed, states): the party list,
-Target Info and the battle log drawn from their inputs (the Wait line was removed); the vanilla pieces they replace hidden by the
-window draw bit and given back; the HUD feed's rules; the Legacy script states (PUSH_HUD_STATES: validation, resolve,
-tags); the seat colours of the world marks (palettes and gem tints); the Wait engine's freeze view; and a WARP render of
-the whole HUD. No game run, nothing deployed; the exe is only read (IVALICE_LEGACY_GAME) for the image twin.
-
-* the party list: bottom-anchored rows for 1..4 members, right of the seat slots (clear of P4's window in both party
-  sizes), inside the screen; the action line names the action only, never its target; Choosing...
-  while that seat's menu is open; the action gauge only with a known value; low HP glows red; the weapon word only
-  while live; rolled back whole when it does not fit its budget or the batch;
-* Target Info: top-left, dropped by the boss gauge, the seat edge in the seat's colour, the Libra / Anti-Libra badge,
-  the danger red name, the Legacy states line only with a live states record;
-* the battle log: top-right inside the log zone, the header and the chain, the seat-coloured dots, a proc tag;
-* no Wait line: compose draws three elements, and nothing in the top-centre;
-* hide: may_hide / may_give_back / field_ui / wanted (the rules), then on the twin: the party panel hidden and given
-  back, an address reused by another window never touched, the help line only while P1's menu is ours, the stale and
-  exit give-backs, nothing with the pins off or the gate shut;
-* the feed: the action gauge as the native row fills it;
-* the states: tag and word names, when a word is live, resolve through the record map, proc tags by time, and the bridge
-  op's validation (lengths, ranges, unused entries, crowned without an element);
-* the seat colours: every seat its own line palette, pink and bronze the nearest free one, never the gambit white;
-  pink and bronze gems tinted;
-* the Wait freeze view after each engine decision;
-* WARP: the full combat HUD and the exploration HUD at 1920x1080 (ILC_OVERLAY_PREVIEW writes them as PNG).
-"""
 from __future__ import annotations
 
 import ctypes
@@ -74,12 +49,15 @@ HudStates = S('HudStates', [('header', Header), ('foe_count', u8), ('word_count'
 Output = S('Output', [('drawn', u32), ('refused', u32), ('quads', u32 * 3)])
 WantIn = S('WantIn', [('now', u64), ('live_ms', u64), ('coop_on', u8), ('render_live', u8), ('pins_ok', u8),
                       ('field', u8), ('p1_ours', u8), ('leader_vanilla', u8), ('summon', u8), ('party_on', u8),
-                      ('target_on', u8), ('log_on', u8), ('reserved', u8 * 6)])
-HideStatus = S('HideStatus', [('held', u32), ('wanted', u32), ('pins', u8), ('reserved', u8 * 3), ('pin_row', i32)])
+                      ('target_on', u8), ('log_on', u8), ('own_ok', u8), ('forced', u8), ('picker', u8),
+                      ('reserved', u8 * 3)])
+HideStatus = S('HideStatus', [('held', u32), ('wanted', u32), ('pins', u8), ('own', u8), ('reserved', u8 * 2),
+                              ('pin_row', i32)])
 HideCounters = S('HideCounters', [('hides', u64 * 7), ('give_backs', u64 * 7), ('dropped', u64 * 7), ('pin_checks', u64),
                                   ('pin_off', u64), ('exit_restores', u64), ('kept_unreadable', u64),
                                   ('orphan_restores', u64), ('watch_deferred', u64),
                                   ('core_fault_restores', u64)])
+NdEntry = S('NdEntry', [('window', u64), ('handler', u64), ('mode', u32), ('reserved', u32)])
 FreezeView = S('FreezeView', [('frozen', u8), ('p1_stock', u8), ('reserved', u8 * 6), ('at_ms', u64)])
 EngineIn = S('EngineIn', [(n, u8) for n in ('owned', 'readable', 'held', 'requested', 'live', 'active_mode', 'in_play',
                                             'frontend_on')] + [('frontend_reason', ctypes.c_int8), ('reserved', u8 * 3)])
@@ -92,10 +70,14 @@ SIG = {
     'ILCT_HsCompose': ([u32, u32, VP, VP, VP, VP, VP, VP, VP, u64, u32, P(Quad), u32, P(Output), u32], u32),
     'ILCT_HsRowTop': ([u32, u32], f32), 'ILCT_HsConstants': ([P(f32)], None), 'ILCT_HsSeatRgba': ([VP, u32], u32),
     'ILCT_HideWanted': ([P(WantIn)], u32), 'ILCT_HideMayHide': ([u64, u64, u32], i32),
-    'ILCT_HideMayGiveBack': ([u64, u64, u32], i32), 'ILCT_HideFieldUi': ([u32, u32], i32),
+    'ILCT_HsPicker': ([u32], None), 'ILCT_HsPickerRow': ([VP, u32], i32), 'ILCT_HidePickerShown': ([u64], None),
+    'ILCT_HideModeOf': ([u32], u32), 'ILCT_HideFieldUi': ([u32, u32], i32),
+    'ILCT_HideForceNeverDraw': ([i32], None), 'ILCT_NdReset': ([], None), 'ILCT_NdCount': ([u32], u32),
+    'ILCT_NdFind': ([u64, P(NdEntry)], i32), 'ILCT_NdLookup': ([u64, u64], u32),
     'ILCT_HideReset': ([], None), 'ILCT_HideSetBase': ([u64], None), 'ILCT_HideForcePins': ([i32], None),
     'ILCT_HideForceGate': ([i32], None), 'ILCT_HideForceP1': ([i32], None), 'ILCT_HideNote': ([u32, u64], None),
-    'ILCT_HideForceLive': ([i32], None), 'ILCT_HideForceElements': ([i32], None),
+    'ILCT_HideForceLive': ([i32], None), 'ILCT_HideForceElements': ([i32], None), 'ILCT_HideSetForced': ([i32], None),
+    'ILCT_HideForcePresent': ([i32], None),
     'ILCT_HideTick': ([i32], None), 'ILCT_HideStale': ([], None), 'ILCT_HideExit': ([], None),
     'ILCT_HideSample': ([u64], None), 'ILCT_HideStatus': ([P(HideStatus)], None),
     'ILCT_HideWatch': ([u64], None), 'ILCT_HideSetTickMs': ([u64], None),
@@ -128,7 +110,11 @@ RF_MP, RF_GAMBITS_KNOWN, RF_GAMBITS_ON, RF_ACTING, RF_CHOOSING = 0x01, 0x02, 0x0
 ELEM_PARTY, ELEM_HELP, ELEM_TARGET, ELEM_LOG = range(4)
 PIECE_PARTY, PIECE_HELP0, PIECE_HELP1, PIECE_TARGET, PIECE_LOGB, PIECE_LOGA, PIECE_CHAIN = range(7)
 ALL_PIECES = 0b0111111   # every piece but the chain counter (not located: a seam, never touched)
-HELD_LIVE = ALL_PIECES & ~(1 << 5)   # what the blocker holds while live: LOGA (bit 5) stays drawn, its draw is the HD-01 heartbeat
+HELD_LIVE = ALL_PIECES   # what the blocker holds while live
+ND_NONE, ND_OWN, ND_SUBTREE = 0, 1, 2   # never_draw.h modes
+ND_OWNER_HUD = 1
+HIDDEN = (ND_SUBTREE,) * 5 + (ND_OWN,)   # PARTY, HELP0, HELP1, TARGET, LOGB whole; LOGA's own box only (HD-01)
+NOTHING = (ND_NONE,) * 6
 FAULT_CORE = 0x40000000   # patch_engine.h: the fault bit of the CORE rows (UT-01 among them)
 COLOUR_SAPPHIRE, COLOUR_RUBY, COLOUR_PINK, COLOUR_EMERALD, COLOUR_GOLD, COLOUR_AMETHYST, COLOUR_BRONZE = range(7)
 COLOUR_NONE = 0xFF
@@ -295,8 +281,6 @@ class PartyListTest(HudCase):
                 self.assertGreaterEqual(y0, self.party_bottom - self.row_h - (rows - 1) * self.pitch - 8)
 
     def test_the_action_line_never_names_the_target(self):
-        """The action only; the target lines show who targets what. A row whose actor targets an
-        ally or a foe draws exactly what it draws with no target at all."""
         s = snapshot()
         with_targets, _ = self.element(EL_PARTY, snap=s, rows=rows_record(), feed=feed_record())
         for k in range(4):
@@ -343,6 +327,34 @@ class PartyListTest(HudCase):
         self.assertEqual((len(qs), o.drawn), (0, 0), 'over its budget: nothing, never half a list')
         qs, o = self.element(EL_PARTY, snap=snapshot(), rows=rows_record(), feed=feed_record(), room=50)
         self.assertEqual(len(qs), 0, 'a full batch: nothing')
+
+    def band_rows(self, qs):
+        tops = [self.d.ILCT_HsRowTop(k, 4) for k in range(4)]
+        x = self.party_x + 25.0 + self.party_w * 0.18
+        found = set()
+        for q in qs:
+            if abs(q.x0 - x) < 0.5 and abs((q.x1 - q.x0) - self.party_w * 0.64) < 0.5:
+                found.update(k for k, t in enumerate(tops) if abs(q.y0 - (t + 1.0)) < 0.5)
+        return found
+
+    def test_the_band_follows_the_stock_pickers_cursor(self):
+        d = self.d
+        s = snapshot(leader=0)
+        try:
+            qs, _ = self.element(EL_PARTY, snap=s, rows=rows_record(), feed=feed_record())
+            self.assertEqual(self.band_rows(qs), {0}, 'control: the leader\'s row')
+            d.ILCT_HsPicker(0x100003)
+            qs, _ = self.element(EL_PARTY, snap=s, rows=rows_record(), feed=feed_record())
+            self.assertEqual(self.band_rows(qs), {2}, 'the picker\'s cursor row only')
+            self.assertEqual(d.ILCT_HsPickerRow(addr(s), 0x100003), 2)
+            d.ILCT_HsPicker(0x1FFFFF)
+            qs, _ = self.element(EL_PARTY, snap=s, rows=rows_record(), feed=feed_record())
+            self.assertEqual(self.band_rows(qs), {0}, 'a handle on no row: the leader\'s band as before')
+            self.assertEqual(d.ILCT_HsPickerRow(addr(s), 0x1FFFFF), -1)
+            s.members[2].flags &= ~0x02
+            self.assertEqual(d.ILCT_HsPickerRow(addr(s), 0x100003), -1, 'a row without its actor is never matched')
+        finally:
+            d.ILCT_HsPicker(0)
 
     def test_seat_colours_follow_the_rows_record(self):
         self.assertEqual(self.d.ILCT_HsSeatRgba(addr(rows_record()), 4) & 0xFFFFFF,
@@ -418,16 +430,15 @@ class ComposeTest(HudCase):
 
 # ---- hide: the rules --------------------------------------------------------------------------------------------------------
 class HideRuleTest(HudCase):
-    def test_may_hide_and_give_back(self):
+    def test_may_hide_and_the_modes(self):
         d = self.d
         self.assertEqual(d.ILCT_HideMayHide(0x29BE50, 0x29BE50, 0x82F), 1)
-        self.assertEqual(d.ILCT_HideMayHide(0x29BE50, 0x29BE50, 0x82E), 0, 'already hidden')
+        self.assertEqual(d.ILCT_HideMayHide(0x29BE50, 0x29BE50, 0x82E), 1, 'bit 0 is the game\'s business')
         self.assertEqual(d.ILCT_HideMayHide(0x29BE50, 0x29BE50, 0x82F | 0x400), 0, 'being destroyed')
         self.assertEqual(d.ILCT_HideMayHide(0x123, 0x29BE50, 0x82F), 0, 'another window')
-        self.assertEqual(d.ILCT_HideMayGiveBack(0x29BE50, 0x29BE50, 0x2282E), 1, 'the game set 0x2000 meanwhile: fine')
-        self.assertEqual(d.ILCT_HideMayGiveBack(0x29BE50, 0x29BE50, 0x82C), 0, 'the game withdrew its show request')
-        self.assertEqual(d.ILCT_HideMayGiveBack(0x29BE50, 0x29BE50, 0x82E | 0x400), 0)
-        self.assertEqual(d.ILCT_HideMayGiveBack(0x2BF690, 0x29BE50, 0x82E), 0, 'the address now holds another window')
+        self.assertEqual(d.ILCT_HideMayHide(0, 0, 0x82F), 0)
+        self.assertEqual([d.ILCT_HideModeOf(p) for p in range(8)],
+                         [ND_SUBTREE] * 5 + [ND_OWN, ND_SUBTREE, ND_NONE], 'LOGA own only; the rest whole')
 
     def test_the_field_gate(self):
         d = self.d
@@ -438,11 +449,10 @@ class HideRuleTest(HudCase):
             self.assertEqual(d.ILCT_HideFieldUi(1, fid), 0, fid)
 
     def test_wanted(self):
-        """One switch (overlay_live) with LIVE_HOLD_MS of hysteresis; every piece while live."""
         d = self.d
         w = WantIn(now=NOW, live_ms=NOW - 50, coop_on=1, render_live=1, pins_ok=1, field=1, p1_ours=1, party_on=1,
-                   target_on=1, log_on=1)
-        everything = (ALL_PIECES | (1 << PIECE_CHAIN)) & ~(1 << PIECE_LOGA)   # LOGA stays drawn: its draw is the HD-01 heartbeat
+                   target_on=1, log_on=1, own_ok=1)
+        everything = ALL_PIECES | (1 << PIECE_CHAIN)
         self.assertEqual(d.ILCT_HideWanted(ctypes.byref(w)), everything, 'the chain bit is wanted; nothing touches it')
         w.p1_ours = 0
         self.assertEqual(d.ILCT_HideWanted(ctypes.byref(w)), everything & ~0b110,
@@ -456,14 +466,18 @@ class HideRuleTest(HudCase):
         self.assertEqual(d.ILCT_HideWanted(ctypes.byref(w)) & (1 << PIECE_PARTY), 0,
                          'P1\'s vanilla leader select: the party panel stays')
         w.leader_vanilla = 0
+        w.picker = 1
+        self.assertEqual(d.ILCT_HideWanted(ctypes.byref(w)) & 0b110, 0,
+                         'the stock picker up: its "Select Leader" prompt (the help slots) stays drawn')
+        w.picker = 0
         w.summon = 1
         self.assertEqual(d.ILCT_HideWanted(ctypes.byref(w)) & (1 << PIECE_PARTY), 0,
                          'an Esper out: the party panel stays (no Mist pips or Esper row of ours yet)')
-        self.assertEqual(d.ILCT_HideWanted(ctypes.byref(w)) & (1 << PIECE_LOGA), 0,
-                         'the first log window is never hidden: hiding it starves the HD-01 heartbeat and the blocker flickers')
+        self.assertEqual(d.ILCT_HideWanted(ctypes.byref(w)) & (1 << PIECE_LOGA), 1 << PIECE_LOGA,
+                         "the first log window's box follows the log element only")
         w.summon = 0
         for flag, bits in (('party_on', 1 << PIECE_PARTY), ('target_on', 1 << PIECE_TARGET),
-                           ('log_on', (1 << PIECE_LOGB) | (1 << PIECE_CHAIN))):
+                           ('log_on', (1 << PIECE_LOGB) | (1 << PIECE_LOGA) | (1 << PIECE_CHAIN))):
             v = WantIn.from_buffer_copy(w)
             setattr(v, flag, 0)
             self.assertEqual(d.ILCT_HideWanted(ctypes.byref(v)), everything & ~bits, f'{flag} off: its vanilla piece stays')
@@ -478,6 +492,26 @@ class HideRuleTest(HudCase):
             v = WantIn.from_buffer_copy(w)
             setattr(v, field, 0)
             self.assertEqual(d.ILCT_HideWanted(ctypes.byref(v)), 0, field)
+
+    def test_a_log_box_pin_off_keeps_every_other_piece(self):
+        d = self.d
+        w = WantIn(now=NOW, live_ms=NOW - 50, coop_on=1, render_live=1, pins_ok=1, field=1, p1_ours=1, party_on=1,
+                   target_on=1, log_on=1, own_ok=0)
+        everything = ALL_PIECES | (1 << PIECE_CHAIN)
+        self.assertEqual(d.ILCT_HideWanted(ctypes.byref(w)), everything & ~(1 << PIECE_LOGA))
+
+    def test_forced_off_ignores_the_pins_and_the_live_check(self):
+        d = self.d
+        everything = ALL_PIECES | (1 << PIECE_CHAIN)
+        w = WantIn(now=NOW, live_ms=0, coop_on=1, render_live=1, pins_ok=0, field=1, p1_ours=1, party_on=1,
+                   target_on=1, log_on=1, own_ok=0, forced=1)
+        self.assertEqual(d.ILCT_HideWanted(ctypes.byref(w)), everything, 'pins off, never live, log box pin off')
+        for field in ('coop_on', 'render_live'):
+            v = WantIn.from_buffer_copy(w)
+            setattr(v, field, 0)
+            self.assertEqual(d.ILCT_HideWanted(ctypes.byref(v)), 0, f'{field} off still gives everything back')
+        w.leader_vanilla = 1
+        self.assertEqual(d.ILCT_HideWanted(ctypes.byref(w)) & (1 << PIECE_PARTY), 0, "P1's vanilla leader select")
 
 
 # ---- hide: on the twin ------------------------------------------------------------------------------------------------------
@@ -498,12 +532,15 @@ class HideTickTest(unittest.TestCase):
         d.ILCT_SetFixedClock.argtypes = [u64]
         d.ILCT_SetFixedClock(NOW)
         d.ILCT_HideReset()
+        d.ILCT_HideSetForced(0)
         d.ILCT_HideSetBase(th.TWIN_BASE)
         d.ILCT_HideForcePins(1)
         d.ILCT_HideForceGate(1)
         d.ILCT_HideForceP1(1)
         d.ILCT_HideForceLive(0)
         d.ILCT_HideForceElements(7)
+        d.ILCT_HideForceNeverDraw(1)
+        d.ILCT_HidePickerShown(0)   # the overlay's "shown" stamp outlives the hide reset: stale from the start
         a = ctypes.addressof
         self.mgr = ctypes.create_string_buffer(0x11000)
         self.panel = ctypes.create_string_buffer(0x100)
@@ -530,6 +567,7 @@ class HideTickTest(unittest.TestCase):
         tw.poke(self.UI_MANAGER, struct.pack('<Q', a(self.mgr)))
         tw.poke(self.COMMAND_ACTOR, struct.pack('<I', 0))
         tw.poke(self.COMMAND_FLAG, struct.pack('<I', 0))
+        self.initial = self.all_flags()
 
     def tearDown(self):
         self.d.ILCT_HideReset()
@@ -539,13 +577,11 @@ class HideTickTest(unittest.TestCase):
         return struct.unpack_from('<I', buf, off)[0]
 
     def present(self, *elements, at=NOW):
-        """overlay_live (0.1.60: the pieces follow one switch, not each element's own stamp)."""
         for e in elements:
             self.d.ILCT_HideNote(e, at)
         self.d.ILCT_HideForceLive(1)
 
     def not_live(self, at):
-        """overlay_live false from now; `at` past the 250 ms hysteresis gives everything back."""
         self.d.ILCT_HideForceLive(0)
         self.d.ILCT_SetFixedClock(at)
 
@@ -554,55 +590,85 @@ class HideTickTest(unittest.TestCase):
         self.d.ILCT_HideStatus(ctypes.byref(s))
         return s
 
-    def test_every_piece_hidden_while_live_and_given_back_after(self):
+    def addr(self, buf, off=0) -> int:
+        return ctypes.addressof(buf) + off
+
+    def windows(self) -> tuple:
+        return (self.addr(self.panel), self.addr(self.mgr, self.HUD + 0x0C0), self.addr(self.mgr, self.HUD + 0x5C0),
+                self.addr(self.ti), self.addr(self.logb), self.addr(self.loga))
+
+    def mode(self, window: int) -> int:
+        e = NdEntry()
+        return e.mode if self.d.ILCT_NdFind(window, ctypes.byref(e)) else ND_NONE
+
+    def modes(self) -> tuple:
+        return tuple(self.mode(w) for w in self.windows())
+
+    def all_flags(self) -> tuple:
+        return tuple(struct.unpack_from('<I', ctypes.string_at(w + 0x40, 4))[0] for w in self.windows())
+
+    def assert_untouched(self):
+        self.assertEqual(self.all_flags(), self.initial, 'no window flag is ever written')
+
+    def test_every_piece_never_drawn_while_live_and_drawn_again_after(self):
         d = self.d
         self.present()
         d.ILCT_HideTick(1)
-        self.assertEqual(self.flags(self.panel), 0x2082E)
-        self.assertEqual(self.flags(self.mgr, self.HUD + 0x0C0 + 0x40), 0x2482E)
-        self.assertEqual(self.flags(self.mgr, self.HUD + 0x5C0 + 0x40), 0x2482E)
-        self.assertEqual(self.flags(self.ti), 0x482E)
-        self.assertEqual(self.flags(self.logb), 0x82E)
-        self.assertEqual(self.flags(self.loga), 0x82F, 'the first log window stays drawn: its draw is the HD-01 heartbeat')
+        self.assertEqual(self.modes(), HIDDEN, 'SUBTREE everywhere but the first log window (OWN: HD-01 runs inside)')
+        e = NdEntry()
+        self.assertEqual(d.ILCT_NdFind(self.addr(self.panel), ctypes.byref(e)), 1)
+        self.assertEqual(e.handler, 0x29BE50, 'the exact window and its handler')
         self.assertEqual(self.status().held, HELD_LIVE)
-        struct.pack_into('<I', self.panel, 0x40, 0x2282E)   # the game set 0x2000 while hidden (seen live)
+        self.assertEqual(d.ILCT_NdCount(ND_OWNER_HUD), 6)
+        self.assert_untouched()
         self.not_live(NOW + 250)
         d.ILCT_HideTick(1)
-        self.assertEqual(self.status().held, HELD_LIVE, 'within the hysteresis: still hidden')
+        self.assertEqual(self.modes(), HIDDEN, 'within the hysteresis')
         d.ILCT_SetFixedClock(NOW + 251)
         d.ILCT_HideTick(1)
-        self.assertEqual(self.flags(self.panel), 0x2282F, 'given back once not live for over 250 ms')
-        self.assertEqual((self.flags(self.logb), self.flags(self.loga), self.flags(self.ti)), (0x82F, 0x82F, 0x482F))
+        self.assertEqual(self.modes(), NOTHING, 'drawn again once not live for over 250 ms')
         self.assertEqual(self.status().held, 0)
+        self.assert_untouched()
 
-    def test_nothing_hidden_before_the_overlay_was_live(self):
+    def test_nothing_before_the_overlay_was_live(self):
         d = self.d
         d.ILCT_HideTick(1)
         self.assertEqual(self.status().held, 0)
-        self.assertEqual(self.flags(self.panel), 0x2082F)
+        self.assertEqual(self.modes(), NOTHING)
+
+    def test_the_never_draw_switch_not_armed_keeps_everything_stock(self):
+        d = self.d
+        d.ILCT_HideForceNeverDraw(0)
+        self.present()
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.modes(), NOTHING, 'AUTO: DN-01 not armed counts as a pin off')
+        d.ILCT_HideSetForced(1)
+        d.ILCT_HideForcePresent(1)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.modes(), HIDDEN, 'FORCED_OFF ignores the pins (an unarmed switch skips nothing anyway)')
 
     def test_an_unreadable_read_keeps_the_piece_held(self):
-        """A failed read writes nothing and forgets nothing; the give-back happens once it reads again."""
         d = self.d
         self.present(ELEM_PARTY)
         d.ILCT_HideTick(1)
-        self.assertEqual(self.flags(self.panel), 0x2082E)
+        self.assertEqual(self.mode(self.addr(self.panel)), ND_SUBTREE)
         tw = self.hw.twin
         tw.poke(self.UI_MANAGER, struct.pack('<Q', 0x10))      # the manager pointer unreadable for a moment
-        self.not_live(NOW + 300)
         d.ILCT_HideTick(1)
         self.assertEqual(self.status().held & 1, 1, 'still held')
-        self.assertEqual(self.flags(self.panel), 0x2082E, 'nothing written')
+        self.assertEqual(self.mode(self.addr(self.panel)), ND_SUBTREE)
         c = HideCounters()
         d.ILCT_HideStats(ctypes.byref(c))
         self.assertGreater(c.kept_unreadable, 0)
         self.assertEqual(c.dropped[PIECE_PARTY], 0)
         tw.poke(self.UI_MANAGER, struct.pack('<Q', ctypes.addressof(self.mgr)))
         d.ILCT_HideTick(1)
-        self.assertEqual(self.flags(self.panel), 0x2082F, 'given back once it reads again')
+        self.assertEqual(self.mode(self.addr(self.panel)), ND_SUBTREE, 'the same window once it reads again')
+        self.not_live(NOW + 300)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.mode(self.addr(self.panel)), ND_NONE, 'leaving the set needs no read')
 
-    def test_a_held_window_that_is_no_longer_the_pieces_is_not_given_back(self):
-        """The give-back writes only to the window the piece has now."""
+    def test_a_replaced_window_moves_the_entry(self):
         d = self.d
         self.present(ELEM_PARTY)
         d.ILCT_HideTick(1)
@@ -610,34 +676,30 @@ class HideTickTest(unittest.TestCase):
         struct.pack_into('<QQ', other, 0, 0x29BE50, 0)
         struct.pack_into('<I', other, 0x40, 0x2082F)
         struct.pack_into('<Q', self.mgr, 0x10F78, ctypes.addressof(other))   # a new panel; the old one still readable
-        self.not_live(NOW + 300)
         d.ILCT_HideTick(1)
-        self.assertEqual(self.flags(self.panel), 0x2082E, "the old panel is not the piece's any more: untouched")
-        self.assertEqual(self.status().held & 1, 0)
+        self.assertEqual(self.mode(self.addr(self.panel)), ND_NONE, "the old panel is not the piece's any more")
+        self.assertEqual(self.mode(ctypes.addressof(other)), ND_SUBTREE)
+        c = HideCounters()
+        d.ILCT_HideStats(ctypes.byref(c))
+        self.assertEqual(c.dropped[PIECE_PARTY], 1)
 
-    def test_the_watch_gives_back_when_the_game_thread_stops(self):
-        """A stalled game thread runs no UT-01 and presents no frame; the co-op beat gives back."""
+    def test_the_watch_clears_the_set_when_the_game_thread_stops(self):
         d = self.d
         d.ILCT_HideSetSignals(1, 0, 0)   # UT-01 and the frame hook silent (never ran)
         self.present(ELEM_PARTY, ELEM_LOG)
         d.ILCT_HideTick(1)
         self.assertEqual(self.status().held, HELD_LIVE)
         d.ILCT_HideWatch(NOW + 500)
-        self.assertEqual(self.status().held, HELD_LIVE, 'a tick 500 ms ago: still running, nothing done')
-        struct.pack_into('<I', self.panel, 0x40, 0x2282E)   # the game wrote another bit meanwhile
+        self.assertEqual(self.modes(), HIDDEN, 'a tick 500 ms ago: still running, nothing done')
         d.ILCT_HideWatch(NOW + 1500)
-        self.assertEqual(self.status().held, 0, 'given back once')
-        self.assertEqual(self.flags(self.panel), 0x2282F, "bit 0 OR-ed in, the game's bit kept")
-        self.assertEqual(self.flags(self.logb), 0x82F)
+        self.assertEqual(self.status().held, 0)
+        self.assertEqual(self.modes(), NOTHING)
         c = HideCounters()
         d.ILCT_HideStats(ctypes.byref(c))
         self.assertEqual((c.orphan_restores, c.watch_deferred), (1, 0))
+        self.assert_untouched()
 
-    def test_the_watch_writes_nothing_while_the_game_runs_on(self):
-        """Our tick silent is not enough (a closed gate stops it while the game thread runs and owns the
-        windows): with UT-01 or the frame hook still recent and no CORE fault latched, nothing is written from the co-op
-        thread, and the pieces stay held for UT-01's stale handler or the next tick. Both silent past 1 s: given back.
-        (A latched CORE fault is the other case: test_a_core_fault_gives_the_pieces_back.)"""
+    def test_the_watch_keeps_the_set_while_the_game_runs_on(self):
         d = self.d
         self.present(ELEM_PARTY, ELEM_LOG)
         d.ILCT_HideTick(1)
@@ -648,15 +710,13 @@ class HideTickTest(unittest.TestCase):
                 d.ILCT_HideSetSignals(1, core, frame)
                 d.ILCT_HideWatch(later)
                 self.assertEqual(self.status().held, HELD_LIVE, 'still held')
-                self.assertEqual((self.flags(self.panel), self.flags(self.logb)), (0x2082E, 0x82E), 'nothing written')
+                self.assertEqual(self.modes(), HIDDEN)
         c = HideCounters()
         d.ILCT_HideStats(ctypes.byref(c))
         self.assertEqual((c.orphan_restores, c.watch_deferred), (0, 3))
         d.ILCT_HideSetSignals(1, later - 1000, later - 1200)   # both silent for the threshold
         d.ILCT_HideWatch(later)
-        self.assertEqual(self.status().held, 0)
-        self.assertEqual((self.flags(self.panel), self.flags(self.logb)), (0x2082F, 0x82F))
-        # The give-back the game thread does itself is unchanged: UT-01's stale handler.
+        self.assertEqual(self.modes(), NOTHING)
         self.setUp()
         self.present(ELEM_PARTY)
         d.ILCT_HideTick(1)
@@ -664,42 +724,30 @@ class HideTickTest(unittest.TestCase):
         d.ILCT_HideWatch(NOW + 1500)
         self.assertEqual(self.status().held & 1, 1)
         d.ILCT_HideStale()
-        self.assertEqual(self.flags(self.panel), 0x2082F)
+        self.assertEqual(self.modes(), NOTHING, "UT-01's stale handler clears it")
 
-    def test_a_core_fault_gives_the_pieces_back(self):
-        """A latched CORE fault: UT-01 never runs again (neither its handler nor its stale handler: the dispatcher's
-        fault check comes before the stale test) while RENDER stays live, so the frame signal stays fresh. The watch
-        gives the held pieces back once, with the interlocked OR (the game's other bits kept), only on a window still
-        the piece's with the held handler and flags; a window the game closed meanwhile is dropped, not touched."""
+    def test_a_core_fault_clears_the_set_once(self):
         d = self.d
         d.ILCT_PatchFault.argtypes = [u32]
         self.present(ELEM_PARTY, ELEM_TARGET, ELEM_LOG)
         d.ILCT_HideTick(1)
-        self.assertEqual(self.status().held, HELD_LIVE)
         later = NOW + 1500
         d.ILCT_HideSetSignals(1, later - 1000, later - 10)   # UT-01 silent, frames still presented (RENDER live)
         d.ILCT_HideWatch(later)
-        self.assertEqual(self.status().held, HELD_LIVE, 'no CORE fault: the game runs on, nothing written (control)')
+        self.assertEqual(self.status().held, HELD_LIVE, 'no CORE fault: the game runs on (control)')
         d.ILCT_PatchFault(FAULT_CORE)
-        struct.pack_into('<I', self.panel, 0x40, 0x2282E)    # the game wrote another bit meanwhile
-        struct.pack_into('<I', self.ti, 0x40, 0x482C)        # the game closed TARGET INFO meanwhile (bit 1 off)
         d.ILCT_HideWatch(later + 10)
-        self.assertEqual(self.status().held, 0, 'every held piece given back or dropped')
-        self.assertEqual(self.flags(self.panel), 0x2282F, "bit 0 OR-ed in, the game's bit kept")
-        self.assertEqual(self.flags(self.logb), 0x82F)
-        self.assertEqual(self.flags(self.ti), 0x482C, 'closed by the game: never shown again by us')
+        self.assertEqual(self.status().held, 0)
+        self.assertEqual(self.modes(), NOTHING)
         c = HideCounters()
         d.ILCT_HideStats(ctypes.byref(c))
         self.assertEqual((c.core_fault_restores, c.orphan_restores, c.watch_deferred), (1, 0, 1))
-        self.assertEqual((c.give_backs[PIECE_PARTY], c.give_backs[PIECE_LOGB], c.dropped[PIECE_TARGET]), (1, 1, 1))
+        self.assertEqual(tuple(c.give_backs[:6]), (1,) * 6)
         d.ILCT_HideWatch(later + 2000)
         d.ILCT_HideStats(ctypes.byref(c))
         self.assertEqual(c.core_fault_restores, 1, 'once: nothing held, nothing more to do')
 
     def test_the_frame_hook_stamps_the_watchs_evidence(self):
-        """The live wiring of the frame signal: the frame hook stamps the module clock first thing in its handler,
-        after the dispatcher's gate (OV-01's gate byte, LIVE, RENDER not faulted, a fresh beat) and before the
-        handler's own checks."""
         d = self.d
         d.ILCT_OvReset()
         self.assertEqual(d.ILCT_OvLastFrameMs(), 0)
@@ -708,52 +756,118 @@ class HideTickTest(unittest.TestCase):
         self.assertEqual(d.ILCT_OvLastFrameMs(), NOW + 777)
 
     def test_the_exit_restore_owns_the_pieces_before_it_looks(self):
-        """Source order: restore_at_exit waits for an in-flight tick (own_wait) before it reads the held
-        mask, so a piece that tick hides is not missed."""
         src = (Path(__file__).resolve().parents[1] / 'native' / 'coop' / 'src' / 'overlay' / 'hide.cpp').read_text(
             encoding='utf-8')
         body = src[src.index('void restore_at_exit()'):src.index('bool stale_for(')]
         self.assertLess(body.index('own_wait(200)'), body.index('g_held_mask'))
         self.assertIn('own_release();\n        return;', body, 'nothing held: the ownership is released')
 
-    def test_a_reused_address_is_never_touched(self):
+    def test_a_reused_address_leaves_the_set(self):
         d = self.d
         self.present(ELEM_PARTY)
         d.ILCT_HideTick(1)
-        self.assertEqual(self.flags(self.panel), 0x2082E)
         struct.pack_into('<Q', self.panel, 0, 0x2BF690)      # destroyed; the address now holds another window
-        struct.pack_into('<I', self.panel, 0x40, 0x82E)
         d.ILCT_HideTick(1)
-        d.ILCT_SetFixedClock(NOW + 200)
-        d.ILCT_HideTick(1)
-        self.assertEqual(self.flags(self.panel), 0x82E, 'the new window\'s bit is the game\'s')
+        self.assertEqual(self.mode(self.addr(self.panel)), ND_NONE)
+        self.assertEqual(d.ILCT_NdLookup(self.addr(self.panel), 0x2BF690), ND_NONE)
         c = HideCounters()
         d.ILCT_HideStats(ctypes.byref(c))
         self.assertEqual(c.dropped[PIECE_PARTY], 1)
 
-    def test_a_closed_window_is_not_shown_again(self):
+    def test_a_dying_window_stays_in_the_set(self):
         d = self.d
         self.present(ELEM_PARTY)
         d.ILCT_HideTick(1)
-        struct.pack_into('<I', self.panel, 0x40, 0x2082C)    # the game withdrew its show request while hidden
-        d.ILCT_SetFixedClock(NOW + 200)
+        self.assertEqual(d.ILCT_NdLookup(self.addr(self.panel), 0x29BE50), ND_SUBTREE,
+                         'kept; the draw gate skips a dying window itself')
+        struct.pack_into('<I', self.panel, 0x40, 0x2082F | 0x400)
         d.ILCT_HideTick(1)
-        self.assertEqual(self.flags(self.panel), 0x2082C)
+        self.assertEqual(self.mode(self.addr(self.panel)), ND_SUBTREE, 'held until it is not the piece\'s window')
+        struct.pack_into('<Q', self.mgr, 0x10F78, 0)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.mode(self.addr(self.panel)), ND_NONE, 'gone from the HUD: dropped')
+        self.assertEqual(self.flags(self.panel), 0x2082F | 0x400, 'no write')
+
+    def picker(self, at):
+        tw = self.hw.twin
+        tw.poke(self.COMMAND_ACTOR, struct.pack('<I', 3))
+        tw.poke(self.COMMAND_FLAG, struct.pack('<I', 1))
+        self.d.ILCT_SetFixedClock(at)
+        self.present(at=at)
+
+    def picker_modes(self):
+        w = self.windows()
+        return self.mode(w[0]), self.mode(w[1]), self.mode(w[2]), self.mode(w[3])
+
+    def test_the_stock_picker_panel_hides_while_ours_shows_its_cursor_with_p1_armed(self):
+        d = self.d
+        d.ILCT_HideForceP1(1)
+        self.picker(NOW)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.picker_modes(), (ND_SUBTREE, ND_NONE, ND_NONE, ND_SUBTREE),
+                         'the grace: panel hidden with no stamp yet; the prompt drawn; the native Target Info hidden')
+        self.picker(NOW + 251)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.picker_modes(), (ND_NONE, ND_NONE, ND_NONE, ND_SUBTREE),
+                         'the stamp stale past the grace: the picker panel comes back, nothing else does')
+        d.ILCT_HidePickerShown(NOW + 251)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.picker_modes(), (ND_SUBTREE, ND_NONE, ND_NONE, ND_SUBTREE), 'ours shows the cursor')
+        self.picker(NOW + 502)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.picker_modes()[0], ND_NONE, 'ours stopped showing it: the panel comes back')
+        self.assert_untouched()
+
+    def test_no_panel_blink_when_the_picker_opens(self):
+        d = self.d
+        d.ILCT_HideForceP1(1)
+        self.present()
+        d.ILCT_HideTick(1)
+        party = self.windows()[0]
+        self.assertEqual(self.mode(party), ND_SUBTREE, 'battle: hidden')
+        gives = HideCounters()
+        d.ILCT_HideStats(ctypes.byref(gives))
+        before = gives.give_backs[PIECE_PARTY]
+        for t in (NOW + 16, NOW + 32, NOW + 48):
+            self.picker(t)
+            d.ILCT_HideTick(1)
+            self.assertEqual(self.mode(party), ND_SUBTREE, f'picker open, {t - NOW} ms: still hidden')
+        d.ILCT_HidePickerShown(NOW + 48)
+        self.picker(NOW + 280)   # past the grace (opened at +16), the stamp 232 ms old
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.mode(party), ND_SUBTREE, 'the stamp arrived inside the grace and is fresh')
+        d.ILCT_HideStats(ctypes.byref(gives))
+        self.assertEqual(gives.give_backs[PIECE_PARTY], before, 'never given back in between')
+
+    def test_a_reopened_picker_gets_a_new_grace(self):
+        d = self.d
+        d.ILCT_HideForceP1(1)
+        self.picker(NOW)
+        d.ILCT_HideTick(1)
+        self.picker(NOW + 300)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.mode(self.windows()[0]), ND_NONE)
+        tw = self.hw.twin
+        tw.poke(self.COMMAND_FLAG, struct.pack('<I', 0))
+        d.ILCT_SetFixedClock(NOW + 316)
+        self.present(at=NOW + 316)
+        d.ILCT_HideTick(1)
+        self.picker(NOW + 332)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.mode(self.windows()[0]), ND_SUBTREE, 'the picker closed and opened again: a new grace')
 
     def test_the_help_line_only_while_p1s_menu_is_ours(self):
         d = self.d
         d.ILCT_HideForceP1(0)
         self.present(ELEM_HELP)
         d.ILCT_HideTick(1)
-        self.assertEqual(self.flags(self.mgr, self.HUD + 0x0C0 + 0x40), 0x2482F, 'P1 vanilla: the stock help is P1\'s')
-        self.assertEqual(self.flags(self.ti), 0x482E, 'the stock TARGET INFO is hidden all the same')
+        self.assertEqual(self.mode(self.addr(self.mgr, self.HUD + 0x0C0)), ND_NONE, "P1 vanilla: the help is P1's")
+        self.assertEqual(self.mode(self.addr(self.ti)), ND_SUBTREE, 'the stock TARGET INFO is never drawn all the same')
         d.ILCT_HideForceP1(1)
         d.ILCT_HideTick(1)
-        self.assertEqual(self.flags(self.mgr, self.HUD + 0x0C0 + 0x40), 0x2482E)
+        self.assertEqual(self.mode(self.addr(self.mgr, self.HUD + 0x0C0)), ND_SUBTREE)
 
     def test_the_main_menu_gives_everything_back(self):
-        """The main menu shares the help window: given back the tick the menu opens; the rest once overlay_live (which
-        the open menu turns off) has been false for over 250 ms. P1's own battle menu is still the field."""
         d = self.d
         self.present(ELEM_PARTY, ELEM_LOG)
         d.ILCT_HideTick(1)
@@ -761,16 +875,15 @@ class HideTickTest(unittest.TestCase):
         self.hw.twin.poke(self.COMMAND_ACTOR, struct.pack('<I', 0xD))
         self.not_live(NOW + 16)
         d.ILCT_HideTick(1)
-        self.assertEqual(self.flags(self.mgr, self.HUD + 0x0C0 + 0x40), 0x2482F, 'the help: at once')
-        self.assertEqual(self.flags(self.panel), 0x2082E, 'the HUD pieces: the hysteresis')
+        self.assertEqual(self.mode(self.addr(self.mgr, self.HUD + 0x0C0)), ND_NONE, 'the help: at once')
+        self.assertEqual(self.mode(self.addr(self.panel)), ND_SUBTREE, 'the HUD pieces: the hysteresis')
         d.ILCT_SetFixedClock(NOW + 300)
         d.ILCT_HideTick(1)
-        self.assertEqual((self.flags(self.panel), self.flags(self.logb), self.flags(self.loga)), (0x2082F, 0x82F, 0x82F))
+        self.assertEqual(self.modes(), NOTHING)
         self.hw.twin.poke(self.COMMAND_ACTOR, struct.pack('<I', 0x8001))   # P1's own battle menu: still the field
         self.present()
         d.ILCT_HideTick(1)
-        self.assertEqual(self.flags(self.panel), 0x2082E)
-        self.assertEqual(self.flags(self.mgr, self.HUD + 0x0C0 + 0x40), 0x2482E)
+        self.assertEqual(self.modes(), HIDDEN)
 
     def test_the_pause_screen_gives_the_help_back(self):
         d = self.d
@@ -779,7 +892,7 @@ class HideTickTest(unittest.TestCase):
         self.hw.twin.poke(0x209AD28, struct.pack('<Q', 0x1234))
         try:
             d.ILCT_HideTick(1)
-            self.assertEqual(self.flags(self.mgr, self.HUD + 0x0C0 + 0x40), 0x2482F)
+            self.assertEqual(self.mode(self.addr(self.mgr, self.HUD + 0x0C0)), ND_NONE)
         finally:
             self.hw.twin.poke(0x209AD28, struct.pack('<Q', 0))
 
@@ -794,27 +907,105 @@ class HideTickTest(unittest.TestCase):
         d.ILCT_HideStats(ctypes.byref(c))
         self.assertEqual((c.hides[PIECE_CHAIN], c.dropped[PIECE_CHAIN]), (0, 0))
 
+    def test_forced_off_holds_through_pins_off_and_a_silent_overlay(self):
+        d = self.d
+        d.ILCT_HideSetForced(1)
+        d.ILCT_HideForcePresent(1)
+        self.present(ELEM_PARTY, ELEM_TARGET)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.modes(), HIDDEN)
+        d.ILCT_HideForcePins(-1)
+        d.ILCT_HideForceLive(0)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.modes(), HIDDEN, 'still never drawn')
+        d.ILCT_HideForcePresent(0)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.modes(), NOTHING, 'the overlay stopped presenting: drawn again')
+        d.ILCT_HideForcePresent(1)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.modes(), HIDDEN, 'presenting again')
+        d.ILCT_HideForceGate(0)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.modes(), NOTHING, 'co-op off')
+        self.assert_untouched()
+
     def test_stale_exit_pins_and_the_gate(self):
         d = self.d
         for name, act in (('stale', lambda: d.ILCT_HideStale()), ('exit', lambda: d.ILCT_HideExit()),
                           ('not live', lambda: d.ILCT_HideTick(0)),
                           ('gate shut', lambda: (d.ILCT_HideForceGate(0), d.ILCT_HideTick(1))),
-                          ('pins off', lambda: (d.ILCT_HideForcePins(0), d.ILCT_HideTick(1)))):
+                          ('pins off', lambda: (d.ILCT_HideForcePins(0), d.ILCT_HideTick(1))),
+                          ('DN-01 off', lambda: (d.ILCT_HideForceNeverDraw(0), d.ILCT_HideTick(1)))):
             with self.subTest(name):
                 self.setUp()
                 self.present(ELEM_PARTY, ELEM_TARGET)
                 d.ILCT_HideTick(1)
-                self.assertEqual(self.flags(self.panel), 0x2082E)
+                self.assertEqual(self.modes(), HIDDEN)
                 act()
-                self.assertEqual((self.flags(self.panel), self.flags(self.ti), self.flags(self.loga)),
-                                 (0x2082F, 0x482F, 0x82F), name)
+                self.assertEqual(self.modes(), NOTHING, name)
+                self.assert_untouched()
 
     def test_the_pins_are_the_exes(self):
         d = self.d
         d.ILCT_HideForcePins(-1)
         d.ILCT_HideSample(NOW)
         s = self.status()
-        self.assertEqual((s.pins, s.pin_row), (1, -1), 'HH-V1..HH-V7 stock on the twin')
+        self.assertEqual((s.pins, s.pin_row), (1, -1), 'HH-V1..HH-V8 stock on the twin')
+
+    def test_the_first_log_window_skips_only_its_own_draw(self):
+        d = self.d
+        self.present(ELEM_LOG)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.mode(self.addr(self.loga)), ND_OWN, 'its child, the log manager, still draws (HD-01)')
+        self.assertEqual(d.ILCT_NdLookup(self.addr(self.loga), 0x2C0BE0), ND_OWN)
+        c = HideCounters()
+        d.ILCT_HideStats(ctypes.byref(c))
+        self.assertEqual(c.hides[PIECE_LOGA], 1)
+        self.not_live(NOW + 300)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.mode(self.addr(self.loga)), ND_NONE)
+        d.ILCT_HideStats(ctypes.byref(c))
+        self.assertEqual((c.give_backs[PIECE_LOGA], c.dropped[PIECE_LOGA]), (1, 0))
+        self.assert_untouched()
+
+    def test_the_first_log_window_follows_the_log_element(self):
+        d = self.d
+        d.ILCT_HideForceElements(3)
+        self.present()
+        d.ILCT_HideTick(1)
+        self.assertEqual((self.mode(self.addr(self.loga)), self.mode(self.addr(self.logb))), (ND_NONE, ND_NONE))
+        d.ILCT_HideForceElements(7)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.mode(self.addr(self.loga)), ND_OWN)
+        d.ILCT_HideForceElements(3)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.mode(self.addr(self.loga)), ND_NONE, 'out at once, still live')
+        self.assertEqual(self.mode(self.addr(self.panel)), ND_SUBTREE, 'the other pieces stay')
+
+    def test_the_first_log_window_only_on_its_own_handler(self):
+        d = self.d
+        for name, handler, flags in (('another window', 0x29E110, 0x82F), ('being destroyed', 0x2C0BE0, 0x82F | 0x400)):
+            with self.subTest(name):
+                self.setUp()
+                struct.pack_into('<Q', self.loga, 0, handler)
+                struct.pack_into('<I', self.loga, 0x40, flags)
+                self.present()
+                d.ILCT_HideTick(1)
+                self.assertEqual(self.mode(self.addr(self.loga)), ND_NONE)
+                self.assertFalse(self.status().held & (1 << PIECE_LOGA), 'never held')
+
+    def test_a_replaced_first_log_window_leaves_the_set(self):
+        d = self.d
+        self.present(ELEM_LOG)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.mode(self.addr(self.loga)), ND_OWN)
+        struct.pack_into('<Q', self.loga, 0, 0x29E110)
+        d.ILCT_HideTick(1)
+        self.assertEqual(self.mode(self.addr(self.loga)), ND_NONE)
+        self.assertFalse(self.status().held & (1 << PIECE_LOGA))
+        c = HideCounters()
+        d.ILCT_HideStats(ctypes.byref(c))
+        self.assertEqual((c.give_backs[PIECE_LOGA], c.dropped[PIECE_LOGA]), (0, 1))
 
 
 # ---- the feed ---------------------------------------------------------------------------------------------------------------
@@ -964,21 +1155,18 @@ ST_KO, ST_HP_CRITICAL, ST_BUBBLE = 1 << 0, 1 << 29, 1 << 28
 
 
 class ReviewFixTest(HudCase):
-    """The phase 1-7 review's fixes on the HUD elements."""
 
     def test_the_party_list_switched_off_draws_nothing(self):
-        """Off, nothing is drawn (so nothing is stamped and the vanilla panel is never hidden)."""
         qs, o = self.element(EL_PARTY, snap=snapshot(), rows=rows_record(), feed=feed_record(), boss=2)
         self.assertEqual((len(qs), o.drawn & 1), (0, 0))
         qs, o = self.element(EL_PARTY, snap=snapshot(), rows=rows_record(), feed=feed_record())
         self.assertEqual(o.drawn & 1, 1)
 
     def test_a_long_expanded_log_keeps_its_newest_lines(self):
-        """Twenty long lines past the budget drop the oldest lines, never the whole element."""
         v = log_view(lines=20)
         v.flags |= tbl.VIEW_EXPANDED
         for k in range(20):
-            v.lines[k].touched_ms = v.lines[k].born_ms = NOW - 50
+            v.lines[k].touched_ms = v.lines[k].born_ms = NOW - 1000
         budget = self.budgets[2]
         qs, o = self.element(EL_LOG, budget=budget, log=v, feed=feed_record(chain=12))
         self.assertEqual(o.drawn & 4, 4, 'the log is drawn (and stamped)')
@@ -988,8 +1176,22 @@ class ReviewFixTest(HudCase):
         ys = sorted({round(q.y0) for q in qs if q.mode == tov.QM_SDF and q.y0 > 70 + self.boss_dy * 0})
         self.assertLess(min(ys), 100, 'the kept lines start at the first row (the gap closed)')
 
+    def test_a_new_line_slides_the_full_log_up(self):
+        v = log_view(lines=20)
+        v.flags |= tbl.VIEW_EXPANDED
+        v.expanded_lines = 5
+        for k in range(20):
+            v.lines[k].touched_ms = v.lines[k].born_ms = NOW - 1000
+        settled, _ = self.element(EL_LOG, log=v, feed=feed_record(chain=0))
+        v.lines[19].born_ms = NOW - 1
+        sliding, _ = self.element(EL_LOG, log=v, feed=feed_record(chain=0))
+        top = lambda qs: min(q.y0 for q in qs if q.mode == tov.QM_SDF and q.y0 > 70)
+        self.assertGreater(top(sliding), top(settled) + 20, 'starts about one row lower')
+        v.lines[19].born_ms = NOW - 1000
+        again, _ = self.element(EL_LOG, log=v, feed=feed_record(chain=0))
+        self.assertAlmostEqual(top(again), top(settled), delta=0.5)
+
     def test_the_log_header_reads_battle_log_left_and_the_chain_right(self):
-        """As the mockup, "Battle Log" on the left, "Chain 12 . Lv 2" right-aligned at the log's right edge."""
         qs, _ = self.element(EL_LOG, log=log_view(lines=1), feed=feed_record(chain=12))
         head = [q for q in qs if q.mode == tov.QM_SDF and q.y1 < 82]
         self.assertTrue(head)
@@ -1102,12 +1304,11 @@ class CarouselTest(HudCase):
 
 
 # ---- the windows' built-in help lines fit the footer in every theme ------------------------------------------------------
-THEMES = Path(os.environ.get('ILC_HUD_THEMES', 'E:/Modding/games/ff12/workspace/hud-art-20261116/themes'))
+THEMES = Path(os.environ.get('ILC_HUD_THEMES', 'missing-hud-themes'))
 FOOTER_W = 235.0        # the 275-unit window's footer text width (scene.h slot_layout), with margin
 
 
 def theme_measure(theme_dir: Path):
-    """A width function from a theme package's atlas/theme.atlas (THEME-FORMAT.md section 5), read here on its own."""
     d = (theme_dir / 'atlas' / 'theme.atlas').read_bytes()
     magic, ver, faces, icons, em, spread, w, h = struct.unpack_from('<4sHHHHHHH', d, 0)
     assert magic == b'ILCA', magic
@@ -1155,7 +1356,7 @@ class HelpFitTest(HudCase):
             w = self.d.ILCT_OvMeasure(tov.FACE_BODY, 17.0, t.encode(), len(t))
             self.assertLessEqual(w, FOOTER_W, f'{t!r}: {w:.1f}')
 
-    @unittest.skipUnless(THEMES.is_dir(), 'the theme packages (workspace hud-art-20261116/themes)')
+    @unittest.skipUnless(THEMES.is_dir(), 'set ILC_HUD_THEMES to the theme packages')
     def test_every_help_line_fits_the_footer_in_all_three_themes(self):
         import json
         for name in ('legacy-bold', 'legacy-humanist', 'legacy-crisp'):

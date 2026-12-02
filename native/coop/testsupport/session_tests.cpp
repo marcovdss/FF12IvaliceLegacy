@@ -1,8 +1,5 @@
-// Ivalice Legacy co-op module, host tests only: exports for the session core, the edge cursors and the job reaper.
-//
-// The session rules and the ownership planner are pure functions of plain structs; these exports pass the structs
-// through unchanged so the tests can state each rule as a table. The world readers take the image base of a
-// synthetic memory image the test builds (real pages in this process, some of them deliberately unreadable).
+// Host tests only: session core, edge cursors and job reaper. World readers take the base of a synthetic image (real
+// pages in this process, some deliberately unreadable).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -26,20 +23,18 @@ tri as_tri(int32_t v)
     return v < 0 ? T_UNKNOWN : (v != 0 ? T_YES : T_NO);
 }
 
-// Edge stress: one writer thread, several readers with their own cursors and their own pace. Each reader checks
-// every delta against the writer's known pattern: a delta covering a press tick must report the press, a delta
-// covering none must not, and consecutive deltas must leave no tick uncovered.
+// Each reader checks every delta against the writer's pattern: presses reported exactly when covered, no tick skipped.
 struct stress_reader {
     uint32_t seat;
-    uint32_t sleep_every;   // the reader sleeps 1 ms after this many reads (slow readers)
+    uint32_t sleep_every;   // sleeps 1 ms after this many reads
     uint32_t period;
     uint32_t hold;
     uint32_t press_deltas;  // deltas that reported the press bit
-    uint32_t mismatches;    // deltas whose press/release bits disagree with the ticks they cover
-    uint32_t gaps;          // a delta that did not start right after the previous one
+    uint32_t mismatches;    // press/release bits disagree with the ticks covered
+    uint32_t gaps;          // did not start right after the previous delta
     uint32_t overruns;
     uint32_t reads;
-    uint32_t covered;       // ticks covered
+    uint32_t covered;
 };
 volatile uint32_t g_stress_done = 0;
 
@@ -95,11 +90,10 @@ DWORD WINAPI stress_read(void* arg)
     return 0;
 }
 
-}  // namespace
+}
 
 extern "C" {
 
-// ---- layouts ---------------------------------------------------------------------------------------------------
 uint32_t ILCT_SesSizes(uint32_t* out, uint32_t max)
 {
     const uint32_t sizes[] = {
@@ -117,7 +111,6 @@ uint32_t ILCT_SesSizes(uint32_t* out, uint32_t max)
     return n;
 }
 
-// ---- pure rules ------------------------------------------------------------------------------------------------
 uint32_t ILCT_SesLifecycle(int32_t enabled, int32_t p1_alive, const int8_t* alive, const uint8_t* present,
                            uint32_t guests)
 {
@@ -256,7 +249,6 @@ uint32_t ILCT_SesSummonedEsper(const uint16_t* current, const uint16_t* ui)
     return summoned_esper(current, ui);
 }
 
-// ---- ownership planner -------------------------------------------------------------------------------------------
 void ILCT_HoPlan(ownership* state, const owner_token* desired, const uint8_t* has_desired, const uint8_t* eligible,
                  const follower_sample* samples, uint32_t count, uint64_t now, uint32_t world_epoch, effect_list* out)
 {
@@ -306,7 +298,6 @@ int32_t ILCT_Generations(generation_tracker* state, uint32_t seat, uint32_t memb
                           world_epoch, as_tri(alive), present != 0, out);
 }
 
-// ---- world reads on a synthetic image ----------------------------------------------------------------------------
 uint32_t ILCT_SesSampleWorld(uint64_t image_base, world_sample* out, uint32_t* reads_failed)
 {
     game_reader r(static_cast<uintptr_t>(image_base));
@@ -360,7 +351,7 @@ int32_t ILCT_SesSlotHolds(uint64_t image_base, uint32_t slot, const party_actor*
     return party_slot_holds(r, slot, *cached);
 }
 
-// One scalar through the session reader; *single = 1 if it was one load of its own width.
+// *single = 1 if it was one load of its own width.
 int32_t ILCT_SesReadScalar(uint64_t address, uint32_t width, uint64_t* out, uint32_t* single)
 {
     game_reader r(0);
@@ -378,9 +369,8 @@ int32_t ILCT_SesReadScalar(uint64_t address, uint32_t width, uint64_t* out, uint
     return ok ? 1 : 0;
 }
 
-// A writer thread flips a naturally aligned value between `a` and `b` as fast as it can while this thread reads it
-// `iterations` times: through the session reader (mode 0: one load) or through the byte copy (mode 1, the
-// instrument). Returns reads that were neither a nor b (torn).
+// A writer flips an aligned value between a and b; mode 0 reads through the session reader (one load), mode 1 the byte
+// copy. Returns torn reads.
 struct tear_target {
     volatile uint64_t value;
     uint64_t a;
@@ -442,7 +432,6 @@ uint32_t ILCT_ProbeTearDrill(uint32_t width, uint64_t a, uint64_t b, uint32_t it
     return torn;
 }
 
-// ---- the session core ----------------------------------------------------------------------------------------------
 void ILCT_SesReset(void)
 {
     session::test_reset();
@@ -518,13 +507,12 @@ void ILCT_SesStats(session::counters* out)
     memcpy(out, const_cast<const session::counters*>(session::stats()), sizeof(*out));
 }
 
-// The record slot's sequence word (torn-read tests).
+// Torn-read tests.
 uint32_t ILCT_SesRecordSeq(void)
 {
     return session::slot().seq;
 }
 
-// ---- edge cursors ----------------------------------------------------------------------------------------------
 void ILCT_EdgeTestReset(void)
 {
     edges::test_reset();
@@ -535,7 +523,7 @@ void ILCT_EdgeReset(uint32_t run)
     edges::reset(run);
 }
 
-// masks: per seat 7 words: pad pressed, released, held; action pressed, released, repeated, held.
+// Per seat 7 words: pad pressed, released, held; action pressed, released, repeated, held.
 void ILCT_EdgeRecord(uint32_t seq, const uint32_t* masks)
 {
     ilc_seat_input_frame frames[ILC_SEATS];
@@ -565,9 +553,8 @@ uint32_t ILCT_EdgeNewest(void)
     return edges::newest_seq();
 }
 
-// One writer thread records `ticks` ticks (a tap of action bit 0 on seat `seat`: pressed on one tick, released
-// `hold` ticks later, every `period` ticks) at full speed; `readers` reader threads with their own cursors read at
-// different paces. out[6 * i ..]: press deltas, mismatches, gaps, overruns, reads, ticks covered. Returns presses.
+// A tap of action bit 0 every `period` ticks, released `hold` ticks later; `readers` threads at different paces.
+// out[6 * i ..]: press deltas, mismatches, gaps, overruns, reads, ticks covered. Returns presses.
 uint32_t ILCT_EdgeStress(uint32_t seat, uint32_t ticks, uint32_t period, uint32_t hold, uint32_t readers,
                          const uint32_t* sleep_every, uint32_t writer_pause_every, uint32_t* out)
 {
@@ -625,7 +612,6 @@ uint32_t ILCT_EdgeStress(uint32_t seat, uint32_t ticks, uint32_t period, uint32_
     return presses;
 }
 
-// ---- the queue's world restriction ----
 namespace {
 volatile uint32_t g_any_world_runs = 0;
 int32_t op_any_world(const gtq::job&)
@@ -633,7 +619,7 @@ int32_t op_any_world(const gtq::job&)
     __atomic_add_fetch(&g_any_world_runs, 1u, __ATOMIC_RELAXED);
     return 1;
 }
-}  // namespace
+}
 
 int32_t ILCT_GtqRegisterAnyWorld(uint32_t op, uint32_t subsystem)
 {
@@ -655,7 +641,6 @@ uint64_t ILCT_GtqWorld(void)
     return gtq::test_world();
 }
 
-// ---- job reaper ------------------------------------------------------------------------------------------------
 uint32_t ILCT_GtqReap(void)
 {
     return gtq::reap();

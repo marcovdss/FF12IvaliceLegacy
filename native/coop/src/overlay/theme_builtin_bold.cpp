@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op overlay: the built-in theme legacy-bold (see theme_builtin.h; generated inputs in themes/legacy-bold/).
+// Built-in theme legacy-bold (inputs in themes/legacy-bold/).
 #include "overlay/theme_builtin.h"
 
 #include "overlay/themes/legacy-bold/font.inc"

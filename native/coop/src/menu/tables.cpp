@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: parsing the game's data tables for the battle menu (see tables.h).
 #include "menu/tables.h"
 
 #include <string.h>
@@ -16,7 +15,6 @@ uint32_t rd32(const uint8_t* p)
            (static_cast<uint32_t>(p[3]) << 24);
 }
 
-// The smallest row each table is read with, and the largest row count the menu accepts.
 struct table_shape {
     uint32_t min_stride;
     uint32_t max_count;
@@ -24,12 +22,12 @@ struct table_shape {
 
 constexpr table_shape SHAPES[T_COUNT] = {
     {facts::ACT_ROW_MIN, ACTION_CAP},
-    {facts::LIC_ROW_MIN, 1024},              // rows past LICENCE_CAP can never be acquired and are not kept
+    {facts::LIC_ROW_MIN, 1024},              // rows past LICENCE_CAP can never be acquired
     {facts::MEMBER_ROW_MIN, 64},
     {10, ITEM_CAP},
     {7, MAGICK_CAP},
     {7, TECHNICK_CAP},
-    {6, 1024},  // augments: section 58 has 129 rows; only the Channeling values (91..93) are kept
+    {6, 1024},  // augments: section 58 has 129 rows; only Channeling (91..93) is kept
 };
 
 uint64_t fnv(uint64_t h, const void* data, size_t n)
@@ -42,7 +40,7 @@ uint64_t fnv(uint64_t h, const void* data, size_t n)
     return h;
 }
 
-}  // namespace
+}
 
 bool view_section(const uint8_t* section, size_t size, table_view* out)
 {
@@ -141,10 +139,8 @@ void parse_rows(catalog_tables* t, table_id which, uint32_t first, const uint8_t
             break;
         case T_ITEMS:
             if (index < ITEM_CAP) {
-                // +7 is the action the item uses; +8 is the item's NAME TEXT link (group << 11 | entry), not an
-                // action id. It equals the used action's own name ref (action row +0x34), so the row is named and
-                // described by the action it uses. Reading +8 as an action id named the 15 motes (rows 0x2E..0x3C,
-                // where link != action) after a different mote than the one used.
+                // +7 is the action the item uses; +8 is its name text link, equal to the action's name ref (+0x34). Read as an action
+                // id, +8 names the 15 motes (rows 0x2E..0x3C) after the wrong mote.
                 t->items[index] = {row[7], row[7], row[0], {}};
             }
             break;
@@ -234,4 +230,4 @@ const action_rule* rule_of(const catalog_tables& t, uint32_t action)
     return &t.actions[action];
 }
 
-}  // namespace ilc::menu
+}

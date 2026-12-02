@@ -1,8 +1,3 @@
-"""No-game contracts for the hybrid proficiency engine additions (hybrid rework, engine side, 2026-11-11).
-
-Covers the new conditions and effects of prototypes/hybrid_proficiency.lua, the multi-event stage, the runtime
-changes that feed them (proficiency_runtime.lua) and the base-line policy changes in proficiency.lua.
-"""
 from pathlib import Path
 import sys
 import unittest
@@ -75,7 +70,7 @@ class HybridEngineTest(unittest.TestCase):
           end
         ''')
 
-    # ---------- B-1: reaction conditions read the attacker ----------
+    # ---------- reaction conditions read the attacker ----------
 
     def test_reaction_conditions_read_the_attacker_not_the_target(self):
         self.lua.execute(r'''
@@ -572,7 +567,6 @@ class HybridEngineTest(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires Lupa Lua5.5')
 class HybridEngineApplyTest(unittest.TestCase):
-    """What the new action fields do when they reach the game helpers."""
 
     def setUp(self):
         TP.ProficiencyApplyTest.setUp(self)
@@ -633,7 +627,6 @@ class HybridEngineApplyTest(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires Lupa Lua5.5')
 class HybridEngineHookTest(unittest.TestCase):
-    """The hooks hand the new fields to the rules."""
 
     def setUp(self):
         TP.ProficiencyWritTest.setUp(self)

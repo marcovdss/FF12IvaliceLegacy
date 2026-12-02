@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: validation of inbound bridge records (see validate.h).
 #include "bridge/validate.h"
 
 #include <stddef.h>
@@ -6,7 +5,7 @@
 namespace ilc {
 namespace {
 
-// ---- Generic field rules, expanded from the tables in bridge_abi.h -------------------------------------
+// Generic field rules, expanded from the tables in bridge_abi.h.
 
 enum : uint8_t { KIND_VAL, KIND_ARR, KIND_REC, KIND_RECS, KIND_PAD, KIND_BYTES };
 #define ILC_KIND_VAL KIND_VAL
@@ -75,7 +74,7 @@ uint32_t load_le(const uint8_t* p, uint32_t size)
     return v;
 }
 
-// Ranges of VAL/ARR fields and zero PAD bytes of one record. Nested records are checked by their callers.
+// Nested records are checked by their callers.
 template <typename T>
 bool check_fields(const T& object, uint32_t outer, reject* out)
 {
@@ -115,9 +114,7 @@ bool all_zero(const uint8_t* p, uint32_t count, uint32_t* first)
     return true;
 }
 
-// ---- Device identities ----------------------------------------------------------------------------------
-
-// Well-formed UTF-8, no control characters (U+0000..U+001F, U+007F, U+0080..U+009F). Returns the offset of the first bad byte or len.
+// Rejects ill-formed UTF-8 and control characters; returns the first bad offset, or len.
 uint32_t first_bad_utf8(const uint8_t* s, uint32_t len)
 {
     uint32_t i = 0;
@@ -220,7 +217,7 @@ bool identity_used(const ilc_device_identity& id, uint32_t outer, reject* out)
     return true;
 }
 
-// Two identities are the same device when GUID, uid flag, uid and ordinal match (the name is display only).
+// The name is display only.
 bool same_identity(const ilc_device_identity& a, const ilc_device_identity& b)
 {
     const uint32_t key = static_cast<uint32_t>(offsetof(ilc_device_identity, name_len));
@@ -234,10 +231,7 @@ bool same_identity(const ilc_device_identity& a, const ilc_device_identity& b)
     return true;
 }
 
-// ---- Bindings -------------------------------------------------------------------------------------------
-
-// The mouse buttons' virtual-key codes (0x01 left, 0x02 right, 0x04 middle, 0x05/0x06 X1/X2) are not keys. As a KEY
-// binding of the kill switch or a seat toggle they are refused (a click would switch co-op off or drop a seat out).
+// Refused as kill-switch or seat-toggle KEY bindings: a click would trigger them.
 bool mouse_button_vk(uint8_t code)
 {
     return code == 0x01 || code == 0x02 || (code >= 0x04 && code <= 0x06);
@@ -267,7 +261,7 @@ bool check_binding(const ilc_binding& b, uint32_t field, uint32_t outer, uint32_
     return ok ? true : fail(out, ILC_E_BAD_FIELD, field, outer, inner);
 }
 
-// A group of bindings (one action, or the kill switch): each valid, no repeated non-empty binding.
+// No repeated non-empty binding within one group.
 bool check_binding_group(const ilc_binding* group, uint32_t count, uint32_t field, uint32_t outer,
                          uint32_t first_index, bool allow_pad, reject* out)
 {
@@ -291,8 +285,6 @@ bool check_binding_group(const ilc_binding* group, uint32_t count, uint32_t fiel
     return true;
 }
 
-// ---- Seats ----------------------------------------------------------------------------------------------
-
 bool check_seat(const ilc_seat_settings& seat, uint32_t index, reject* out)
 {
     using T = ilc_seat_settings;
@@ -314,7 +306,7 @@ bool check_seat(const ilc_seat_settings& seat, uint32_t index, reject* out)
         return false;
     }
     if (index >= ILC_ACTIVE_SEATS_MAX && device.kind != ILC_DEVICE_NONE) {
-        return fail(out, ILC_E_BAD_FIELD, FID(D, kind), index, 0);  // a seat that cannot play owns no pad
+        return fail(out, ILC_E_BAD_FIELD, FID(D, kind), index, 0);  // a seat that cannot play has no pad
     }
     if (device.kind != ILC_DEVICE_XINPUT && device.xinput_slot != 0) {
         return fail(out, ILC_E_BAD_FIELD, FID(D, xinput_slot), index, 0);
@@ -353,7 +345,7 @@ bool check_seat(const ilc_seat_settings& seat, uint32_t index, reject* out)
     return true;
 }
 
-// The physical pad behind a seat's device, alias-aware: an SDL identity listed in an alias is its XInput slot.
+// Alias-aware: an SDL identity listed in an alias is its XInput slot.
 struct pad_key {
     uint8_t kind;  // ILC_DEVICE_NONE, ILC_DEVICE_XINPUT (slot), ILC_DEVICE_SDL (identity)
     uint8_t slot;
@@ -376,7 +368,7 @@ pad_key key_of(const ilc_settings& s, const ilc_seat_device& device)
     return {ILC_DEVICE_NONE, 0, nullptr};
 }
 
-// A keyboard key or a mouse button: the inputs every seat shares. Pad bindings belong to the seat's own pad.
+// Keys and mouse buttons are shared by every seat; pad bindings belong to the seat's own pad.
 bool shared_input(const ilc_binding& b)
 {
     return b.kind == ILC_BIND_KEY || b.kind == ILC_BIND_MOUSE;
@@ -387,13 +379,12 @@ bool same_binding(const ilc_binding& a, const ilc_binding& b)
     return a.kind == b.kind && a.code == b.code;
 }
 
-// Hotkeys that would act twice on one press (see validate.h). Runs after every other rule.
+// Runs after every other rule.
 bool check_hotkey_clashes(const ilc_settings& s, reject* out)
 {
     using T = ilc_settings;
     using S = ilc_seat_settings;
     constexpr uint32_t TOGGLE = ILC_ACTION_TOGGLE_CONTROL * ILC_BINDINGS_PER_ACTION;
-    // The kill switch against every guest seat's join/leave binding.
     for (uint32_t k = 0; k < ILC_KILL_SWITCH_BINDINGS; ++k) {
         const ilc_binding& kill = s.kill_switch[k];
         if (!shared_input(kill)) {
@@ -407,7 +398,6 @@ bool check_hotkey_clashes(const ilc_settings& s, reject* out)
             }
         }
     }
-    // Two seats' join/leave bindings.
     for (uint32_t seat = 1; seat < ILC_SEATS; ++seat) {
         for (uint32_t slot = 0; slot < ILC_BINDINGS_PER_ACTION; ++slot) {
             const ilc_binding& mine = s.seats[seat].bindings[TOGGLE + slot];
@@ -423,8 +413,7 @@ bool check_hotkey_clashes(const ilc_settings& s, reject* out)
             }
         }
     }
-    // The kill switch against any key or mouse button the keyboard's seat has bound (one press would act twice:
-    // the right button is P2's default CANCEL, so it can be the kill switch only once that binding moves).
+    // The right button is P2's default CANCEL, so it can be the kill switch only once that binding moves.
     if (s.kbm_seat >= 1 && s.kbm_seat <= ILC_ACTIVE_SEATS_MAX) {
         const ilc_seat_settings& owner = s.seats[s.kbm_seat - 1u];
         for (uint32_t k = 0; k < ILC_KILL_SWITCH_BINDINGS; ++k) {
@@ -438,9 +427,7 @@ bool check_hotkey_clashes(const ilc_settings& s, reject* out)
                 }
             }
         }
-        // A guest's join/leave key or mouse button against any key or mouse button of the keyboard's seat: a guest
-        // that does not own the keyboard reads its own join/leave keys from it, so one press would act for both.
-        // The keyboard's seat itself is exempt (its own join key is one of its own bindings).
+        // A guest without the keyboard still reads its join/leave keys from it; the keyboard's own seat is exempt.
         for (uint32_t seat = 1; seat < ILC_SEATS; ++seat) {
             if (seat == s.kbm_seat - 1u) {
                 continue;
@@ -469,9 +456,7 @@ bool same_pad(const pad_key& a, const pad_key& b)
     return a.kind == ILC_DEVICE_XINPUT ? a.slot == b.slot : same_identity(*a.identity, *b.identity);
 }
 
-}  // namespace
-
-// ---- Public ---------------------------------------------------------------------------------------------
+}
 
 uint32_t header_generation_field()
 {
@@ -518,8 +503,7 @@ bool validate_settings(const ilc_settings& s, reject* out)
         return false;
     }
     for (uint32_t i = 0; i < ILC_KILL_SWITCH_BINDINGS; ++i) {
-        // The left mouse button is the game's own click: it would switch co-op off on every click. The mouse buttons'
-        // virtual-key codes are not keys (mouse_button_vk); the right button is bound as MOUSE 2.
+        // The left button is the game's own click; the right button is bound as MOUSE 2.
         const uint8_t code = s.kill_switch[i].code;
         if ((s.kill_switch[i].kind == ILC_BIND_MOUSE && code == 1) ||
             (s.kill_switch[i].kind == ILC_BIND_KEY && mouse_button_vk(code))) {
@@ -576,18 +560,16 @@ bool validate_settings(const ilc_settings& s, reject* out)
             return false;
         }
     }
-    // Keyboard and mouse belong to a seat that can play, or to nobody. Reported at that seat.
     if (s.kbm_seat > ILC_ACTIVE_SEATS_MAX) {
         return fail(out, ILC_E_BAD_FIELD, FID(T, kbm_seat), s.kbm_seat - 1u, 0);
     }
 
-    // Cross-seat rules.
     using S = ilc_seat_settings;
     for (uint32_t i = 0; i < ILC_SEATS; ++i) {
         const pad_key mine = key_of(s, s.seats[i].device);
         for (uint32_t j = 0; j < i; ++j) {
             if (same_pad(key_of(s, s.seats[j].device), mine)) {
-                return fail(out, ILC_E_CONFLICT, FID(ilc_seat_device, kind), i, 0);  // one pad, one owner
+                return fail(out, ILC_E_CONFLICT, FID(ilc_seat_device, kind), i, 0);  // one pad, one seat
             }
             const uint8_t c = s.seats[i].character;
             if (c < ILC_CHARACTERS && s.seats[j].character == c) {
@@ -595,16 +577,13 @@ bool validate_settings(const ilc_settings& s, reject* out)
             }
         }
     }
-    // P1 never loses its last input.
     if (s.seats[0].device.kind == ILC_DEVICE_NONE && s.kbm_seat != 1) {
         return fail(out, ILC_E_CONFLICT, FID(T, kbm_seat), 0, 0);
     }
-    // The compact battle log never shows more lines than the expanded one.
     if (s.log_lines_compact > s.log_lines_expanded) {
         return fail(out, ILC_E_CONFLICT, FID(T, log_lines_compact), 0, 0);
     }
-    // The HUD theme id: lower-case letters, digits, '-' or '_', then zeros (all zero: the built-in default). Whether such
-    // a theme exists is a run-time question (a missing or broken one draws the default), never a reason to refuse.
+    // Lower-case letters, digits, '-' or '_', zero padded; all zero is the built-in default. A missing theme is never refused.
     {
         uint32_t len = 0;
         while (len < ILC_THEME_ID_MAX && s.hud_theme[len] != 0) {
@@ -783,4 +762,4 @@ uint32_t settings_digest(const ilc_settings& s)
     return h;
 }
 
-}  // namespace ilc
+}

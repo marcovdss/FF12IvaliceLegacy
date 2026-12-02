@@ -1,17 +1,3 @@
-"""Host tests for the couch layout (native/coop/src/hud/layout.*): the corner table, the boss-gauge drop and the
-integration of every HUD pass. No game run, nothing deployed.
-
-* the table: Target Info top-left and the battle log top-right on one header line, Player 1's menu bottom-left, the
-  party list bottom-right, guest menus out of their rows; the online mode returns the couch table (seam);
-* the boss gauge: read from the chain in the HUD facts (0x2B62D88 -> +0xC0 -> +0xC8 / +0xD0 -> +0x130 bit 0x10) on
-  synthetic memory, carried in the snapshot, and both corner headers move down together; the expanded log keeps its
-  zone's bottom and drops its oldest lines, nothing shrinks;
-* integration: the Target Info, battle log, party rows and every menu window drawn by their own passes from one
-  snapshot, for 1-4 seats, party sizes 1-4, the stock and the reduced party list, with and without the boss gauge, at
-  1920x1080, 1366x768 and 1280x720: no two elements' boxes overlap and every box is on screen (the menus' own
-  overlap check extended to every element);
-* the text floor: the corner text is at least TEXT_FLOOR_PX high at the smallest screen.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -80,7 +66,6 @@ def union(boxes):
 
 
 def frame_box(frame: th.Frame):
-    """The bounding box of everything a frame draws (text: estimated advance and the font's line height)."""
     boxes = []
     for k in range(frame.count):
         c = frame.cmds[k]
@@ -217,9 +202,6 @@ class TableTest(unittest.TestCase):
         self.assertEqual(shown(base), 0, 'an unreadable object is not shown (fail closed)')
 
     def test_text_floor(self):
-        """The corner text (the headers at scale 75, the log lines at 80) and the menus' rows (80, P1 100) stay at or
-        above the floor at every screen. FONT_HEIGHT is [U] (unmeasured), so smaller detail text (the Target Info's
-        55-70, the guests' help line at 70) is an open item, not asserted here."""
         px = self.d.ILCT_LyTextPx
         self.assertEqual(px(100, 1920, 1080), FONT_HEIGHT)
         self.assertEqual(px(100, 3840, 1080), FONT_HEIGHT, 'letterboxed: the height decides')
@@ -235,7 +217,6 @@ class TableTest(unittest.TestCase):
 @native_test
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the world test DLL)')
 class IntegrationTest(unittest.TestCase):
-    """Every pass draws from one snapshot; their boxes never overlap, at three resolutions."""
 
     @classmethod
     def setUpClass(cls):
@@ -372,9 +353,6 @@ class IntegrationTest(unittest.TestCase):
 
     # ---- the menus' floor under capped passes (every pass yields to the open windows' floor) ----------------------
     def publish_capped(self):
-        """Target Info and the party rows at their own caps: a Libra'd boss with every element row full, every status slot
-        timed and eight long drop lines; four party rows with timed statuses, the action line and party-target hands;
-        the expanded log."""
         self.publish_everything(4, True)
         v = tti.a_view()
         for k in range(10):
@@ -453,7 +431,6 @@ class IntegrationTest(unittest.TestCase):
     # ---- the battle log's floor under capped passes ---------------------------------------------------------
     @staticmethod
     def pass_slice(out, c, pass_id: int):
-        """One pass's commands of a composed frame (the passes run in order; the driver counts what each added)."""
         f = th.Frame()
         start = sum(c.pass_commands[k] for k in range(pass_id))
         n = c.pass_commands[pass_id]
@@ -465,7 +442,6 @@ class IntegrationTest(unittest.TestCase):
         return f
 
     def assert_whole_sections(self, f):
-        """Target Info short of room ends after its last whole section: no row is cut in the middle."""
         texts = [x[2] for x in tti.frame_texts(f)]
         sprites = tti.frame_kind(f, th.CMD_SPRITE)
         bars = tti.frame_kind(f, th.CMD_BAR)
@@ -557,9 +533,6 @@ class IntegrationTest(unittest.TestCase):
             self.hw.twin.reset()
 
     def test_budget_of_the_worst_frame(self):
-        """Every pass at once (4 open windows, the expanded log, the full Target Info, 4 party rows, the boss gauge):
-        within the frame's commands and text, the ring estimate under half of the canvas share, and the host cost of
-        composing it (the driver's passes, not the game's replay) far under the 0.35 ms frame budget."""
         import statistics
         import time
         thd.declare(self.d)

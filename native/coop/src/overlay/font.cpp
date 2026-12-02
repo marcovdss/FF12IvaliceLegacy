@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op overlay: the active theme's SDF font (see font.h). No C runtime calls.
+// Active theme's SDF font (see font.h). No CRT calls.
 #include "overlay/font.h"
 
 #include "overlay/theme_builtin.h"
@@ -13,7 +13,7 @@ float g_pixel_scale = 1.0f;
 constexpr const char* ICON_TEXT[ICON_NAMED] = {ILC_OVERLAY_ICON_NAMES(ILC_ICON_TEXT)};
 #undef ILC_ICON_TEXT
 
-// Latin-1 accented letters U+00C0..U+00FF -> base letter (0: none: x, division, eth, thorn, sharp s, AE/ae).
+// U+00C0..U+00FF -> base letter; 0 for x, division, eth, thorn, sharp s, AE/ae.
 constexpr char BASE_LATIN1[64] = {
     'A', 'A', 'A', 'A', 'A', 'A', 0, 'C', 'E', 'E', 'E', 'E', 'I', 'I', 'I', 'I',   // U+00C0..
     0, 'N', 'O', 'O', 'O', 'O', 'O', 0, 'O', 'U', 'U', 'U', 'U', 'Y', 0, 0,         // U+00D0..
@@ -87,7 +87,6 @@ float scale_of(const set& s, float em_size)
     return em_size / static_cast<float>(s.em != 0 ? s.em : 40u);
 }
 
-// One pass over the code points: the pen advance (units) of the first `n` bytes.
 float run_width(const set& s, uint32_t face, float em_size, const char* text, uint32_t n, float extra)
 {
     const float k = scale_of(s, em_size);
@@ -201,7 +200,7 @@ int32_t kern64(uint32_t face, uint32_t left, uint32_t right)
     }
     const kern_row* k = kern_lookup(s, f, left, right);
     if (k == nullptr) {
-        // An accented letter kerns like its base letter (the theme bakes no rows of its own for them).
+        // The theme bakes no kerning rows for accented letters, so they kern like their base letter.
         const uint32_t bl = base_of(left);
         const uint32_t br = base_of(right);
         if (bl != 0 || br != 0) {
@@ -270,10 +269,8 @@ uint32_t fit(uint32_t face, float em_size, const char* text, uint32_t n, float m
         return n;
     }
     const float dots = measure(face, em_size, "...", 3, extra);
-    // One walk over the code points: the prefix ending at each boundary is as measure() would give it (the kerning to
-    // the next character is not part of it). Keep the longest prefix that leaves room for the dots, counting the
-    // kerning between its last letter and the first '.' as batch.cpp's glyph_run draws it (the prefix + "..." is then
-    // exactly measure(prefix + "...")).
+    // Keep the longest prefix that leaves room for "...", counting the kerning into the first '.' as glyph_run does,
+    // so prefix + "..." measures exactly.
     const float k = scale_of(active(), em_size);
     const float track = tracking(em_size, extra);
     uint32_t keep = 0;
@@ -306,7 +303,7 @@ uint32_t fit(uint32_t face, float em_size, const char* text, uint32_t n, float m
     return keep;
 }
 
-// ---- UTF-8 ---------------------------------------------------------------------------------------------------------
+// ---- UTF-8 ----
 uint32_t next_code(const char* s, uint32_t n, uint32_t* at)
 {
     const uint32_t i = *at;
@@ -371,7 +368,7 @@ uint32_t base_of(uint32_t code)
     return static_cast<uint8_t>(BASE_LATIN1[code - 0xC0]);
 }
 
-// ---- sets -------------------------------------------------------------------------------------------------------------
+// ---- sets ----
 bool decode_atlas(const set& s, uint8_t* out, uint32_t cap)
 {
     const uint64_t size = static_cast<uint64_t>(s.atlas_w) * s.atlas_h;

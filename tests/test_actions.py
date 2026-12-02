@@ -1,4 +1,3 @@
-"""Action-table field edits on a synthetic section 14; the real recipe is checked against the game separately."""
 import hashlib
 import json
 import struct

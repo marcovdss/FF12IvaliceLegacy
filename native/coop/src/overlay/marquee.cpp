@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op overlay: the carousel (see marquee.h).
+// Carousel (see marquee.h).
 #include "overlay/marquee.h"
 
 #include "overlay/font.h"
@@ -13,9 +13,8 @@ float offset(uint64_t now, uint64_t since, float text_w, float col_w, float spee
     if (!(travel > 0.0f) || !(speed > 0.0f) || now < since) {
         return 0.0f;
     }
-    // A bounded cycle whatever the inputs (the reader keeps speed 10..120 and hold 0..5000, the column keeps travel
-    // small): a glide is 1 ms .. GLIDE_MAX_MS and a hold at most theme::MARQUEE_HOLD_MAX_MS, so the cycle is never 0 and
-    // never overflows; an absurd glide (or an infinite one) shows the start instead of a frozen crawl.
+    // Bounded cycle whatever the inputs: a glide is 1 ms .. GLIDE_MAX_MS and a hold at most MARQUEE_HOLD_MAX_MS; an
+    // absurd glide shows the start instead of a frozen crawl.
     constexpr float GLIDE_MAX_MS = 60000.0f;
     const float glide_ms = travel / speed * 1000.0f;
     if (!(glide_ms < GLIDE_MAX_MS)) {

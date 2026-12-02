@@ -1,10 +1,3 @@
-"""Review fixes and the "ask Montblanc" topic of Ivalice Legacy 0.1.48: an axe swing that was parried, blocked or dodged, or
-that Safety stopped (the Forge outcome 1-5 or 10), neither dents Defence nor renews Broken; an axe renewal keeps an ally as
-breaker only within 10 s of the ally's own Break, then credits the axe user (R.alliedHold follows); Montblanc's topic: the hall
-byte is polled only in the Clan hall, the five-choice menu opens on it, "Have I earned anything new?" claims the waiting rank,
-leaving the hall hands nothing out and reminds once per visit, and a claim that cannot be completed (a Writ not granted, the
-rank unreadable, an error) answers with a neutral line instead of "Nothing new yet". Every change carries a control. Static:
-the prototypes in a sandbox, a synthetic battle and mocked dialogue windows; nothing here touches a game or a save."""
 import re
 import sys
 import unittest
@@ -134,7 +127,7 @@ class Review0148Tests(unittest.TestCase):
         ''')
         check('A4: M.EVADED holds 1-5 (parry, block, body evade) and 10 (Safety) ' + evaded_keys, evaded_keys == '1,2,3,4,5,10')
 
-        # ---- A4 (sandbox): an evaded or Safety-stopped swing neither dents nor renews Broken; controls
+        # ---- sandbox: an evaded or Safety-stopped swing neither dents nor renews Broken; controls
         got = sandbox().execute(STUB + r'''
           local M = newFamily()
           CAT = 'axe'
@@ -187,7 +180,7 @@ class Review0148Tests(unittest.TestCase):
               got[5] == 95 and got[6] is True and got[7] == 95 and got[8] is True)
         check('A4 control: Reckless is gone (an evaded axe Attack logs no Reckless step)', got[9] == 0)
 
-        # ---- A1 (sandbox): an ally's credit lasts at most 10 s from the ally's own Break; renewals past that credit the axe user
+        # ---- sandbox: an ally's credit lasts at most 10 s from the ally's own Break; renewals past that credit the axe user
         got = sandbox().execute(STUB + r'''
           local M = newFamily()
           CAT = 'axe'
@@ -264,7 +257,7 @@ class Review0148Tests(unittest.TestCase):
         check("A1: past the ally's 10 s the axe user's renewal is the axe user's own Break (by = wielder, byAt = now): a second axe "
               'user renewing 2 s later keeps the first axe user as breaker, not the ally', got[22] is True)
 
-        # ---- A1 (synthetic battle): R.alliedHold (Hyper Wrist's ally-Broke branch) for the axe user lasts at most 10 s from the ally's Break
+        # ---- synthetic battle: R.alliedHold (Hyper Wrist's ally-Broke branch) for the axe user lasts at most 10 s from the ally's Break
         got = world().execute(r"""
           PARTY_IDS = {1, 2, 3}
           installFamily()

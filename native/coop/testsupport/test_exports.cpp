@@ -1,7 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: extra exports of the test build (ilc-coop-test.dll).
-//
-// The shipped DLL has none of these. The test build is the shipped sources plus this folder, so a test drives
-// the real input service and the real bridge (GET_DEVICES) through ctypes.
+// Test build only (ilc-coop-test.dll): drives the real input service and bridge through ctypes.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -20,7 +17,6 @@ using namespace ilc::input;
 
 extern "C" {
 
-// ---- the scripted world --------------------------------------------------------------------------------------
 void ILCT_WorldReset(void)
 {
     test::world_reset();
@@ -38,7 +34,7 @@ void ILCT_XInputSet(uint32_t slot, uint32_t rc, uint32_t packet, const ilc_xinpu
     }
 }
 
-// Adds or replaces (same instance id) an SDL device; returns its list index or -1.
+// Same instance id replaces. Returns the list index or -1.
 int32_t ILCT_SdlPut(const test::world_sdl_device* device)
 {
     test::world_state& w = test::world();
@@ -68,7 +64,7 @@ int32_t ILCT_SdlRemove(int32_t instance_id)
     return 0;
 }
 
-// Moves the device with this instance id to list position `position` (enumeration order).
+// Enumeration order.
 int32_t ILCT_SdlMove(int32_t instance_id, uint32_t position)
 {
     test::world_state& w = test::world();
@@ -102,7 +98,6 @@ uint32_t ILCT_WorldDeviceSize(void)
     return sizeof(test::world_sdl_device);
 }
 
-// ---- the service in manual mode --------------------------------------------------------------------------------
 // flags: bit 0 XInput present, bit 1 SDL present, bit 2 record every device call.
 void ILCT_Begin(uint32_t flags, uint32_t session)
 {
@@ -160,7 +155,7 @@ uint32_t ILCT_RecordBytes(void)
     return test::transcript_record_bytes();
 }
 
-// The input part of a settings record (validated by the caller through SET_SETTINGS first, or not at all).
+// Validated by the caller through SET_SETTINGS, or not at all.
 int32_t ILCT_ConfigureFromSettings(const void* settings, uint32_t size)
 {
     if (size != sizeof(ilc_settings)) {
@@ -172,7 +167,7 @@ int32_t ILCT_ConfigureFromSettings(const void* settings, uint32_t size)
     return 1;
 }
 
-// The bridge's applied settings (after SET_SETTINGS and the safe point), read back through ILC_Bridge.
+// Read back through ILC_Bridge after SET_SETTINGS and the safe point.
 int32_t ILCT_ConfigureFromApplied(void)
 {
     static ilc_settings applied;
@@ -189,7 +184,7 @@ int32_t ILCT_Frame(uint32_t seat, ilc_seat_input_frame* out)
     return local_frames().latest(seat, out) ? 1 : 0;
 }
 
-// state, backends, issues, session, seq, inventory count, then the core counters (8 u32).
+// state, backends, issues, session, seq, inventory count, then 8 core counters.
 int32_t ILCT_Status(uint32_t out[14])
 {
     snapshot s;
@@ -209,7 +204,6 @@ uint32_t ILCT_FrameSize(void)
     return sizeof(ilc_seat_input_frame);
 }
 
-// ---- pure functions ----------------------------------------------------------------------------------------------
 void ILCT_Sha256(const void* data, uint32_t size, uint8_t out[32])
 {
     sha256(data, size, out);
@@ -225,7 +219,7 @@ void ILCT_Deadzone(float x, float y, float deadzone, float out[2])
     radial_deadzone(x, y, deadzone, &out[0], &out[1]);
 }
 
-// strengths[24], then left x/y, right x/y as int16 in sticks[4].
+// strengths[24]; sticks[4] = left x/y, right x/y.
 void ILCT_StrengthsXInput(const ilc_xinput_gamepad* pad, uint16_t strengths[24], int16_t sticks[4])
 {
     control_strengths(normalize_xinput(*pad), strengths, &sticks[0], &sticks[2]);
@@ -246,7 +240,6 @@ uint32_t ILCT_Sanitize(const char* in, char out[96])
     return sanitize_name(in, out);
 }
 
-// ---- the live service on this machine (no game) --------------------------------------------------------------------
 int32_t ILCT_StartLive(void)
 {
     return start_live() ? 1 : 0;

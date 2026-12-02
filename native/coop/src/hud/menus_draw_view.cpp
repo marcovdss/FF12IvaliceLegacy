@@ -1,13 +1,5 @@
-// Ivalice Legacy co-op module: the co-op battle menus in the native window style, the view half (see menus_draw.h).
-//
-// Co-op thread only. After the menus ran their beat, each seat's menu state is turned into what the menu pass draws:
-// the window kind, a window of rows around the cursor with every name already in ASCII, greys, costs and counts, the
-// Gambits state, the help line, the seat colour and when the window opened. Names come from the game's own text,
-// read through the fault-safe reader exactly as the game's name lookup walks it (never by calling it):
-//   * an action's name: action row +0x34 = a name reference (sub-table << 11 | index) into the name directory;
-//   * a character's name: party-member row +0x30, the same way;
-//   * a foe's name: the unit's name text pointer (the target picker carries it).
-// Entries are the game's single-byte text with a two-byte prefix; the decoder keeps the characters ASCII can show.
+// Co-op thread only. Action row +0x34 and party-member row +0x30 hold a name reference (sub-table << 11 | index);
+// a foe's name is the unit's name text pointer.
 #include "hud/menus_draw.h"
 
 #include "control/control.h"
@@ -34,15 +26,14 @@ namespace {
 namespace mf = menu::facts;
 using session::game_reader;
 
-// Text the name directory hands out (game facts).
 constexpr uint32_t ACTION_NAME_REF = 0x34;   // u16 in an action row
 constexpr uint32_t MEMBER_NAME_REF = 0x30;   // u16 in a party-member row
 constexpr uint32_t NAME_SUB_SHIFT = 11;
 constexpr uint32_t NAME_SUB_MASK = 0x1F;
 constexpr uint32_t NAME_INDEX_MASK = 0x7FF;
-constexpr uint32_t NAME_READ = 48;           // bytes read per name (the prefix, the text, its NUL)
+constexpr uint32_t NAME_READ = 48;           // prefix, text and NUL
 
-// Seat colours (ilc_colour order), 0x80 = full: the same RGB choice as the canvas's test draw, halved to the PS2 scale.
+// ilc_colour order, halved to the PS2 scale where 0x80 = full.
 struct rgb {
     uint8_t r, g, b;
 };
@@ -57,7 +48,7 @@ constexpr rgb SEAT_RGB[ILC_ENUM_COUNT(ILC_COLOURS)] = {
 };
 
 struct colours_t {
-    uint8_t mode;                          // ilc_colour_mode
+    uint8_t mode;
     uint8_t seat[ILC_SEATS];
     uint8_t character[ILC_CHARACTERS];
 };
@@ -77,7 +68,11 @@ colours_t g_colours = colours_of(default_settings());   // until the player's se
 
 struct seat_track {
     uint8_t kind;
-    uint8_t reserved[7];
+    uint8_t page;
+    uint8_t has_first;
+    uint8_t reserved;
+    uint16_t first;
+    uint16_t reserved16;
     uint64_t opened_ms;
 };
 seat_track g_track[SEATS];
@@ -91,7 +86,7 @@ const menu_view* g_test_view = nullptr;
 int32_t g_force_reduced = -1;
 menu_view g_next;
 
-// A small name cache: names change only with a load (every epoch) and the directory pointer.
+// Names change only with a load (every epoch) and the directory pointer.
 struct cached_name {
     uint32_t key;          // kind << 28 | id, 0 = free
     uint32_t reserved;
@@ -104,7 +99,7 @@ uint32_t g_cache_next = 0;
 uint32_t g_cache_epoch = 0;
 uint64_t g_cache_directory = 0;
 
-// Help lines, keyed by the text's address (a few per beat at most: the highlighted row of each seat).
+// Keyed by the text's address.
 struct cached_help {
     uint64_t at;           // 0 = free
     char text[HELP_TEXT];
@@ -154,7 +149,6 @@ void put_uint(char* out, uint32_t cap, uint32_t v)
 
 uintptr_t image_base() { return g_base != 0 ? g_base : mf::IMAGE_VA; }
 
-// ---- the live name reader --------------------------------------------------------------------------------------------
 bool table_row(game_reader& r, uintptr_t global, uint32_t id, uint32_t field, uint16_t* out)
 {
     uint64_t base = 0;
@@ -175,7 +169,7 @@ bool read_text(game_reader& r, uintptr_t at, char* out, uint32_t cap)
 {
     uint8_t raw[NAME_READ];
     uint32_t got = 0;
-    // Read what is readable (a name near the end of a region reads shorter).
+    // A name near the end of a region reads shorter.
     for (; got < NAME_READ; ++got) {
         if (!r.u8(at + got, &raw[got])) {
             break;
@@ -187,7 +181,7 @@ bool read_text(game_reader& r, uintptr_t at, char* out, uint32_t cap)
     if (got < 3) {
         return false;
     }
-    // A directory entry starts with a two-byte prefix (both zero in every entry seen); a bare string does not.
+    // Directory entries start with a two-byte prefix (zero in every entry seen); a bare string does not.
     const uint32_t skip = raw[0] == 0 && raw[1] == 0 ? 2 : 0;
     return decode_game_text(raw + skip, got - skip, out, cap) != 0;
 }
@@ -265,7 +259,7 @@ bool fetch_foe(uint32_t, uint64_t pointer, char* out, uint32_t cap)
     return pointer != 0 && read_text(r, static_cast<uintptr_t>(pointer), out, cap);
 }
 
-// An action's help line: the game's help text (menu/help.h), decoded and fitted. False when the game has none.
+// False when the game has no help text.
 bool help_line(uint32_t action, bool use_cache, char* out, uint32_t cap)
 {
     game_reader r(image_base());
@@ -332,7 +326,6 @@ void cache_check(uint32_t epoch)
     }
 }
 
-// ---- rows and help ---------------------------------------------------------------------------------------------------
 bool greyed(const menu::entry& e)
 {
     return (e.flags & menu::EF_ENABLED) == 0 ||
@@ -341,10 +334,7 @@ bool greyed(const menu::entry& e)
 
 bool magick_page(uint32_t page) { return page >= menu::PG_WHITE && page <= menu::PG_ARCANE; }
 
-// Our own help lines (the game's own help text is used for actions where it has one). Plain short sentences that fit
-// the 235-unit window footer at every built-in theme's help size (host test: every one, the longest MP suffix
-// included, fits; 0.1.60 shortened "Turn this character's gambits on or off.", "Choose the character to control.",
-// "Cast magicks and use technicks." and "Your character is down. Choose who leads.").
+// Fallbacks; each must fit the 235-unit footer at every built-in theme's help size.
 constexpr const char* HELP_MAGICKS = "Use magicks or technicks.";
 constexpr const char* HELP_MIST = "Quickenings and summons.";
 constexpr const char* HELP_ITEMS = "Use an item.";
@@ -403,9 +393,7 @@ void entry_help(const menu::entry& e, uint32_t page, const names& n, char* out, 
         } else if ((e.flags & menu::EF_ENABLED) == 0) {
             copy_text(out, cap, HELP_SEALED);
         } else if (n.help != nullptr && n.help(n.ctx, e.display, out, cap)) {
-            // The game's own help line, keyed like the row's name. display == action for every row since 0.1.64:
-            // an item's +8 is its name TEXT link, not an action, so reading it as one named and described the motes
-            // (rows 46..60) after a different mote than the one used.
+            // An item's +8 is its name text link, not an action; reading it as one would describe motes (rows 46..60) wrongly.
             return;
         } else if ((e.flags & menu::EF_SELF_ONLY) != 0) {
             copy_text(out, cap, HELP_SELF);
@@ -414,8 +402,7 @@ void entry_help(const menu::entry& e, uint32_t page, const names& n, char* out, 
             const bool party = (e.groups & (1u << menu::TG_PARTY)) != 0;
             copy_text(out, cap, foes && party ? HELP_FOES_PARTY : (party ? HELP_PARTY : HELP_FOES));
         }
-        // No "  MP n" after the target line any more (0.1.60): the row's MP column already shows the cost Legacy charges
-        // (one number), and with it the line did not fit the window footer in the themes.
+        // No "  MP n" suffix: the MP column already shows Legacy's cost, and the line would not fit the footer.
         (void)page;
         return;
     default:
@@ -429,7 +416,7 @@ void entry_row(const menu::entry& e, uint32_t page, const names& n, view_row* r)
     if (label != nullptr) {
         copy_text(r->text, ROW_TEXT, label);
     } else {
-        n.action(n.ctx, e.display, r->text, ROW_TEXT);   // a name that cannot be read shows as '?'
+        n.action(n.ctx, e.display, r->text, ROW_TEXT);   // unreadable names show as '?'
     }
     r->value[0] = '\0';
     if (e.kind == menu::EK_ACTION && page == menu::PG_ITEMS) {
@@ -453,21 +440,36 @@ void entry_row(const menu::entry& e, uint32_t page, const names& n, view_row* r)
     }
 }
 
-// The rows [first, first + VIEW_ROWS) around `cursor` of `total` items.
-uint16_t window_first(uint32_t cursor, uint32_t total)
+// Centred when the window opens, then moved only when the cursor passes its top or bottom edge.
+uint16_t window_first(uint32_t cursor, uint32_t total, bool has_prev, uint32_t prev)
 {
-    if (total <= VIEW_ROWS || cursor < VIEW_ROWS / 2) {
+    if (total <= VIEW_ROWS) {
         return 0;
     }
-    const uint32_t first = cursor - VIEW_ROWS / 2 + 1;
+    uint32_t first = 0;
+    if (has_prev) {
+        first = prev;
+        if (cursor < first) {
+            first = cursor;
+        } else if (cursor >= first + VIEW_ROWS) {
+            first = cursor - VIEW_ROWS + 1;
+        }
+    } else if (cursor >= VIEW_ROWS / 2) {
+        first = cursor - VIEW_ROWS / 2 + 1;
+    }
     return static_cast<uint16_t>(first + VIEW_ROWS > total ? total - VIEW_ROWS : first);
+}
+
+bool prev_of(const seat_source& src, uint8_t kind, uint8_t page)
+{
+    return src.has_prev != 0 && src.prev_kind == kind && src.prev_page == page;
 }
 
 void seat_title(uint32_t seat, const char* title, seat_view* out)
 {
     out->title[0] = '\0';
     if (seat != 0) {
-        // A guest's header names its seat: "P2 - Green Magicks".
+        // "P2 - Green Magicks".
         char p[4] = {'P', static_cast<char>('1' + seat), '\0', '\0'};
         copy_text(out->title, TITLE_TEXT, p);
         append_text(out->title, TITLE_TEXT, " - ");
@@ -523,8 +525,10 @@ bool build_view(uint64_t now_ms, menu_view* out)
             frontend::read_seat(s, &fv);
             const menu::seat_menu* sm = frontend::seat_menu_of(s);
             if (sm != nullptr) {
+                const seat_track& t = g_track[s];
                 const seat_source src = {&sm->model, &sm->gambits, frontend::candidates(s), frontend::selector_of(s),
-                                         fv.member, static_cast<uint8_t>(s), {}};
+                                         fv.member, static_cast<uint8_t>(s), t.has_first, t.first,
+                                         t.page, t.kind};
                 build_seat(src, live, &sv);
             }
         }
@@ -537,13 +541,15 @@ bool build_view(uint64_t now_ms, menu_view* out)
             sv.opened_ms = g_track[s].opened_ms;
         }
         g_track[s].kind = sv.kind;
+        g_track[s].page = sv.kind == WK_LIST ? sv.page : (sv.kind == WK_TARGET ? sv.group : 0);
+        g_track[s].first = sv.first;
+        g_track[s].has_first = sv.kind != WK_NONE ? 1 : 0;
     }
     return true;
 }
 
-}  // namespace
+}
 
-// ---- pure helpers ---------------------------------------------------------------------------------------------------------
 uint32_t decode_game_text(const uint8_t* in, uint32_t in_len, char* out, uint32_t cap)
 {
     uint32_t n = 0;
@@ -554,7 +560,7 @@ uint32_t decode_game_text(const uint8_t* in, uint32_t in_len, char* out, uint32_
         const uint8_t c = in[i];
         char ch = 0;
         if (c == 0x0F && i + 1 < in_len && in[i + 1] == 0x29) {
-            // A colour token: 0F 29, a header whose low bits count the value bytes (0 = one reset byte).
+            // Colour token 0F 29: the header's low bits count the value bytes (0 = one reset byte).
             const uint32_t values = i + 2 < in_len ? (in[i + 2] & 7u) : 0;
             i += 2 + (values == 0 ? 1 : values);
             continue;
@@ -585,7 +591,7 @@ uint32_t decode_game_text(const uint8_t* in, uint32_t in_len, char* out, uint32_
             case 173: ch = '"'; break;
             case 174: ch = '('; break;
             case 175: ch = ')'; break;
-            default: ch = 0; break;      // a control code or a glyph ASCII cannot show: left out
+            default: ch = 0; break;      // control code or unshowable glyph: left out
             }
         }
         if (ch != 0 && !(ch == ' ' && (n == 0 || out[n - 1] == ' '))) {
@@ -611,7 +617,7 @@ const char* role_label(const menu::entry& e)
     case menu::ROLE_QUICKENING: return "Quickenings";
     case menu::ROLE_SUMMON: return "Summon";
     case menu::ROLE_EMPTY: return "No actions available";
-    default: return nullptr;   // Attack, Dismiss and every action: the game's own name
+    default: return nullptr;   // Attack, Dismiss and actions use the game's own name
     }
 }
 
@@ -660,7 +666,7 @@ void build_seat(const seat_source& src, const names& n, seat_view* out)
         out->kind = WK_SELECTOR;
         out->selector = sel->kind;
         out->total = sel->count;
-        out->first = window_first(sel->index, sel->count);
+        out->first = window_first(sel->index, sel->count, prev_of(src, WK_SELECTOR, 0), src.prev_first);
         for (uint32_t k = out->first; k < sel->count && k < frontend::SELECTOR_SLOTS && out->row_count < VIEW_ROWS;
              ++k) {
             view_row& r = out->rows[out->row_count];
@@ -695,7 +701,7 @@ void build_seat(const seat_source& src, const names& n, seat_view* out)
         out->page = static_cast<uint8_t>(page);
         out->depth = m.depth;
         out->total = static_cast<uint16_t>(total);
-        out->first = window_first(index, total);
+        out->first = window_first(index, total, prev_of(src, WK_LIST, static_cast<uint8_t>(page)), src.prev_first);
         for (uint32_t k = out->first; entries != nullptr && k < total && out->row_count < VIEW_ROWS; ++k) {
             view_row& r = out->rows[out->row_count];
             entry_row(entries[k], page, n, &r);
@@ -723,7 +729,8 @@ void build_seat(const seat_source& src, const names& n, seat_view* out)
         out->group = static_cast<uint8_t>(group);
         out->groups = targets::available_groups(l);
         out->total = static_cast<uint16_t>(total);
-        out->first = window_first(m.target_index, total);
+        out->first = window_first(m.target_index, total, prev_of(src, WK_TARGET, static_cast<uint8_t>(group)),
+                                  src.prev_first);
         for (uint32_t k = out->first; k < total && out->row_count < VIEW_ROWS; ++k) {
             const targets::candidate* c = targets::selectable_at(l, group, k);
             if (c == nullptr) {
@@ -777,7 +784,6 @@ uint32_t seat_colour(uint32_t seat, uint32_t member, uint8_t* index)
                      static_cast<uint8_t>((v.b + 1) / 2), 0x80});
 }
 
-// ---- the co-op thread ------------------------------------------------------------------------------------------------------
 void configure_from_settings(const ilc_settings& s)
 {
     g_colours = colours_of(s);
@@ -816,7 +822,6 @@ void stop()
     g_started = false;
 }
 
-// ---- host tests ----------------------------------------------------------------------------------------------------------
 void test_reset()
 {
     reset_draw_state();
@@ -881,4 +886,4 @@ bool test_live_name(uint32_t kind, uint32_t id, uint64_t pointer, char* out, uin
     }
 }
 
-}  // namespace ilc::hud::menus_draw
+}

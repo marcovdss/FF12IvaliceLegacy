@@ -1,11 +1,3 @@
-"""Check of the 12 base Proficiency lines against the INSTALLED rules: every stage and every level of the gear
-text (P.GEAR) is replayed through decide() and the numbers the text names are asserted.
-
-Stage I is read at ranks 1-4 (II and III off), stage II at ranks 5-8 and stage III at ranks 9-12, so the lower stages are
-at full strength when a higher one is under test: each check looks only at the effect it is about.
-
-Skips without IVALICE_LEGACY_GAME (see deployed_scripts.py).
-"""
 import unittest
 
 import deployed_scripts as D
@@ -173,7 +165,7 @@ for L = 1, 4 do
      'Cleave I-' .. L .. ' kill while Brave cures')
   local low = P.decide('hit', S(J.warrior, {casterHpPct=45}), rank(2, L))
   assert(low.casterAdd[ST.bravery], 'Cleave II-' .. L .. ' Bravery below 50%')
-  -- II-2..4: installed 0.1.58 clears the Reckless dent; 0.6.0 (Reckless gone) Breaks the foe instead. Either way from level 2.
+  -- II-2..4: the installed build clears the Reckless dent; the repository Breaks the foe instead. Either way from level 2.
   eq(low.clearReckless == true or low.breakFoe == true, L >= 2, 'Cleave II-' .. L .. ' Reckless dent cleared or foe Broken')
   local mid = P.decide('hit', S(J.warrior, {casterHpPct=70}), rank(2, L))
   eq(mid ~= nil and mid.casterAdd ~= nil, L >= 3, 'Cleave II-' .. L .. ' below 75%')
@@ -346,7 +338,7 @@ for L = 1, 4 do
   fresh(); clock = 0
   c(rank(2, L), 1); c(rank(2, L), 1)
   local third = c(rank(2, L), 1)
-  -- II-4: installed 0.1.58 refunds 60%; the repository refunds half (the return cap would cut 60% anyway). Either, from level 4.
+  -- II-4: the installed build refunds 60%; the repository refunds half (the return cap would cut 60% anyway). Either, from level 4.
   local got = the(third, 'mp', 100).amount
   local want = {math.max(1, 30 * (L == 3 and 40 or 30) // 100)}
   if L == 4 then want = {math.max(1, 30 * 60 // 100), math.max(1, 30 * 50 // 100)} end

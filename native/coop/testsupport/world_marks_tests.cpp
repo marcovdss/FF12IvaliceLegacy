@@ -1,6 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: seat marks in the world (ILCT_Wm*) and the AoE-only ring rule
-// (ILCT_Rg*): the rules, the records, the handlers with a synthetic ctx, and doubles of the game functions the diamond
-// emitter and the ring operation call.
+// Host tests only: seat marks in the world, the AoE-only ring rule, and doubles of the game functions they call.
 #include <windows.h>
 
 #include <string.h>
@@ -14,9 +12,8 @@ namespace rg = ilc::hud::rings;
 
 namespace {
 
-// ---- world-object doubles: the pool {base, capacity, count}, the frame lookup and the list append ----------------------
-// Same contracts as the game's 0x3f0040 / 0x3f12e0 / 0x3f1290 (pool slots of 0x100, null when full; a frame entry whose
-// +4 holds w:12 | h:12; append links +0xd0 next / +0xd8 prev and the list's head +0x00 / tail +0x10).
+// Contracts of 0x3f0040 / 0x3f12e0 / 0x3f1290: pool slots of 0x100, null when full; frame entry +4 = w:12 | h:12;
+// append links +0xd0 next / +0xd8 prev, head +0x00 / tail +0x10.
 struct frame_call {
     uint64_t obj;
     uint64_t texture;
@@ -74,7 +71,6 @@ void dbl_append(uint64_t list, uint64_t obj)
 
 const wm::game_fns g_wm_doubles = {dbl_alloc, dbl_frame, dbl_append};
 
-// ---- ring doubles: the area info per action, the live targets and the factory over a synthetic area list -------------
 struct info_row {
     uint32_t action;
     int32_t ret;
@@ -123,8 +119,8 @@ int32_t dbl_target_live(uint32_t target)
 uint32_t& u32_at(uint8_t* p, uint32_t off) { return *reinterpret_cast<uint32_t*>(p + off); }
 uint64_t& u64_at(uint8_t* p, uint32_t off) { return *reinterpret_cast<uint64_t*>(p + off); }
 
-// The factory's own behaviour (0x2911d0): a node keyed by the target is updated (radius, CLUT from the type), else a new
-// one is linked at the head of the list, live; the CLUT is the native one for the type (3 -> 0, 4 -> 3, 1 -> 1, 2 -> 5).
+// 0x2911d0: a node keyed by the target is updated, else a new live one goes to the list head;
+// CLUT by type 3 -> 0, 4 -> 3, 1 -> 1, 2 -> 5.
 uint64_t dbl_create(uint32_t target, uint32_t type, float radius)
 {
     const uint32_t clut = type == 1 ? 1 : type == 2 ? 5 : type == 4 ? 3 : 0;
@@ -153,11 +149,10 @@ uint64_t dbl_create(uint32_t target, uint32_t type, float radius)
 
 const rg::game_fns g_rg_doubles = {dbl_area_info, dbl_target_live, dbl_create};
 
-}  // namespace
+}
 
 extern "C" {
 
-// ---- world marks ---------------------------------------------------------------------------------------------------------
 uint32_t ILCT_WmSizes(uint32_t* out, uint32_t cap)
 {
     const uint32_t sizes[] = {sizeof(wm::line_entry), sizeof(wm::lines_record), sizeof(wm::seat_input),
@@ -199,6 +194,7 @@ void ILCT_WmPersistStep(wm::trigger_state* st, const wm::seat_input* in, uint64_
 
 void ILCT_WmReset(void) { wm::test_reset(); }
 void ILCT_WmPublishLines(const wm::lines_record* r) { wm::test_publish_lines(*r); }
+uint32_t ILCT_WmSeatClut(uint32_t seat) { return wm::seat_clut(seat); }
 void ILCT_WmPublishDiamonds(const wm::diamonds_record* r) { wm::test_publish_diamonds(*r); }
 int32_t ILCT_WmReadLines(wm::lines_record* out) { return wm::test_read_lines(out) ? 1 : 0; }
 int32_t ILCT_WmReadDiamonds(wm::diamonds_record* out) { return wm::test_read_diamonds(out) ? 1 : 0; }
@@ -247,7 +243,6 @@ uint32_t ILCT_WmFrameLog(uint64_t* out, uint32_t cap)
 
 uint32_t ILCT_WmAppends(void) { return g_appends; }
 
-// ---- rings ---------------------------------------------------------------------------------------------------------------
 uint32_t ILCT_RgAreaKind(uint32_t radius, uint32_t flags) { return rg::area_kind(static_cast<uint8_t>(radius), flags); }
 uint32_t ILCT_RgFamily(uint32_t page) { return rg::family_of_page(static_cast<uint8_t>(page)); }
 
@@ -286,7 +281,7 @@ void ILCT_RgSetAims(const rg::seat_aim* aims) { rg::test_set_aims(aims); }
 int32_t ILCT_RgTriggerCall(patch::ctx* c, uint32_t epoch) { return rg::trigger_call(c, epoch); }
 int32_t ILCT_RgRow(void) { return rg::test_row(); }
 
-// Doubles: a fresh synthetic UI (area list empty), no info rows, no live targets. Returns the UI manager's address.
+// A fresh synthetic UI, no info rows, no live targets. Returns the UI manager's address.
 uint64_t ILCT_RgUseDoubles(int32_t on)
 {
     memset(g_ui, 0, sizeof(g_ui));

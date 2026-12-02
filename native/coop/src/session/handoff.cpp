@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: ownership planning and character release (see handoff.h).
 #include "session/handoff.h"
 
 #include <string.h>
@@ -37,7 +36,7 @@ release_intent fresh_intent(const owner_token& token, uint64_t now)
     return r;
 }
 
-// One intent, one sample: false = the intent is finished (its terminal effect, if any, is in `out`).
+// false = finished; its terminal effect, if any, is in `out`.
 bool step_intent(release_intent& r, const follower_sample* s, uint64_t now, uint32_t world_epoch, effect_list& out)
 {
     const owner_token& token = r.token;
@@ -63,10 +62,9 @@ bool step_intent(release_intent& r, const follower_sample* s, uint64_t now, uint
             return false;
         }
     }
-    // KO, a command-blocking status or a turn as the native leader can last any time: wait without writing and
-    // without spending an attempt.
+    // KO, a command-blocking status or a turn as leader can last any time: wait without writing or spending an attempt.
     const bool must_wait = s != nullptr && (s->alive == T_NO || s->command_blocked == T_YES || s->leader == token.member);
-    // A read gap is also write-free, but it does not by itself turn into an unbounded wait.
+    // A read gap is also write-free, but not by itself an unbounded wait.
     const bool unsure = s != nullptr && (!s->available || s->alive == T_UNKNOWN || s->command_blocked == T_UNKNOWN);
     if (must_wait) {
         r.deadline_ms = later(r.deadline_ms, now + RELEASE_WINDOW_MS);
@@ -79,12 +77,11 @@ bool step_intent(release_intent& r, const follower_sample* s, uint64_t now, uint
     }
     if (r.waiting) {
         if (s == nullptr || !sample_allows_request(*s)) {
-            // The status can clear long before the action and follower list settle: keep waiting for the whole
-            // contract to appear.
+            // The status can clear long before the action and follower list settle.
             r.deadline_ms = later(r.deadline_ms, now + RELEASE_WINDOW_MS);
             return true;
         }
-        // A new eligible stretch: a fresh bounded window. Requests made before the wait cannot confirm it.
+        // Requests made before the wait cannot confirm it.
         r.deadline_ms = now + RELEASE_WINDOW_MS;
         r.attempts = 0;
         r.next_attempt_ms = now;
@@ -93,8 +90,7 @@ bool step_intent(release_intent& r, const follower_sample* s, uint64_t now, uint
         r.waiting = 0;
     }
     if (s != nullptr && !sample_cancels(*s) && !sample_confirms_follow(*s) && !sample_allows_request(*s)) {
-        // Still settling from its last action (a quick off-on-off toggle lands here): nothing is safe to write
-        // until it is idle again, and the last release must not be dropped by the clock.
+        // Still settling from its last action; the last release must not be dropped by the clock.
         r.deadline_ms = later(r.deadline_ms, now + RELEASE_WINDOW_MS);
         r.waiting = 1;
         return true;
@@ -110,7 +106,6 @@ bool step_intent(release_intent& r, const follower_sample* s, uint64_t now, uint
         return false;
     }
     if (r.attempts >= RELEASE_ATTEMPTS) {
-        // The last request keeps its full answer window.
         if (now < r.next_attempt_ms) {
             return true;
         }
@@ -177,7 +172,7 @@ struct key_set {
     }
 };
 
-}  // namespace
+}
 
 bool same_token(const owner_token& a, const owner_token& b)
 {
@@ -207,7 +202,7 @@ bool sample_allows_request(const follower_sample& s)
 
 bool sample_cancels(const follower_sample& s)
 {
-    // KO and a turn as native leader are reasons to wait, not proof that the incarnation is gone.
+    // KO and a turn as leader are reasons to wait, not proof the incarnation is gone.
     return s.cutscene || !s.materialized || !s.layout_coherent;
 }
 
@@ -224,7 +219,7 @@ const follower_sample* sample_set::find(const owner_token& incarnation) const
 void plan_ownership(ownership& state, const owner_token* desired, const uint8_t* has_desired, const uint8_t* eligible,
                     const sample_set& samples, uint64_t now_ms, uint32_t world_epoch, effect_list& out)
 {
-    // Incarnations about to be (or staying) owned: their old release intents must never fire.
+    // Their old release intents must never fire.
     key_set keep = {};
     for (uint32_t s = 0; s < SEATS; ++s) {
         if (has_desired[s] && eligible[s]) {
@@ -357,7 +352,7 @@ bool generation_tracker::observe(uint8_t seat, uint16_t member, uint64_t actor, 
         return false;
     }
     if (actor == 0 || phys == 0) {
-        return false;  // pointers absent while the character is in the party: no token, and no rebirth either
+        return false;  // no token, and no rebirth either
     }
     uint32_t stable = handle;
     if (handle == 0 && p.known && p.actor == actor && p.phys == phys) {
@@ -389,4 +384,4 @@ bool generation_tracker::observe(uint8_t seat, uint16_t member, uint64_t actor, 
     return true;
 }
 
-}  // namespace ilc::session
+}

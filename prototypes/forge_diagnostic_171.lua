@@ -1,5 +1,4 @@
--- Offline candidate for Forge's supported config/functions/171.lua path.
--- This observer grants no effects and registers no save-data writer.
+-- Forge config/functions/171.lua observer: grants no effects and writes no save data.
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/171.lua', 't', _ENV))()
 local Diagnostic = assert(loadfile('scripts/IvaliceLegacy/clan_diagnostic.lua', 't', _ENV))()
 
@@ -35,17 +34,13 @@ local observer = Diagnostic.new({
   emit = function(line) print(line) end,
 })
 
--- Unknown callback order is deliberately conservative. If this callback comes
--- after the path callback, the session stays closed until another valid load.
--- No namespace-only inference is sufficient to accept a loaded campaign.
+-- Callback order is unknown: if this runs after the path callback, the session stays closed until another valid load.
 local resetRegistered = event.registerEventSync('onSaveLoad', function()
   observer:reset()
   print('Ivalice Legacy diagnostic: native load reset; bonuses=off')
   return true
 end)
--- Clan rank, marks and points, logged once per load so they can be checked
--- against the Clan Primer during normal play. See clan_rank.lua for sources.
--- Optional: a missing or broken reader only changes the log line.
+-- Clan rank, marks and points, logged once per load (see clan_rank.lua). A missing reader only changes the log line.
 local clanChunk = loadfile('scripts/IvaliceLegacy/clan_rank.lua', 't', _ENV)
 local clanLoaded, ClanRank = pcall(clanChunk or error)
 if not clanLoaded or type(ClanRank) ~= 'table' then ClanRank = nil end
@@ -84,8 +79,7 @@ if resetRegistered ~= true or pathRegistered ~= true or newGameRegistered ~= tru
   return original
 end
 print('Ivalice Legacy diagnostic: Forge171 observer ready; bonuses=off')
--- Family Afflict (prototypes/family_identities.lua): a crossbow doubles its on-hit status rate before
--- function 175 rolls it. Outside the observer, which only reads.
+-- Family Afflict (family_identities.lua): a crossbow doubles its on-hit status rate before function 175 rolls it.
 local Family = rawget(_G, 'IvaliceLegacyFamily')
 if not Family then
   local chunk = loadfile('scripts/IvaliceLegacy/family_identities.lua', 't', _ENV)

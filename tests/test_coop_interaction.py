@@ -1,28 +1,3 @@
-"""Host tests for guest interactions (native/coop/src/interaction). No game run, nothing deployed; the exe is only
-read (IVALICE_LEGACY_GAME, a copy) for the image twin and the emulator.
-
-* the rules as our own tables: a guest's press (weapon handling, execution motion, busy states and actions refuse),
-  P1's leader for an object interaction, shop-open detection, the forced and reset descriptors, mimic state, the
-  slot that names the current object, the stale/torn target check, and the hold (dialog -> shop -> dialog stays
-  with the guest, an object without a dialog ends without ever giving the guest the menus, owner and world loss);
-* the site table: the NPC guards, the consumer call and the loot call are port rows now, without interior flags;
-* the handlers natively on saved machine states with synthetic actor sets (the image twin installed, LIVE, the
-  window's game calls replaced by recorded fakes): fail-open, the gateway collision class, the private-pass gates
-  and sources, the publisher, the NPC guards, loot ownership, the gateway passes (the follower-gateway rules
-  restated: stock pass first, once per guest, never twice for one character, the controlled handle restored, no
-  pass while an area change is pending), and the window: object and NPC requests, the stale-target guard
-  immediately before the consumer, torn targets, P1 busy, owner/leader busy, blocked states, P1's own trigger first;
-* the co-op thread on synthetic game memory: the record (entries and skeletons, generation-checked), presses turned
-  into requests (object from the guest's own scan, chest, sleeping mimic, NPC otherwise), the hold after a talk
-  and shop with its menu driver, expiry, owner loss;
-* pad routing to the guest who started it (input isolation's menu driver): record composition and the device
-  bodies (the host carries the guest's pad, P1's own device is masked, the keyboard follows its owner);
-* unicorn on the hooked twin: every interaction site equals the original bytes when it must not act; the gateway
-  call runs the native pass for P1 then once per guest with the controlled handle swapped and restored; the
-  window in the emulator runs the game's consumer with the guest's source and descriptor and restores both, and a
-  stale target never reaches the consumer; the NPC accept guard leaves the NPC's state alone and keeps the game's
-  own out-of-range path (distance bias included).
-"""
 from __future__ import annotations
 
 import ctypes
@@ -146,7 +121,6 @@ def result_index(result: int) -> str:
 
 
 def session_record(seats=None, gates=None, epoch=EPOCH, phase=PHASE['FIELD'], location=0x123, facts=0) -> Record:
-    """seats = {s: dict(actor=, handle=, flags=)}; P1 is always in session."""
     r = Record()
     r.head.epoch, r.head.generation = epoch, gt.GEN
     r.head.flags = (GATE['WORLD'] | GATE['LOGICAL'] | GATE['MOVEMENT'] | GATE['INTERACTION'] | GATE['GUESTS_MOVE']) \
@@ -165,7 +139,6 @@ def session_record(seats=None, gates=None, epoch=EPOCH, phase=PHASE['FIELD'], lo
 
 
 def ix_record(slots=(), flags=IXF_GATEWAYS | IXF_ROUTING | IXF_LOOT, epoch=EPOCH) -> IxRecord:
-    """slots = [(k, entry, skeleton, handle)]."""
     r = IxRecord()
     r.head.epoch, r.head.flags, r.head.generation = epoch, flags, gt.GEN
     for k, entry, skeleton, handle in slots:
@@ -213,7 +186,6 @@ class RulesTest(unittest.TestCase):
             self.assertFalse(d.ILCT_IxPressAllowed(flags, state, action), why)
 
     def test_the_action_is_the_u16_at_0x714(self):
-        """The readers take two bytes: whatever follows the action (+0x716) never makes a free character busy."""
         src = (pe.COOP / 'src' / 'interaction')
         facts = (src / 'interaction_facts.h').read_text(encoding='utf-8')
         self.assertIn('ACTOR_ACTION = 0x714;               // u16', facts)
@@ -266,8 +238,6 @@ class RulesTest(unittest.TestCase):
         for v, state, want, why in cases:
             self.assertEqual(self.d.ILCT_IxTargetReady(ctypes.byref(v), state), want, why)
 
-    # The hold, restated: a dialog holds the owner until it closes; a dialog -> shop -> dialog sequence never hands
-    # the menus back to P1 in its gaps; an object without a dialog ends after a second without ever driving.
     def hold(self, seat=1, now=1000, location=0x55):
         h = HoldState()
         self.d.ILCT_IxHoldBegin(ctypes.byref(h), seat, 0x123, location, now)
@@ -341,7 +311,6 @@ class SiteTableTest(unittest.TestCase):
 
 # ---- the handlers natively ------------------------------------------------------------------------------------------
 class IxWorld:
-    """The twin installed, LIVE, armed, every subsystem bit, interaction attached; the window's game calls faked."""
 
     def __init__(self):
         self.w = gt.world()
@@ -394,7 +363,6 @@ def ix_world() -> IxWorld:
 
 
 class Heap:
-    """Zeroed, aligned objects in this process that stay alive for the test."""
 
     def __init__(self):
         self.bufs = []
@@ -659,7 +627,6 @@ class HandlerNativeTest(unittest.TestCase):
 
     # ---- the window ----
     def registry(self, reg, entries, flags=1):
-        """Registry `reg` in the twin with a table of `entries` (pointers, 0 for a hole)."""
         table = self.h.obj(16 + 8 * len(entries))
         Heap.put(table, 'i', len(entries))
         for k, e in enumerate(entries):
@@ -891,8 +858,6 @@ class HandlerNativeTest(unittest.TestCase):
         self.assertNotIn(EV_CONSUMER, [e.kind for e in self.log()])
 
     def test_a_request_armed_before_a_swap_does_not_survive_it(self):
-        """The request names the seat layout it was armed under: a swap (a new session generation) or the seat now
-        steering another character makes it stale before anything is written."""
         h = handle_of(1, 0, 2)
         for label, prepare, kw in (
                 ('seat layout changed (generation)', None, dict(generation=(gt.GEN + 1) & 0xFFFFFFFF)),
@@ -922,8 +887,6 @@ class HandlerNativeTest(unittest.TestCase):
         self.assertEqual(q.result, WR['CONSUMED'])
 
     def test_an_unreadable_return_address_claims_nothing(self):
-        """The return address is read before the request is claimed: without it the window could not take this
-        frame's consumer call, so the request waits and nothing is written or called."""
         self.window_world()
         t = self.target()
         self.registry(1, [t])
@@ -939,8 +902,6 @@ class HandlerNativeTest(unittest.TestCase):
         self.assertEqual((res, c.resume, q.result), (RESUME, self.back, WR['CONSUMED']))
 
     def test_an_auxiliary_resolver_that_changes_the_entry_is_refused(self):
-        """A target with the auxiliary flag: the resolver runs, then the entry is read again. If it is no longer the
-        entry validated before the resolver (or the re-read one is torn), the consumer is never called."""
         h = handle_of(1, 0, 2)
         for label, swap in (('the table names another entry', 'other'), ('the entry is torn afterwards', 'torn'),
                             ('the table slot is emptied', 'hole'), ('unchanged (instrument)', None)):
@@ -973,7 +934,6 @@ class HandlerNativeTest(unittest.TestCase):
 # ---- the co-op thread --------------------------------------------------------------------------------------------
 @unittest.skipUnless(NATIVE and GAME, 'requires the pinned MSYS2 g++ and IVALICE_LEGACY_GAME (a copy of the exe)')
 class CoopThreadTest(unittest.TestCase):
-    """step() on a synthetic image: registries, actors and the frontend globals; the session record published."""
 
     def setUp(self):
         self.m = ix_world()
@@ -1060,7 +1020,6 @@ class CoopThreadTest(unittest.TestCase):
         for k, g in ((0, self.p2), (1, self.p3)):
             self.assertEqual((r.slot[k].entry, r.slot[k].skeleton, r.slot[k].handle, r.slot[k].seat),
                              (g['entry'], g['skeleton'], g['handle'], k + 1))
-        # A handle whose generation no longer names the actor drops that guest for the beat.
         self.img.p16(self.p3['entry'] + 0x16, 5)
         self.step()
         self.assertEqual(self.record().active, 0b01)
@@ -1092,9 +1051,6 @@ class CoopThreadTest(unittest.TestCase):
         return fn(EPOCH)
 
     def test_a_confirm_that_finds_nothing_opens_the_guests_menu(self):
-        """Together's order (0.1.58, from play): an interaction first, then NPC talk, then the menu. A guest's
-        CONFIRM whose request finds nothing (no object, no NPC, or no NPC scan possible) asks for that guest's menu;
-        anything the guest could use, or a busy character, never does."""
         self.publish()
         self.step()
         self.assertEqual(self.menu_opens(), 0)
@@ -1131,8 +1087,6 @@ class CoopThreadTest(unittest.TestCase):
             self.d.ILCT_OptReset()
 
     def test_guest_interactions_off_keeps_doors_chests_npcs_and_shops_p1s(self):
-        """Settings guest_interactions 0 (0.1.53): no private passes (no ROUTING) and a guest's CONFIRM arms nothing;
-        gateways and walk-over loot keep working. Back on, the same press arms a request."""
         opt = self.d.ILCT_OptSet
         opt.argtypes = [ctypes.c_char_p]
         try:
@@ -1216,7 +1170,6 @@ class CoopThreadTest(unittest.TestCase):
         self.assertEqual(self.request().policy, POLICY_NPC)
 
     def test_a_guest_following_the_leader_presses_like_an_idle_one(self):
-        """The party walks: the guest's action word is 0x4124 and the bytes after it hold something else."""
         door = handle_of(1, 4, 2)
         self.entry(1, 4, 2)
         for label, word in (('follow the leader', 0x4124), ('idle, other bytes after the action', 0x00074021),
@@ -1329,8 +1282,6 @@ class CoopThreadTest(unittest.TestCase):
         self.assertEqual((self.request().state, v.hold_active, self.d.ILCT_IxHoldSeats(EPOCH)), (REQ_IDLE, 0, 0))
 
     def test_the_kill_switch_ends_the_hold_and_co_op_back_on_leaves_the_menus_with_p1(self):
-        """F8 mid-shop: MOVEMENT may no longer act. The hold ends for good and a waiting request is withdrawn, so when
-        co-op is switched back on while the shop is still open, P1 keeps the menus."""
         npc_e = self.entry(3, 1, 9)
         self.publish()
         self.step()
@@ -1466,9 +1417,6 @@ class MenuDriverRoutingTest(unittest.TestCase):
         self.assertTrue(self.xi0.peek(iso.BLOCK, iso.BLOCK_SIZE) == self.xi0.junk, "P1's pad is P1's again")
 
     def test_a_new_drive_never_replays_presses_made_before_it(self):
-        """Two drives within 2 s in the same epoch. A guest's tap between the drives and P1's taps during a drive are
-        consumed when the feeding seat changes, never injected: the second drive starts without a CONFIRM, and P1's
-        own pad (on SDL here) gets none of the presses it made while the guest drove."""
         d = self.iso.d
         for name, args, res in (('ILCT_EdgeReset', [u32], None), ('ILCT_EdgeRecord', [u32, P(u32)], None)):
             fn = getattr(d, name)
@@ -1520,9 +1468,6 @@ class MenuDriverRoutingTest(unittest.TestCase):
         self.assertGreaterEqual(self.iso.stats()['feed_drains'], 4)
 
     def test_a_feeding_seat_counts_as_drained_only_when_the_history_answered(self):
-        """The edge history cannot answer the moment a drive starts (no tick recorded yet). The new feeding seat is
-        not taken as drained: the next visit drains it once the history answers, so the guest's tap from before the
-        drive is never injected."""
         d = self.iso.d
         for name, args, res in (('ILCT_EdgeReset', [u32], None), ('ILCT_EdgeRecord', [u32, P(u32)], None)):
             fn = getattr(d, name)
@@ -1641,7 +1586,6 @@ class InteractionEmulationTest(unittest.TestCase):
         uc.mem_write(CONTROLLED, struct.pack('<I', self.P1H))
 
     def pair(self, sid, state, setup=None, on_callee=None):
-        """Original bytes, then the hooked site, from the same state."""
         emu, uc = self.emu, self.emu.uc
         address, r = self.site(sid)
         emu.refresh()
@@ -1816,9 +1760,6 @@ class InteractionEmulationTest(unittest.TestCase):
             self.assertEqual(b['exit'], self.site('IX-20')[0] + 5)
 
     def test_the_npc_accept_guard_keeps_the_games_out_of_range_path(self):
-        """From 0x25BC82 to 0x25BD74: guarded vs. the original bytes taking their own out-of-range branch (the
-        NPC's +0xB & bpl == 0). The same registers (eax aside: the guard leaves al = 0, which nothing reads before
-        the next call) and xmm6 (the distance bias applied), and the NPC's range bit not set."""
         address, r = self.site('IX-18')
         stop = TWIN_BASE + 0x25BD74 - 0x120000
         npc = T_OBJ

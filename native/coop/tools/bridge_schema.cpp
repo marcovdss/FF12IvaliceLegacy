@@ -1,8 +1,5 @@
-// Host tool: print the bridge ABI as JSON, expanded from the same tables the module is compiled from.
-//
-// build.py compiles this with the pinned g++ and compares its output with schema/bridge-abi-v1.json. Offsets
-// and sizes come from the compiler (offsetof/sizeof), so the JSON describes the layout the module really uses.
-// Exit code 1 if any record has implicit padding (field sizes not summing to the struct size, or a gap).
+// Prints the bridge ABI as JSON from the module's own tables; build.py compares it with schema/bridge-abi-v1.json.
+// Offsets and sizes come from offsetof/sizeof. Exit code 1 if any record has implicit padding.
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -70,7 +67,7 @@ void emit_hex(const void* data, size_t size)
     putchar('"');
 }
 
-}  // namespace
+}
 
 int main()
 {
@@ -149,7 +146,7 @@ int main()
 #undef ILC_EMIT_FIELD
     printf("\n  },\n");
 
-    // Which record each op takes and returns (documentation for the Lua side; the tests check behaviour).
+    // Documentation for the Lua side.
     printf("  \"ops\": {\n"
            "    \"HELLO\": {\"in\": [0, 16], \"inRecord\": \"ilc_header\", \"out\": \"ilc_hello_reply\"},\n"
            "    \"SET_SETTINGS\": {\"in\": [%zu], \"inRecord\": \"ilc_settings\", \"out\": \"ilc_settings_ack\"},\n"

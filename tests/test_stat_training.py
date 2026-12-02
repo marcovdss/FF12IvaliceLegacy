@@ -1,4 +1,3 @@
-"""Contracts for the job stat trainings (patches/stat_training.json -> Stat Lores config)."""
 import json
 from pathlib import Path
 import unittest

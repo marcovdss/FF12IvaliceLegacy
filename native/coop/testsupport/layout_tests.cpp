@@ -1,6 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the couch layout table (ILCT_Ly*): the corners, the boss-gauge drop,
-// the log's line cap, the text floor, the boss gauge read on synthetic memory, and the Target Info and battle log passes
-// as the driver runs them (so the integration test sees every element where it really draws).
+// Host tests only: the couch layout table, and the Target Info and log passes as the driver runs them.
 #include <string.h>
 
 #include "hud/battle_log.h"
@@ -15,7 +13,7 @@ namespace ly = ilc::hud::layout;
 
 namespace {
 hud::canvas g_ly_cv;
-}  // namespace
+}
 
 extern "C" {
 
@@ -45,8 +43,7 @@ void ILCT_LyConstants(int32_t* out)
     out[5] = hud::battle_log::LINES_DY;
 }
 
-// The Target Info pass on a snapshot of any layout mode (its view published beforehand), into a fresh canvas. The log's
-// pass is ILCT_BlDraw (it already takes the snapshot).
+// Its view published beforehand. The log's pass is ILCT_BlDraw.
 uint32_t ILCT_LyTiDraw(const hud::hud_snapshot* snap, uint64_t now, hud::frame* out)
 {
     g_ly_cv.begin(snap->head.epoch, now);

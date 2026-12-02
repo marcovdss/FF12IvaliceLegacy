@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: Gambits on/off state (see gambits.h).
 #include "menu/gambits.h"
 
 #include "menu/menu_facts.h"
@@ -80,4 +79,4 @@ void gambit_complete(gambit_state* g, int32_t result, uint32_t final_enabled)
     ++g->refused;
 }
 
-}  // namespace ilc::menu
+}

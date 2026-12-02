@@ -1,26 +1,3 @@
-"""Host tests for the input firewall and the stock-frontend gate (native/coop/src/firewall). No game run, nothing
-deployed; the exe is only read (IVALICE_LEGACY_GAME, a copy) for the image twin and the emulator.
-
-* the policy as our own tables: the composition of every co-op state the firewall sees (menus, native screens,
-  towns, Quickening, KO recovery, a guest driving a native menu, the desktop owner) into per-device masks and hook
-  flags; the player-1 parity oracle (over all 1,024 contracts only P1's LEFT/RIGHT differ from the old leader rule,
-  and only while the leader rule holds with no menu open); P1's native pulses (B -> CANCEL, A on a highlighted
-  prompt -> CONFIRM, TARGET INFO closed at most every 0.5 s) and the guests' pulse priority;
-* one co-op beat on synthetic inputs: which pad object is P1's, the pulse scheduler (65 ms high, 40 ms low, P1
-  first, guests round-robin, one queued edge per seat, stale and out-of-context edges dropped), composition with
-  input isolation's menu driver (a guest driving a dialog or shop: native policy, no pulses);
-* the co-op thread on synthetic game memory: the session and isolation records, the decide setting (and the pad
-  A/B swap it hands the input service), pause, TARGET INFO, the stock command tree, P1's prompt with a foe excluded,
-  edges through the input seam;
-* the handlers natively on saved machine states: fail-open, FW-01 masks and pulses per device, FW-03/04/05 on
-  synthetic desktop devices, FG-01/05/06 refusing exactly ids 1, 3 and 4, FG-02/03/04 refusing behind them, FG-07
-  counting and never refusing;
-* unicorn on the hooked twin: the pad get-button 0x79D670 with every mask bit on P1's device and on another device,
-  pulses, the pad get-axis 0x79D730, the desktop button and wheel, the request dispatcher 0x254B50 (and the state
-  setter and dispatch) with ids 1/3/4 refused and every other id running the original code; every firewall site
-  equals the original bytes when it must not act;
-* the site table: FW-01..05 and FG-01..07 are FIREWALL_MENUS port rows, the three Wait call rows are dropped.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -50,11 +27,11 @@ def S(name, fields):
 
 
 FwRecord = S('FwRecord', [('head', RecordHead), ('p1_mask', u32), ('other_mask', u32), ('refused', u32),
-                          ('pulse', u16), ('p1_slot', u8), ('reserved0', u8), ('pulse_until', u64)])
+                          ('pulse', u16), ('p1_slot', u8), ('p1_menus', u8), ('pulse_until', u64)])
 MENU_FIELDS = ('p1_menus', 'p1_open', 'p1_target', 'leader_selector', 'guests_open', 'party_request', 'quickening',
                'suppressed', 'leader_pending', 'party_pulse', 'presenter_live', 'leader_gate',
-               'quickening_command_seat', 'quickening_confirm_seat')
-MenuReport = S('MenuReport', [(n, u8) for n in MENU_FIELDS] + [('reserved', u8 * 2)])
+               'quickening_command_seat', 'quickening_confirm_seat', 'p1_battle', 'vanilla_block')
+MenuReport = S('MenuReport', [(n, u8) for n in MENU_FIELDS])
 BeatInputs = S('BeatInputs', [('epoch', u32), ('generation', u64), ('gates', u32), ('facts', u32), ('phase', u8),
                               ('switched_on', u8), ('live', u8), ('paused', u8), ('target_info', u8),
                               ('tree_active', u8), ('prompt_state', u8), ('driver', u8), ('kbm_seat', u8),
@@ -63,13 +40,14 @@ BeatInputs = S('BeatInputs', [('epoch', u32), ('generation', u64), ('gates', u32
                               ('menus', MenuReport)])
 COUNTERS = ['published', 'masked', 'pulsed', 'axes_zeroed', 'wheel_consumed', 'look_cleared'] + \
     [f'refused{k}' for k in range(1, 8)] + ['passed', 'pulses_started', 'pulses_p1', 'pulses_dropped',
-                                            'decide_reads', 'probe_failed']
+                                            'decide_reads', 'probe_failed', 'refused_battle']
 Counters = S('Counters', [(n, u64) for n in COUNTERS])
 DebugView = S('DebugView', [('pulse_until', u64), ('next_free', u64), ('target_info_next', u64), ('pulse', u16),
                             ('pending', u16 * 4), ('source', u8), ('rr', u8), ('p1_prompt_ready', u8), ('decide', u8),
                             ('last_p1_kind', u32)])
 POLICY_IN = ('active', 'p1_menus', 'control', 'passthrough', 'suppressed', 'p1_open', 'any_open', 'leader_selector',
-             'leader_pending', 'party_request', 'quickening', 'desktop_guest', 'presenter', 'leader_gate')
+             'leader_pending', 'party_request', 'quickening', 'desktop_guest', 'presenter', 'leader_gate',
+             'vanilla_block')
 PolicyInputs = S('PolicyInputs', [(n, u8) for n in POLICY_IN])
 CONTRACT = ('p1_replacement', 'other_command', 'directional_owner', 'p1_lb', 'party_blocked', 'quickening_command',
             'quickening_confirm', 'leader_replacement', 'mouse_look', 'gate', 'gate_leader', 'p1_stock')
@@ -162,7 +140,6 @@ def record(flags=F_ACTIVE, p1_mask=0, other_mask=0, refused=0, pulse=0, until=0,
 
 
 class FwWorld:
-    """The twin installed, LIVE, armed, every subsystem bit, the firewall attached."""
 
     def __init__(self):
         self.w = gt.world()
@@ -208,7 +185,7 @@ class LayoutTest(unittest.TestCase):
 def pin(**kw) -> PolicyInputs:
     p = PolicyInputs()
     p.active = 1
-    p.presenter, p.leader_gate = 1, 1  # the co-op menus are drawn and the leader selector can be shown
+    p.presenter, p.leader_gate = 1, 1
     for k, v in kw.items():
         setattr(p, k, v)
     return p
@@ -260,8 +237,6 @@ class PolicyTest(unittest.TestCase):
              M(COMMAND, CONFIRM, CANCEL), M(COMMAND), F_GATE | F_AXES),
             ('guest owns keyboard and mouse', dict(desktop_guest=1, **field), M(COMMAND, CONFIRM, CANCEL, UP, DOWN),
              M(COMMAND) | DIRS, F_GATE | F_AXES | F_WHEEL | F_LOOK),
-            # P1 on the stock frontends (the co-op menus drawn but not owning P1): a guest's menu keeps only the
-            # guests' pads; P1's directions, RB and PARTY reach the stock menus.
             ('P1 on the stock frontends, a guest menu open', dict(any_open=1, control=1), 0,
              M(COMMAND, LB, RB, PARTY) | DIRS, F_WHEEL),
             ('P1 on the stock frontends, a native Party request in progress', dict(any_open=1, control=1,
@@ -278,8 +253,6 @@ class PolicyTest(unittest.TestCase):
                 self.assertEqual(hex(p.flags), hex(F_ACTIVE | extra), 'flags')
                 self.assertEqual(p.refused, (REFUSED if kw.get('leader_gate', 1) else REFUSED_BATTLE) if extra & F_GATE
                                  else 0)
-        # Invariants over every input combination: P1's START, the guests' START and P1's LEFT/RIGHT with every menu
-        # closed are never masked; a guest pad's COMMAND is withheld whenever native input is not authorised.
         for bits in range(1 << 13):
             kw = {n: (bits >> k) & 1 for k, n in enumerate(POLICY_IN[1:])}
             kw['quickening'] = 3 if kw['quickening'] else 0
@@ -297,6 +270,37 @@ class PolicyTest(unittest.TestCase):
                 links = M(COMMAND, CONFIRM) if kw['quickening'] else 0
                 self.assertEqual(p.p1_mask & ~links, 0, kw)
                 self.assertFalse(p.flags & (F_GATE | F_AXES | F_WHEEL), kw)
+
+    def test_forced_off_refuses_the_battle_menu_whoever_owns_p1(self):
+        rows = [
+            ('P1 re-arming after a native screen: no presenter, no menus', dict(control=1, presenter=0)),
+            ('P1 on vanilla with the presenter live', dict(control=1)),
+            ('HUD fading in, leader gate reported', dict(control=1, presenter=0, leader_gate=1)),
+            ('a native screen is up (passthrough)', dict(control=1, passthrough=1)),
+            ('cutscene, no control', dict(presenter=0)),
+        ]
+        for label, kw in rows:
+            with self.subTest(label):
+                p = self.compose(p1_menus=0, vanilla_block=1, **kw)
+                self.assertTrue(p.flags & F_GATE)
+                self.assertEqual(p.refused, REFUSED_BATTLE, 'ids 1 and 4 only: the stock leader select is P1s')
+                self.assertEqual(p.p1_mask, self.compose(p1_menus=0, **kw).p1_mask, "P1's buttons stay native")
+        armed = self.compose(p1_menus=1, control=1, vanilla_block=1)
+        self.assertEqual(armed.refused, REFUSED, 'armed: the leader select is refused too')
+        off = Policy()
+        self.d.ILCT_FwCompose(ctypes.byref(pin(active=0, vanilla_block=1, control=1)), ctypes.byref(off))
+        self.assertEqual((off.flags, off.refused), (0, 0), 'co-op off: every stock frontend is the game\'s')
+        # Over every input: the block only adds the gate with ids 1 and 4; masks and other flags are unchanged.
+        for bits in range(1 << 13):
+            kw = {n: (bits >> k) & 1 for k, n in enumerate(POLICY_IN[1:-1])}
+            kw['quickening'] = 3 if kw['quickening'] else 0
+            plain = self.compose(**kw)
+            blocked = self.compose(vanilla_block=1, **kw)
+            self.assertEqual((blocked.p1_mask, blocked.other_mask), (plain.p1_mask, plain.other_mask), kw)
+            self.assertEqual(blocked.flags & ~F_GATE, plain.flags & ~F_GATE, kw)
+            self.assertTrue(blocked.flags & F_GATE, kw)
+            self.assertEqual(blocked.refused & REFUSED_BATTLE, REFUSED_BATTLE, kw)
+            self.assertEqual(blocked.refused & ~REFUSED_BATTLE, plain.refused & ~REFUSED_BATTLE, 'id 3 untouched')
 
     def test_without_a_presenter_the_co_op_menus_own_nothing(self):
         for kw in (dict(p1_menus=1, control=1), dict(p1_menus=1, control=1, leader_pending=1),
@@ -320,8 +324,6 @@ class PolicyTest(unittest.TestCase):
             with self.subTest(label):
                 p = self.compose(**dict(guest, **kw))
                 self.assertEqual(p.p1_mask & (DIRS | M(RB, PARTY)), held)
-        # Over every input: P1's directions are withheld for a menu only while the co-op menus own P1, P1's own menu
-        # is open or a Party request runs (never for a guest's menu alone while P1 is on the stock frontends).
         for bits in range(1 << 13):
             kw = {n: (bits >> k) & 1 for k, n in enumerate(POLICY_IN[1:])}
             kw['quickening'] = 3 if kw['quickening'] else 0
@@ -339,8 +341,6 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(p.p1_mask & M(UP, DOWN), M(UP, DOWN), 'they open the co-op selector instead')
 
     def test_player1_parity_oracle(self):
-        """Every one of the 1,024 contracts: only P1's LEFT/RIGHT differ from the old four-direction leader rule,
-        exactly when the leader rule holds and no co-op menu owns the directions."""
         differ = 0
         for bits in range(1 << len(CONTRACT)):
             c = Contract(*[(bits >> k) & 1 for k in range(len(CONTRACT))])
@@ -353,8 +353,6 @@ class PolicyTest(unittest.TestCase):
             if diff:
                 self.assertEqual(old.p1_mask & diff, diff, 'the old rule withheld them')
                 differ += 1
-        # Leader on and P1's directions not owned by a menu: directional off (2^10 of the other switches) or on with
-        # P1 on the stock frontends (2^9).
         self.assertEqual(differ, 1536)
 
     def p1(self, **kw) -> tuple[int, int]:
@@ -368,7 +366,6 @@ class PolicyTest(unittest.TestCase):
 
     def test_player1_pulses(self):
         self.assertEqual(self.p1(cancel_edge=1), (CANCEL, P1P_CANCEL), 'B -> native CANCEL')
-        # Prompt readiness: a highlighted prompt (state 1) now interacts, a selected one (2) as before.
         self.assertEqual({s: self.p1(confirm_edge=1, prompt_state=s)[0] for s in (0, 1, 2, 3)},
                          {0: 0, 1: CONFIRM, 2: CONFIRM, 3: CONFIRM})
         self.assertEqual(self.p1(cancel_edge=1, confirm_edge=1, prompt_state=2), (CANCEL, P1P_CANCEL))
@@ -378,7 +375,6 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(self.p1(cancel_edge=1, confirm_native=1), (CANCEL, P1P_CANCEL), 'B still pulses')
         for kw in (dict(replacement=0), dict(menu_open=1), dict(driver=1)):
             self.assertEqual(self.p1(cancel_edge=1, confirm_edge=1, prompt_state=2, **kw), (0, P1P_NONE), kw)
-        # TARGET INFO: only on P1's target page, outside the leader selector, while the window is up and due.
         page = dict(menu_open=1, target_page=1, target_info=1)
         self.assertEqual(self.p1(**page), (CANCEL, P1P_TARGET_INFO))
         for kw in (dict(target_page=0), dict(leader_selector=1), dict(target_info=0), dict(target_info_due=0),
@@ -542,8 +538,6 @@ class BeatTest(unittest.TestCase):
         self.assertEqual(self.d.ILCT_FwPromptReady(), 0, 'the menu reset the grace')
 
     def test_a_foe_inside_the_grace_masks_confirm_at_once(self):
-        """A chest or NPC prompt, then a live foe highlighted within PROMPT_GRACE_MS: the grace ends on the foe beat,
-        so P1's A stays withheld (never a real CONFIRM on a foe), and the report says why."""
         menus = dict(p1_menus=1)
         r = self.beat(menus=menus, prompt_state=2)
         self.assertFalse(r.p1_mask & M(CONFIRM), 'the chest: A reaches the game')
@@ -559,8 +553,6 @@ class BeatTest(unittest.TestCase):
         self.assertTrue(r.p1_mask & M(CONFIRM))
 
     def test_target_info_close_composes_with_the_target_card(self):
-        """P1 on its co-op target page (where co-op draws its own TARGET INFO card): the native window is closed
-        with CANCEL at most every 0.5 s while it stays open, never on the leader selector."""
         menus = dict(p1_menus=1, p1_open=1, p1_target=1)
         pulses = []
         for _ in range(60):  # 1.2 s at 20 ms beats
@@ -613,6 +605,24 @@ class BeatTest(unittest.TestCase):
         self.assertEqual(self.debug().pending[2], 0, 'P3 parked')
         del r
 
+    def test_the_reported_block_arms_the_gate_without_a_presenter(self):
+        r = self.beat(menus=dict(vanilla_block=1, presenter_live=0, leader_gate=0))
+        self.assertEqual((bool(r.head.flags & F_GATE), r.refused, r.p1_mask), (True, REFUSED_BATTLE, 0),
+                         'ids 1 and 4 refused, P1 native')
+        r = self.beat(menus=dict(vanilla_block=1), live=0)
+        self.assertEqual((r.head.flags, r.refused), (0, 0), 'FIREWALL_MENUS not live: stock')
+        r = self.beat(menus=dict(vanilla_block=1), switched_on=0)
+        self.assertEqual((r.head.flags, r.refused), (0, 0), 'co-op off: stock')
+        r = self.beat(menus=dict(presenter_live=0))
+        self.assertEqual((r.head.flags & F_GATE, r.refused), (0, 0), 'instrument: without the block nothing arms')
+
+    def test_only_the_co_op_menus_mark_p1_as_owned(self):
+        self.assertEqual(self.beat(menus=dict(p1_menus=1)).p1_menus, 1)
+        r = self.beat(menus=dict(vanilla_block=1))
+        self.assertEqual((bool(r.head.flags & F_GATE), r.p1_menus), (True, 0), 'the block arms the gate, owns nothing')
+        self.assertEqual(self.beat(menus=dict(p1_menus=1, presenter_live=0)).p1_menus, 0, 'not drawn')
+        self.assertEqual(self.beat(menus=dict(p1_menus=1), live=0).p1_menus, 0, 'firewall inactive')
+
     def test_no_presenter_no_gate(self):
         r = self.beat(menus=dict(p1_menus=1, presenter_live=0))
         self.assertEqual((r.head.flags & F_GATE, r.refused, r.p1_mask), (0, 0, 0), 'every stock frontend is P1s')
@@ -641,8 +651,6 @@ class BeatTest(unittest.TestCase):
         self.assertTrue(r.p1_mask & M(COMMAND, CONFIRM), 'instrument: outside the chain P1 is replaced')
 
     def test_a_guest_driving_a_native_menu_owns_it_alone(self):
-        """Composition with input isolation's menu driver: while P2 drives its dialog or shop, the policy is
-        native (the host carries P2's pad, P1 waits), no pulse is made from anyone and queued edges are dropped."""
         menus = dict(p1_menus=1)
         native = FACT['CONTROL'] | FACT['MENU'] | FACT['MODAL']
         self.beat(facts=native, act_pressed={3: 1 << A_CONFIRM})
@@ -730,8 +738,6 @@ class GatherTest(unittest.TestCase):
         self.d.ILCT_FwPostMenus(ctypes.byref(m))
 
     def test_a_menu_report_counts_only_while_it_is_posted(self):
-        # A menu layer that stops posting must hand P1's stock frontends back: the gate holds for at most
-        # MENU_REPORT_BEATS beats after the last post, and a new epoch or a switch edge drops the report at once.
         self.menus(p1_menus=1)
         self.assertTrue(self.step().head.flags & F_GATE)
         gated = [bool(self.step(post=False).head.flags & F_GATE) for _ in range(4)]
@@ -1058,7 +1064,6 @@ class HandlerNativeTest(unittest.TestCase):
         self.assertEqual(self.call('FW-02', rcx=self.b, rdx=1)[0], RUN_ORIGINAL)
         d.ILCT_FwPublish(ctypes.byref(record(flags=F_ACTIVE | F_NATIVE)))
         self.assertEqual(self.call('FW-02', rcx=self.a, rdx=1)[0], RUN_ORIGINAL)
-        # Desktop buttons: the desktop owner's mask.
         for flags, mask_field in ((F_ACTIVE | F_DESKTOP_P1, 'p1_mask'), (F_ACTIVE, 'other_mask')):
             r = record(flags=flags)
             setattr(r, mask_field, M(COMMAND))
@@ -1108,6 +1113,26 @@ class HandlerNativeTest(unittest.TestCase):
             self.assertEqual({self.call(sid, rcx=fid)[0] for fid in (1, 3, 4, 0x81)}, {RESUME}, sid)
             d.ILCT_FwPublish(ctypes.byref(record(flags=F_ACTIVE)))
             self.assertEqual(self.call(sid, rcx=1)[0], RUN_ORIGINAL)
+        battle = record(flags=F_ACTIVE | F_GATE, refused=REFUSED_BATTLE)
+        d.ILCT_FwPublish(ctypes.byref(battle))
+        for sid in ('FG-01', 'FG-05', 'FG-06'):
+            refused = [fid for fid in range(0x20) if self.call(sid, rcx=fid)[0] == RESUME]
+            self.assertEqual(refused, [1, 4], f'{sid}: the block refuses the battle menu, not the leader select')
+        self.assertEqual({self.call(sid, rcx=fid)[0] for sid in ('FG-02', 'FG-04') for fid in (1, 4, 0x81)}, {RESUME})
+        self.assertEqual({self.call('FG-03', rcx=fid)[0] for fid in (3, 0x8003)}, {RUN_ORIGINAL},
+                         'the leader request runs while only the battle menu is refused')
+        d.ILCT_FwPublish(ctypes.byref(record(flags=F_ACTIVE | F_GATE, refused=1 << 3)))
+        self.assertEqual({self.call(sid, rcx=1)[0] for sid in ('FG-02', 'FG-04')}, {RUN_ORIGINAL})
+        self.assertEqual(self.call('FG-03', rcx=3)[0], RESUME)
+        d.ILCT_FwReset()
+        d.ILCT_FwPublish(ctypes.byref(battle))
+        for fid in (1, 3, 4, 2):
+            self.call('FG-01', rcx=fid)
+        self.call('FG-02', rcx=4)
+        self.call('FG-05', rcx=1)
+        c = counters(d)
+        self.assertEqual((c.refused_battle, c.refused1, c.refused2), (3, 2, 1),
+                         'ids 1/4 refused at their source: FG-01 twice and FG-02 once (FG-05 is not the source)')
         before = counters(d).refused7
         d.ILCT_FwPublish(ctypes.byref(armed))
         for cb in (CB_TREE, CB_LEADER, CB_EMPTY, 0):

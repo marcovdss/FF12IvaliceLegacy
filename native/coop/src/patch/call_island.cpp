@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: call islands (see call_island.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <tlhelp32.h>
@@ -30,10 +29,10 @@ bool g_committed[ROWS];
 uint64_t g_callee[ROWS];
 stats_view g_stats = {};
 
-uint32_t g_fail_write_row = SITE_COUNT;    // test injection: this row's next rel32 write fails
-uint32_t g_fail_restore_row = SITE_COUNT;  // test injection: this row's restore after a failed commit fails
+uint32_t g_fail_write_row = SITE_COUNT;    // test injection
+uint32_t g_fail_restore_row = SITE_COUNT;  // test injection
 
-// Freeze working set: static, nothing is allocated while threads are suspended.
+// Static: nothing is allocated while threads are suspended.
 DWORD g_ids[MAX_THREADS];
 HANDLE g_handles[MAX_THREADS];
 
@@ -53,10 +52,10 @@ bool rel32_reaches(uint64_t from_next, uint64_t to)
     return d >= INT32_MIN && d <= INT32_MAX;
 }
 
-// A free, 64 KiB-aligned spot within rel32 reach of every call site we will write.
+// 64 KiB-aligned, within rel32 reach of every call site to be written.
 uint8_t* allocate_near(uint64_t lo_site, uint64_t hi_site)
 {
-    // Every displacement is (island - (call + 5)); keep a page of margin on both ends.
+    // Displacement is island - (call + 5); keep a page of margin on both ends.
     const uint64_t floor = hi_site > REACH ? hi_site - REACH : GRANULE;
     const uint64_t ceiling = lo_site + REACH - REGION;
     // Search outward from just above the image end, then below the image.
@@ -90,9 +89,8 @@ uint8_t* allocate_near(uint64_t lo_site, uint64_t hi_site)
     return nullptr;
 }
 
-// Suspends every other thread of the process; true if none has its instruction pointer strictly inside a rel32
-// listed in `inside` (a thread exactly at a call instruction is fine: it will run the whole new instruction).
-// On false every thread is resumed again. `count` receives the number suspended.
+// Busy if a thread's RIP is strictly inside a listed rel32; one exactly at the call runs the whole new instruction.
+// Everything is resumed on failure.
 enum freeze_result { FREEZE_OK, FREEZE_BUSY, FREEZE_FAILED };
 
 uint32_t g_frozen = 0;
@@ -201,10 +199,8 @@ bool write_rel(uint32_t k, int32_t rel, uint32_t fail_row)
     return write_image(call_va(g_base, row_of(k)) + 1, reinterpret_cast<const uint8_t*>(&rel), 4);
 }
 
-// Writes the rel32 of every row in `rows` (value from `pick`) inside one freeze. `done[k]` = row k now holds the
-// new value. If a write fails and `undo` is set, the rows already written in this freeze get their pinned rel32
-// back before the threads resume (all or nothing); a row whose undo also fails stays in `done` (it still points
-// at its island, so the caller keeps the page).
+// One freeze. On a failed write with `undo`, rows already written get their pinned rel32 back; a row whose undo
+// fails stays in `done` and keeps its island page.
 template <typename Pick>
 int32_t freeze_and_write(const bool rows[ROWS], Pick pick, bool done[ROWS], bool undo)
 {
@@ -257,7 +253,7 @@ int32_t pinned_rel(uint32_t row)
     return static_cast<int32_t>(callee_rva(row) - (SITES[row].rva + call_offset(SITES[row]) + 5));
 }
 
-}  // namespace
+}
 
 int32_t prepare(uintptr_t base, const bool skip[SITE_COUNT], uint32_t fail_row)
 {
@@ -298,7 +294,7 @@ int32_t prepare(uintptr_t base, const bool skip[SITE_COUNT], uint32_t fail_row)
             continue;
         }
         if (row == fail_row) {
-            return ISLAND_NO_MEMORY;  // test injection: this row's island "could not be made"
+            return ISLAND_NO_MEMORY;  // test injection
         }
         uint8_t* island = island_of(k);
         if (!rel32_reaches(call_va(base, row) + 5, reinterpret_cast<uint64_t>(island))) {
@@ -329,8 +325,7 @@ int32_t commit(uintptr_t base)
         return static_cast<int32_t>(reinterpret_cast<int64_t>(island_of(k)) -
                                     static_cast<int64_t>(call_va(g_base, row) + 5));
     }, done, true);
-    // Per row: every rel32 that still points at an island counts as committed, so a revert covers it and the
-    // island page is kept, even when the commit as a whole failed.
+    // Any rel32 still pointing at an island counts as committed, so revert covers it and the page is kept.
     bool any = false;
     for (uint32_t k = 0; k < ROWS; ++k) {
         g_committed[k] = done[k];
@@ -350,7 +345,7 @@ int32_t revert(uintptr_t base, uint32_t keep_row)
         any = any || rows[k];
     }
     for (uint32_t k = 0; k < ROWS; ++k) {
-        // A thread that still reaches an island (it read the old rel32) goes straight to the callee.
+        // A thread that read the old rel32 goes straight to the callee.
         if (g_prepared[k]) {
             __atomic_store_n(&ilc_call_slot[k], reinterpret_cast<void*>(g_callee[k]), __ATOMIC_RELEASE);
         }
@@ -464,4 +459,4 @@ stats_view stats()
     return g_stats;
 }
 
-}  // namespace ilc::patch::island
+}

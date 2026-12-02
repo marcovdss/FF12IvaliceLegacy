@@ -1,4 +1,3 @@
-"""Independent exact-diff and unchanged-section checks for the optional pilot."""
 from pathlib import Path
 import copy
 import json

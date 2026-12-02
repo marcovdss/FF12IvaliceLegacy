@@ -1,22 +1,7 @@
-// Ivalice Legacy co-op overlay: what the HUD elements need beyond the HUD snapshot, sampled on the co-op thread.
-//
-// The HudSnapshot (hud/snapshot.h) carries HP, statuses, levels, seats and targets; the party-extras record
-// (hud/party_rows.h) carries gambits, the action id and Player 1's stock "choosing" state. The overlay's party list
-// also needs names, MP, the action's and its target's names, a damage ghost and the chain. This record adds exactly
-// that, built once per beat after the snapshot, party_rows, the menus and the battle log (boot.cpp beat order), and
-// published through a seqlock slot.
-// The render thread copies it next to the snapshot; it never reads game memory itself.
-//
-// Sources (all reads fault-safe, nothing written):
-//  * names: the menus' name cache (hud/menus_draw.h live_name: members, actions, foes from their unit's name text);
-//  * MP: the member record's s16 at +0x4C (menu/menu_facts.h REC_MP); MP max its s16 at +0x28 (the party-HUD filler's
-//    copy, PH-V1); the overlay shows the current MP (as the mockup does), mp_max is there for a gauge;
-//  * the action gauge: what the native row fills it from (PH-V2..PH-V4): actor +0x768 / +0x76c while the action state
-//    (+0x6b4) is 3..8, full from 9, empty at 1..2, none without an action (+0x708 set, +0x714 a battle action). With a
-//    PH-V row off: GAUGE_UNKNOWN (the name without a gauge) and mp_max -1;
-//  * never the action's target (the target lines show who targets what, as in vanilla);
-//  * the damage ghost: party_rows::ghost_step per row (hold 1.2 s, drain 0.4 s), keyed by the member;
-//  * the chain: battle_log::chain_now() (the chain rows seen stock and the globals read this beat).
+// Data the overlay's HUD elements need beyond the HUD snapshot (names, MP, action gauge, damage ghost, chain),
+// sampled on the co-op thread after the snapshot and published through a seqlock. Reads are fault-safe.
+// MP: member record s16 +0x4C, max s16 +0x28 (PH-V1). Action gauge (PH-V2..V4): actor +0x768 / +0x76C while the action
+// state (+0x6B4) is 3..8, full from 9, empty at 1..2; with a PH-V row off: GAUGE_UNKNOWN and mp_max -1.
 #pragma once
 
 #include <stdint.h>
@@ -58,7 +43,7 @@ struct record {
     patch::record_head head;   // epoch = session epoch, generation = build counter
     uint64_t built_ms;
     uint8_t row_count;         // = the snapshot's member_count
-    uint8_t reserved_w[2];     // zero (the removed Wait line's freeze flags and holders)
+    uint8_t reserved_w[2];     // zero
     uint8_t chain_level;       // 0..3
     uint16_t chain;            // the chain counter as the game shows it (0 none)
     uint8_t chain_known;       // 1 = the chain rows were seen stock and the globals read

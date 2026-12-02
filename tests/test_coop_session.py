@@ -1,10 +1,3 @@
-"""Host tests for the co-op session core: world epochs and lifecycle gates, fault-safe actor resolution, the seat
-table (capped at the active-seat limit), ownership hand-off and the published session record.
-
-No game run, nothing deployed, no game file read. Every world here is a synthetic memory image built in this process
-(coop_session_support.Image): the module's real readers walk it through the fault-safe probe, including pages made
-unreadable on purpose. The pure rules are driven as tables through the test DLL's ILCT_* exports.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -35,9 +28,6 @@ class DllCase(unittest.TestCase):
         cls.d = session_dll()
 
 
-# =====================================================================================================
-# Layouts and source rules
-# =====================================================================================================
 @native_test
 class LayoutTest(DllCase):
     def test_struct_mirrors_match_the_module(self):
@@ -48,8 +38,6 @@ class LayoutTest(DllCase):
             self.assertEqual(sizes[k], ctypes.sizeof(cls), cls.__name__)
 
     def test_every_global_in_the_session_sources_is_tagged_as_a_va(self):
-        # The patch layer's rule, applied to the session sources: an address constant at or above the image size
-        # must say it is a VA (or that it is not an address).
         found = [f'{path.name}:{number}: {literal}'
                  for path in sorted(SESSION_SRC.glob('*.[hc]*'))
                  for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1)
@@ -63,9 +51,6 @@ class LayoutTest(DllCase):
         self.assertRegex(abi, r'X\(ACTIVE_SEATS_MAX, 4u,')
 
 
-# =====================================================================================================
-# Lifecycle gates (restated tables: KO keeps the session; per-guest availability; shared camera needs two roles)
-# =====================================================================================================
 @native_test
 class LifecycleGateTest(DllCase):
     def flags(self, enabled, p1, p2, p3=None, present2=True, present3=None):
@@ -107,13 +92,13 @@ class SteerRuleTest(DllCase):
 
     def test_table(self):
         rows = [
-            ({}, True),                                    # a live guest that is not the leader
+            ({}, True),
             ({'leader': 5}, False),                        # the guest's character leads: the game drives it
             ({'alive': False}, False),
             ({'identity_current': False}, False),
             ({'leader': 5, 'allow_leader': True}, True),   # a KO promotion keeps the guest steering on purpose
             ({'alive': None, 'actor_present': False}, False),
-            ({'alive': None}, True),                       # one torn status sample keeps the owner
+            ({'alive': None}, True),
             ({'layout_coherent': False}, False),
             ({'member': NONE}, False),
             ({'enabled': False}, False),
@@ -143,7 +128,7 @@ class GapRetentionTest(DllCase):
             ({'coop': 0}, False),          # co-op off wins
             ({'mapping_unknown': 0}, False),
             ({'owner_member': NONE}, False),
-            ({'owner_epoch': 6}, False),   # an owner from another world
+            ({'owner_epoch': 6}, False),
             ({'seat_member': 1}, False),   # the seat now names another character
             ({'leader': 5}, False),
             ({'leader': 5, 'allow_leader': 1}, True),
@@ -251,9 +236,6 @@ class MovementCameraRuleTest(DllCase):
         self.assertFalse(down())
 
 
-# =====================================================================================================
-# World evaluation (the session snapshot) on plain samples
-# =====================================================================================================
 def sample(current=(0, 5, NONE, NONE), ui=None, leader=0, location=(100, 100), control=True, menu=False,
            modal=False, town=False, chocobo=False, roots=True, battle=0x5000):
     w = WorldSample()
@@ -310,10 +292,6 @@ class WorldEvaluateTest(DllCase):
         self.assertEqual(self.view(id_, sample(), 2).gameplay, 1)
 
     def test_p1s_own_battle_menu_stops_nobody(self):
-        """P1's battle menu, leader select or command tree (p1_battle_menu) keeps the guests' menus eligible and the
-        characters steerable, with or without the P1-native switch (0.1.59: while the co-op menus own P1 the gate refuses
-        those frontends, so one that is up is P1's own: a give-back or the stock KO path); any other native menu stops
-        them. Cutscene detection keeps the raw flag."""
         id_ = identity(0, 5, 1)
         rows = [
             # (menu, p1_battle_menu, p1_native) -> guest menus, movement, P1 menu, reason is WR_MENU
@@ -341,7 +319,6 @@ class WorldEvaluateTest(DllCase):
         self.assertEqual(list(v.guest_menu)[:3], [0, 0, 0])
 
     def test_summon_owner(self):
-        # One Esper materialized in both layouts; its owner is the leader if a seat controls it.
         id_ = identity(0, 5)
         cur = (0, 30, NONE, NONE)
         self.assertEqual(self.d.ILCT_SesSummonedEsper((u16 * 4)(*cur), (u16 * 4)(*cur)), 30)
@@ -420,9 +397,6 @@ class IdentityTest(DllCase):
         self.assertEqual(self.d.ILCT_SesKoPromoted(ctypes.byref(id_), 5, UNKNOWN, 1), 1)
 
 
-# =====================================================================================================
-# Ownership hand-off (restated tables): release before acquire, bounded follow requests, passive waits, cancels
-# =====================================================================================================
 def tok(seat, member, actor, generation=1, epoch=1, handle=None, phys=None):
     return Token(seat, 0, member, generation, epoch,
                  ((generation & 0xFFFF) << 16) | (member & 0xFFFF) if handle is None else handle,
@@ -803,9 +777,6 @@ class EpochAndGenerationTest(DllCase):
         self.assertIsNone(self.observe(st, 0x1000, 0x2000, member=40))       # no slot for that party id
 
 
-# =====================================================================================================
-# Fault-safe world and actor reads on synthetic memory
-# =====================================================================================================
 @native_test
 class ProbeLoadTest(DllCase):
     def scalar(self, address, width):
@@ -1075,9 +1046,6 @@ class WorldSampleTest(ImageCase):
         self.assertEqual(self.sample().roots, 1)
 
 
-# =====================================================================================================
-# The session core: scripted world sequences on synthetic memory
-# =====================================================================================================
 class SessionCase(ImageCase):
     NOW0 = 10_000
 
@@ -1148,7 +1116,6 @@ class SessionLifecycleTest(SessionCase):
         # Co-op is logically on (guests under manual control) but nothing else opens without a world.
         self.assertEqual((rec.head.epoch, rec.phase, rec.head.flags), (1, PHASE['NO_WORLD'], GATE['LOGICAL']))
         self.assertEqual(self.d.ILCT_SesEpoch(), 1)
-        # The world appears: a new epoch, play, both guests steer their own character.
         actors = self.field()
         rec = self.step(2)
         self.assertEqual((rec.head.epoch, rec.world_epoch, rec.phase), (2, 1, PHASE['FIELD']))
@@ -1261,7 +1228,6 @@ class SessionLifecycleTest(SessionCase):
 @native_test
 class SessionSeatTableTest(SessionCase):
     def test_the_fourth_seat_takes_part(self):
-        """Four seats (0.1.53): P4 with an input joins the session and steers its own character."""
         self.field(members=(0, 5, 1, 3))
         self.start(characters=(0, 5, 1, 3), has_input=0b1111)
         rec = self.step(2)
@@ -1300,7 +1266,7 @@ class SessionSeatTableTest(SessionCase):
         self.field(members=(0, 5, 1, 3))
         self.start()
         self.step(2)
-        self.world.leader(5)   # another mod (or the game) makes P2's character the leader
+        self.world.leader(5)
         rec = self.step()
         self.assertEqual([rec.seat[s].member for s in range(3)], [0, 5, 1], 'adopted before it settled')
         rec = self.step(12)
@@ -1389,8 +1355,6 @@ class SessionSeatTableTest(SessionCase):
         self.step(2)
         actors[0].set_status(ST_BERSERK)
         self.world.leader(5)
-        # Without the override the session asks the Berserk gate itself (MV-10's gate open and MOVEMENT live), not
-        # merely whether MOVEMENT is armed: here nothing is installed, so a Berserk P1 cannot lead.
         self.d.ILCT_SesForceMovementLive(-1)
         rec = self.step(15)
         self.assertTrue(rec.seat[1].flags & SEATF['KO_PROMOTED'], 'no Berserk gate: KO promotion')

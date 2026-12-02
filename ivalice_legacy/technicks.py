@@ -1,8 +1,4 @@
-"""Technick coverage and append-only native action-help updates.
-
-Only string pointers for the selected records and text-container end fields may
-change. Shared strings, record IDs, targets, prices and all other text survive.
-"""
+"""Technick coverage and append-only native action-help updates; only selected string pointers and end fields change."""
 import hashlib
 import struct
 
@@ -44,7 +40,7 @@ def help_strings(raw):
     return result
 
 
-# Longest action-help line the writer accepts. 56 holds the widest consumable line (Chronos Tear); the game's own help strings run to 89.
+# Longest action-help line accepted; 56 holds the widest consumable line (Chronos Tear), native strings run to 89.
 HELP_MAX = 60
 
 

@@ -1,24 +1,3 @@
-"""Host tests for the battle log (native/coop/src/hud/battle_log*). No game run, nothing deployed; the exe is only read
-(IVALICE_LEGACY_GAME, a copy) to check the pinned bytes the feed row and its facts name.
-
-* static: the LG-01 row (a MinHook detour at the message emitter's entry, RENDER, OPTIONAL), its signature; the facts
-  restated; every address constant tagged; the game-thread file never blocks, allocates or calls the C runtime and
-  LG-01's handler writes no register; the model touches no game memory; wiring (driver pass, boot order, build);
-* pinned exe: the entry bytes, the emitter's own first test on block +0x28, where a skipped log draw resumes;
-* the event ring: order and sequence numbers, the argument copy (unreadable block = zeros), a lapped ring counts its
-  losses, four producer threads against the reader (no mixed entry), an 8-hour soak stays flat;
-* LG-01: copy-only (every saved register unchanged, RUN_ORIGINAL), declined when off;
-* the model, replayed from recorded sequences: attacks merged (x2 and amounts), attribution to the actor's latest
-  action event, area spill, damage taken in red on the victim's line, healing, unattributed Poison/Regen, statuses
-  with icons, HOLDING on Lure, wear-off, KO (message and diff make one line), kill and reward line, foe readies
-  linger and take their damage, WEAK (element seam), CRIT/MISS hints (seam), the merge window, the history bound;
-* presentation: hold/linger/fade timing, the compact choice (5 newest, important lines kept, the oldest dimmed),
-  filters, the expanded view (20, no fade), the header on Target Info's line, the glow dot (targetline_p, white
-  palette, tinted), icons, the pass budget, the log zone at 20 lines;
-* settings: defaults, clamps, the expand toggle;
-* the native log: while the log is live the frame hook draws the layer and skips the native log draw (RESUME at the
-  call's return), otherwise it calls around as before.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -53,14 +32,15 @@ EV_ARGS = 1
 SIDE_PARTY, SIDE_FOE = 1, 2
 OBS_PRESENT, OBS_TARGET = 1, 2
 LK_DAMAGE, LK_HEAL, LK_ACTION, LK_STATUS, LK_KO, LK_REVIVE, LK_KILL, LK_REWARD, LK_STEAL, LK_SYSTEM = range(1, 11)
-LF_IMPORTANT, LF_PARTY_HIT, LF_ATTACK, LF_SINGLE = 1, 2, 4, 8
+LF_IMPORTANT, LF_PARTY_HIT, LF_ATTACK, LF_SINGLE, LF_LOOT, LF_POACH = 1, 2, 4, 8, 0x10, 0x20
 TAG_CRIT, TAG_WEAK, TAG_MISS, TAG_HOLDING, TAG_BLOCK, TAG_PARRY, TAG_IMMUNE = 1, 2, 4, 8, 0x10, 0x20, 0x40
 DOT_GAMBIT, DOT_FOE, DOT_REWARD, DOT_SYSTEM = 5, 6, 7, 8
 CAT_PARTY, CAT_FOE, CAT_STATUS, CAT_REWARD, CAT_SYSTEM = 1, 2, 4, 8, 16
 FILTER_ALL, FILTER_PARTY, FILTER_FOES, FILTER_STATUSES, FILTER_MINE = range(5)
 VIEW_EXPANDED, VIEW_FEED, VIEW_HITS, VIEW_PINNED, VIEW_KILLS, VIEW_CHAIN = 1, 2, 4, 8, 0x10, 0x20
 ICON_OFF = 0x80
-ATTRIB_MS, MERGE_MS, REWARD_MS, KO_MERGE_MS = 6000, 2500, 4000, 2000
+ATTRIB_MS, MERGE_MS, REPEAT_MS, KO_MERGE_MS = 6000, 2500, 1000, 2000
+REWARD_MS = 4000
 LIFE_MS, LINGER_MS, FADE_MS, HEADER_HOLD_MS, HINT_MS, LIVE_MS = 6000, 12000, 1000, 20000, 500, 250
 HISTORY, COMPACT_LINES, EXPANDED_LINES = 32, 5, 20
 MAX_COMMANDS_LOG, MENU_RESERVE, LOG_FLOOR = 44, 48, 12
@@ -101,7 +81,8 @@ View = S('View', [('epoch', u32), ('flags', u32), ('generation', u64), ('built_m
                   ('lines', Line * HISTORY)])
 Counters = S('Counters', [(n, u64) for n in ('pushed', 'declined', 'drained', 'filtered', 'unresolved', 'lines',
                                              'published', 'withdrawn', 'drawn', 'skipped', 'capped', 'toggles',
-                                             'native_hidden', 'hits', 'numbers', 'foreign', 'kills', 'chain_off')])
+                                             'native_hidden', 'hits', 'numbers', 'foreign', 'kills', 'chain_off',
+                                             'held', 'discarded', 'aged')])
 Status = S('Status', [('attached', u8), ('feed', u8), ('enabled', u8), ('expanded', u8), ('hit_rows', u8),
                       ('chain', u8), ('reserved', u8 * 2)])
 Settings = S('Settings', [('enabled', u8), ('expanded', u8), ('expand_control', u8), ('filter', u8),
@@ -127,7 +108,7 @@ SIGNATURES = {
     'ILCT_BlConfigure': ([u32, u32, u32, u32, u32], None), 'ILCT_BlCurrent': ([P(Settings)], None),
     'ILCT_BlDefaults': ([P(Settings)], None), 'ILCT_BlToggle': ([], None),
     'ILCT_BlHandler': ([P(th.HookCtx), u32], i32), 'ILCT_BlStep': ([P(tdrv.Snapshot), u64, P(View)], i32),
-    'ILCT_BlPublish': ([P(View)], None), 'ILCT_BlLatest': ([P(View)], i32), 'ILCT_BlReplaces': ([u32, u64], i32),
+    'ILCT_BlPublish': ([P(View)], None), 'ILCT_BlForceLocation': ([ctypes.c_int64], None), 'ILCT_BlLatest': ([P(View)], i32), 'ILCT_BlReplaces': ([u32, u64], i32),
     'ILCT_BlDraw': ([P(tdrv.Snapshot), u64, P(Frame)], u32), 'ILCT_BlStats': ([P(Counters)], None),
     'ILCT_BlStatus': ([P(Status)], None), 'ILCT_BlResolve': ([u64, P(Who)], i32),
 }
@@ -171,7 +152,6 @@ ACTION_NAMES = {FIRA: b'Fira', ICE_ACT: b'Blizzara', CURE: b'Cure', PROTECT_ACT:
 
 
 class Scene:
-    """Units sampled at given times and feed messages, through the pure model."""
 
     def __init__(self, d, element=False):
         self.d = d
@@ -245,7 +225,6 @@ def make_line(id_, cls=LK_DAMAGE, touched=T0, flags=0, categories=CAT_PARTY, sea
 
 
 def runs(d, line) -> list[tuple[str, int]]:
-    """The line's coloured pieces as (text, tone)."""
     buf = ctypes.create_string_buffer(400)
     d.ILCT_BlLineRuns(ctypes.byref(line), buf, 400)
     return [(p[:-2], ord(p[-1]) - ord('A')) for p in buf.value.decode().split(chr(10)) if p]
@@ -263,7 +242,6 @@ def make_view(lines, flags=0, filter_=FILTER_ALL, seat=1, epoch=EPOCH, built=T0)
 
 
 def code_only(path: Path) -> str:
-    """The source without comments and string literals (prose and names are not calls)."""
     text_ = path.read_text(encoding='utf-8')
     text_ = re.sub(r'"(?:\\.|[^"\\])*"', '""', text_)
     return '\n'.join(line.split('//', 1)[0] for line in text_.splitlines())
@@ -659,8 +637,6 @@ class ModelTest(unittest.TestCase):
         self.assertEqual((line.cls, line.dot), (LK_HEAL, DOT_GAMBIT))
 
     def test_poison_and_regen_ticks_make_no_line(self):
-        """0.1.64 trim: the HP bar and the status icon show Poison, Sap and Regen; their ticks were most of a long
-        fight's log."""
         s = Scene(self.d).unit(FRAN, 1000, status=1 << POISON).sample(T0)
         s.set(FRAN, hp=988).sample(T0 + 1000)
         s.set(FRAN, hp=976).sample(T0 + 2000)
@@ -676,7 +652,6 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(s.texts(), ['Fran  -400'], 'a hit too big for a tick (over 1/8 of max HP) still shows, unnamed')
 
     def test_a_foe_losing_a_buff_still_logs_its_ailments_do_not(self):
-        """0.1.64 trim: a foe's ailment wearing off is not news; a foe losing a buff is (a Dispel landing)."""
         s = Scene(self.d).unit(HYENA_A, 900, status=(1 << PROTECT) | (1 << POISON)).sample(T0)
         s.set(HYENA_A, status=1 << PROTECT).sample(T0 + 100)
         self.assertEqual(s.texts(), [], 'Poison fading from a foe makes no line')
@@ -719,7 +694,7 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(text(self.d, kos[0]), 'Fran has fallen')
         self.assertIn('Hyena B: Bite on Fran  -300', s.texts())
 
-    def test_kill_line_gathers_loot_and_gil(self):
+    def test_rewards_get_their_own_lines(self):
         s = Scene(self.d).unit(BALTHIER, 2000, target=HYENA_A, action=ATTACK).unit(HYENA_A, 200).sample(T0)
         s.set(HYENA_A, hp=0, status=1 << KO).sample(T0 + 400)
         s.msg(T0 + 800, 36, item_name=b'Wolf Pelt', count=1)
@@ -727,15 +702,13 @@ class ModelTest(unittest.TestCase):
         s.msg(T0 + 950, 16, b=HYENA_A)          # the native "has fallen" joins the kill line
         kills = [line for line in s.lines() if line.cls == LK_KILL]
         self.assertEqual(len(kills), 1)
-        self.assertEqual(text(self.d, kills[0]), 'Hyena A defeated  Wolf Pelt, 120 gil')
-        self.assertEqual((kills[0].dot, kills[0].categories & CAT_REWARD), (DOT_REWARD, CAT_REWARD))
-        s.msg(T0 + 400 + REWARD_MS + 1, 36, item_name=b'Fire Stone', count=2)
-        self.assertEqual(s.texts()[-1], 'Obtained Fire Stone x2', 'too late for the kill line: its own line')
+        self.assertEqual(text(self.d, kills[0]), 'Hyena A defeated')
+        self.assertEqual(s.texts()[-3:], ['Hyena A defeated', 'Obtained Wolf Pelt', 'Obtained 120 gil'],
+                         'a chest or pickup right after a kill must never read as its loot')
+        s.msg(T0 + 1000, 38, value=30)
+        self.assertEqual(s.texts()[-1], 'Obtained 30 gil')
 
     def test_every_note_the_blocked_vanilla_log_shows_has_a_line(self):
-        """The vanilla log is blocked, so the Libra line (59), key items and the Magick Pot / Zalera notes (93..96)
-        must reach our log. 0.1.64 trim: the reserve restores (30..35), the out-of-reach notes (8..10) and the
-        out-of-time / out-of-range cancels (5, 7) make no line; an interruption (6) still does."""
         s = Scene(self.d)
         t = T0
         for msg, kw in ((33, {}), (30, {}), (9, dict(a=FRAN)), (8, dict(a=FRAN)), (5, dict(a=FRAN, action=FIRA)),
@@ -804,10 +777,11 @@ class ModelTest(unittest.TestCase):
     def test_the_merge_window(self):
         s = Scene(self.d).unit(BALTHIER, 2000, target=HYENA_C, action=ATTACK).unit(HYENA_C, 2782).sample(T0)
         s.set(HYENA_C, hp=2700).sample(T0 + 100)
-        s.set(HYENA_C, hp=2600).sample(T0 + 100 + MERGE_MS)
-        self.assertEqual(len(s.lines()), 1, 'within MERGE_MS of the last change: merged')
-        s.set(HYENA_C, hp=2500).sample(T0 + 100 + 2 * MERGE_MS + 1)
-        self.assertEqual(s.texts(), ['Balthier attacks Hyena C x2  82, 100', 'Balthier attacks Hyena C  100'])
+        s.set(HYENA_C, hp=2600).sample(T0 + 100 + REPEAT_MS)
+        self.assertEqual(len(s.lines()), 1, 'a combo hit within REPEAT_MS: merged')
+        s.set(HYENA_C, hp=2500).sample(T0 + 100 + 2 * REPEAT_MS + 1)
+        self.assertEqual(s.texts(), ['Balthier attacks Hyena C x2  82, 100', 'Balthier attacks Hyena C  100'],
+                         'a separate attack gets its own line')
 
     def test_amounts_listed_then_counted(self):
         s = Scene(self.d).unit(BALTHIER, 2000, target=HYENA_C, action=ATTACK).unit(HYENA_C, 2782).sample(T0)
@@ -835,10 +809,64 @@ class ModelTest(unittest.TestCase):
                                      'Fran Fira (interrupted)', 'Hyena C Paling: physical immune'])
         self.assertTrue(s.lines()[0].flags & LF_IMPORTANT)
 
+    def test_a_steal_result_takes_over_its_action_line(self):
+        s = Scene(self.d)
+        s.msg(T0, 15, a=BALTHIER, action=0x60)
+        self.assertEqual(len(s.lines()), 1)
+        s.msg(T0 + 300, 45, a=BALTHIER, b=HYENA_C, item_name=b'Antidote')
+        self.assertEqual(s.texts(), ['Balthier stole Antidote from Hyena C'], 'one action, one line')
+        s.msg(T0 + 5000, 45, a=BALTHIER, b=HYENA_C, item_name=b'Potion')
+        self.assertEqual(s.texts()[-1], 'Balthier stole Potion from Hyena C')
+        self.assertEqual(len(s.lines()), 2, 'no action line left to take over: its own line')
+
+    def test_a_steal_that_hits_keeps_its_result_on_the_hit_line(self):
+        s = Scene(self.d).unit(BALTHIER, 2000, target=HYENA_C, action=0x60).unit(HYENA_C, 2782).sample(T0)
+        s.msg(T0 + 10, 15, a=BALTHIER, action=0x60)
+        s.set(HYENA_C, hp=1600).sample(T0 + 400)
+        s.msg(T0 + 900, 45, a=BALTHIER, b=HYENA_C, item_name=b'Pebble')
+        self.assertEqual(len(s.lines()), 1, 'one action, one line')
+        self.assertTrue(s.texts()[0].endswith('1182  stole Pebble'), s.texts())
+        self.assertTrue(s.lines()[0].flags & LF_LOOT)
+
+    def test_a_steal_result_before_its_action_joins_it(self):
+        s = Scene(self.d).unit(BALTHIER, 2000, target=HYENA_C, action=0x60).unit(HYENA_C, 2782).sample(T0)
+        s.msg(T0 + 10, 45, a=BALTHIER, b=HYENA_C, item_name=b'Pebble')
+        s.msg(T0 + 200, 15, a=BALTHIER, action=0x60)
+        self.assertEqual(len(s.lines()), 1, 'the action message joins the steal line')
+        s.set(HYENA_C, hp=1600).sample(T0 + 600)
+        self.assertEqual(len(s.lines()), 1, 'and so does its hit')
+        self.assertTrue(s.texts()[0].endswith('1182  stole Pebble'), s.texts())
+        s.set(HYENA_C, hp=1500).sample(T0 + 600 + 3 * REPEAT_MS)
+        self.assertEqual(len(s.lines()), 2, 'a later attack is its own line')
+
+    def test_an_early_steal_line_takes_no_other_action(self):
+        s = Scene(self.d).unit(BALTHIER, 2000, target=HYENA_C).unit(HYENA_C, 2782).unit(FRAN, 900, hp_max=1500)
+        s.sample(T0)
+        s.msg(T0 + 10, 45, a=BALTHIER, b=HYENA_C, item_name=b'Pebble')
+        s.set(BALTHIER, target=FRAN, action=0x40).sample(T0 + 100)
+        s.msg(T0 + 200, 13, a=BALTHIER, b=FRAN, action=0x40)
+        s.set(FRAN, hp=1200).sample(T0 + 600)
+        texts = s.texts()
+        self.assertEqual(texts[0], 'Balthier stole Pebble from Hyena C', texts)
+        self.assertEqual(len(s.lines()), 2, 'the heal on Fran is its own line')
+        self.assertNotIn('stole', texts[1])
+
+    def test_a_self_line_never_carries_a_steal(self):
+        s = Scene(self.d).unit(BALTHIER, 2000, target=HYENA_C, status=1 << PROTECT).unit(HYENA_C, 2782).sample(T0)
+        s.set(BALTHIER, status=0).sample(T0 + 100)
+        s.msg(T0 + 400, 45, a=BALTHIER, b=HYENA_C, item_name=b'Pebble')
+        self.assertEqual(s.texts()[-1], 'Balthier stole Pebble from Hyena C')
+        self.assertEqual(len(s.lines()), 2)
+
+    def test_a_failed_poach_rides_on_the_hit(self):
+        s = Scene(self.d).unit(BALTHIER, 2000, target=HYENA_C, action=0x61).unit(HYENA_C, 2782).sample(T0)
+        s.msg(T0 + 10, 15, a=BALTHIER, action=0x61)
+        s.set(HYENA_C, hp=2700).sample(T0 + 300)
+        s.msg(T0 + 600, 56, a=BALTHIER, b=HYENA_C)
+        self.assertEqual(len(s.lines()), 1)
+        self.assertTrue(s.texts()[0].endswith('82  poach failed'), s.texts())
+
     def test_unnamed_items_name_themselves(self):
-        # The game passes the raw steal slot: gil rides as 0xE000 | amount (0x46a940), key items are 0x8000+.
-        # 0.1.63: the gil amount is stripped, gil-marked values on item templates say "N gil", key items name
-        # themselves in every item branch, and only a true unknown stays "?".
         s = Scene(self.d)
         s.msg(T0, 49, a=BALTHIER, b=HYENA_C, item=0xE320)
         s.msg(T0 + 1, 36, item=0xE0FA)
@@ -846,9 +874,10 @@ class ModelTest(unittest.TestCase):
         s.msg(T0 + 3, 55, a=BALTHIER, b=HYENA_C, item=0x614)
         s.msg(T0 + 4, 36, item=0x615)
         self.assertEqual(s.texts(), ['Balthier stole 800 gil from Hyena C',
-                                     'Obtained 250 gil, ?',
+                                     'Obtained 250 gil',
                                      'Balthier stole a key item from Hyena C',
-                                     'Balthier poached ? from Hyena C'])
+                                     'Balthier poached ? from Hyena C',
+                                     'Obtained ?'])
 
 
 # ---- presentation -------------------------------------------------------------------------------------------------------
@@ -870,7 +899,6 @@ class PresentationTest(unittest.TestCase):
         return list(idx[:n]), list(al[:n])
 
     def test_colours_tell_healing_damage_buffs_and_ailments_apart(self):
-        """0.1.64: each kind of event in its own colour (tones: battle_log.h; the overlay maps them to the theme)."""
         TEXT, DAMAGE, HURT, HEAL, REWARD, DIM, BUFF, AILMENT = 0, 7, 8, 9, 10, 11, 17, 18
         heal = make_line(1, cls=LK_HEAL, body=b'Cure', amounts=(348,))
         heal.target_name, heal.target_count, heal.target, heal.actor = b'Fran', 1, 2, 1
@@ -912,7 +940,6 @@ class PresentationTest(unittest.TestCase):
         self.assertEqual(self.alpha(important, T0 + LINGER_MS + FADE_MS), 0)
 
     def test_the_views_line_counts_and_hold_time(self):
-        """Settings log_lines_compact / log_lines_expanded / log_fade_s (0.1.53) reach the view; 0 = the defaults."""
         lines = [make_line(k + 1, touched=T0 + 100 * k) for k in range(12)]
         v = make_view(lines)
         v.compact_lines = 3
@@ -928,15 +955,14 @@ class PresentationTest(unittest.TestCase):
         v.flags |= VIEW_EXPANDED
         idx, al = self.select(v, T0 + 1200)
         self.assertEqual((idx, set(al)), (list(range(6, 12)), {0x80}))
-        # Hold time: 3 s for an ordinary line, twice that for an important one, then the usual fade.
-        v = make_view([make_line(1, touched=T0), make_line(2, touched=T0, flags=LF_IMPORTANT)])
+        # Hold time: the whole log holds fade_s after its last change, then fades as one.
+        v = make_view([make_line(1, touched=T0), make_line(2, touched=T0 + 1000, flags=LF_IMPORTANT)])
         v.fade_s = 3
-        self.assertEqual(self.select(v, T0 + 3000), ([0, 1], [0x80, 0x80]))
-        self.assertEqual(self.select(v, T0 + 3000 + FADE_MS // 2)[1], [0x40, 0x80])
-        self.assertEqual(self.select(v, T0 + 3000 + FADE_MS), ([1], [0x80]), 'the ordinary line is gone')
-        self.assertEqual(self.select(v, T0 + 6000 + FADE_MS), ([], []))
+        self.assertEqual(self.select(v, T0 + 4000), ([0, 1], [0x80, 0x80]), 'the older line stays with the log')
+        self.assertEqual(self.select(v, T0 + 4000 + FADE_MS // 2)[1], [0x40, 0x40])
+        self.assertEqual(self.select(v, T0 + 4000 + FADE_MS), ([], []))
         v.fade_s = 0
-        self.assertEqual(self.select(v, T0 + 3000 + FADE_MS)[0], [0, 1], '0 = the built-in 6 s')
+        self.assertEqual(self.select(v, T0 + 4000 + FADE_MS)[0], [0, 1], '0 = the built-in 6 s')
 
     def test_compact_shows_the_five_newest_oldest_first_the_oldest_dimmed(self):
         v = make_view([make_line(k + 1, touched=T0 + 100 * k) for k in range(7)])
@@ -944,19 +970,29 @@ class PresentationTest(unittest.TestCase):
         self.assertEqual(idx, [2, 3, 4, 5, 6], 'newest at the bottom')
         self.assertEqual(al, [58, 92, 0x80, 0x80, 0x80])
 
-    def test_an_important_line_is_kept_over_an_ordinary_one(self):
+    def test_lines_leave_only_off_the_top(self):
         lines = [make_line(1, touched=T0, flags=LF_IMPORTANT)] + [make_line(k + 2, touched=T0 + 100 + k)
                                                                    for k in range(6)]
         idx, al = self.select(make_view(lines), T0 + 1000)
-        self.assertEqual(idx, [0, 3, 4, 5, 6], 'the readies line stays; the oldest ordinary ones go')
-        self.assertEqual(al[0], 0x80, 'no position dimming for an important line')
-        # Once it has faded, the newest five again.
-        idx, _ = self.select(make_view(lines), T0 + LINGER_MS + FADE_MS)
-        self.assertEqual(idx, [], 'everything faded')
+        self.assertEqual(idx, [2, 3, 4, 5, 6], 'the newest five in order: an older important line is pushed out too')
+        idx, _ = self.select(make_view(lines), T0 + 105 + LIFE_MS + FADE_MS)
+        self.assertEqual(idx, [], 'the whole log faded together')
 
-    def test_faded_lines_leave_and_the_header_holds(self):
+    def test_a_faded_log_starts_again_empty(self):
+        old = [make_line(k + 1, touched=T0 + 100 * k) for k in range(3)]
+        for k, line in enumerate(old):
+            line.born_ms = T0 + 100 * k
+        new = make_line(4, touched=T0 + 30_000)
+        new.born_ms = T0 + 30_000
+        v = make_view(old + [new])
+        self.assertEqual(self.select(v, T0 + 30_100)[0], [3], 'the battle lines from before the fade stay gone')
+        v = make_view(old)
+        self.assertEqual(self.select(v, T0 + 300)[0], [0, 1, 2])
+
+    def test_an_old_line_stays_while_the_log_is_active_and_the_header_holds(self):
         v = make_view([make_line(1, touched=T0), make_line(2, touched=T0 + 3000)])
-        self.assertEqual(self.select(v, T0 + LIFE_MS + FADE_MS)[0], [1])
+        self.assertEqual(self.select(v, T0 + LIFE_MS + FADE_MS)[0], [0, 1])
+        self.assertEqual(self.select(v, T0 + 3000 + LIFE_MS + FADE_MS)[0], [])
         self.assertEqual(self.d.ILCT_BlHeaderShown(ctypes.byref(v), T0 + 3000 + HEADER_HOLD_MS), 1)
         self.assertEqual(self.d.ILCT_BlHeaderShown(ctypes.byref(v), T0 + 3001 + HEADER_HOLD_MS), 0)
         self.assertEqual(self.d.ILCT_BlHeaderShown(ctypes.byref(make_view([], flags=VIEW_EXPANDED)), T0), 1)
@@ -1153,6 +1189,58 @@ class SettingsTest(unittest.TestCase):
         self.d.ILCT_BlRingStats(ctypes.byref(r))
         self.assertEqual(r.read, r.written)
 
+    def chest(self, now):
+        blk = ctypes.create_string_buffer(EVENT_ARGS)
+        struct.pack_into('<i', blk, 0x28, 0)
+        self.d.ILCT_BlRingPush(37, 0, ctypes.addressof(blk), now)
+        return blk
+
+    def test_a_chest_during_a_gap_without_a_world_shows_when_the_world_returns(self):
+        d = self.d
+        d.ILCT_BlSetNamesOnly(1)
+        d.ILCT_BlSetImageBase(0x10000)
+        d.ILCT_BlForceLocation(304)
+        snap = tdrv.snapshot(epoch=EPOCH, sampled=T0)
+        v = View()
+        self.assertEqual(d.ILCT_BlStep(ctypes.byref(snap), T0, ctypes.byref(v)), 1)
+        blk = self.chest(T0 + 10)
+        self.assertEqual(d.ILCT_BlStep(None, T0 + 20, ctypes.byref(v)), 0, 'the chest locks control: no world')
+        self.assertEqual((stats(d).drained, stats(d).held), (0, 1), 'kept in the ring, not thrown away')
+        back = tdrv.snapshot(epoch=EPOCH + 2, sampled=T0 + 600)
+        self.assertEqual(d.ILCT_BlStep(ctypes.byref(back), T0 + 600, ctypes.byref(v)), 1)
+        c = stats(d)
+        self.assertEqual((c.drained, c.aged, c.discarded), (1, 0, 0))
+        self.assertGreaterEqual(c.lines, 1, 'the reward line is made in the new epoch')
+        del blk
+
+    def test_a_new_area_or_a_stale_event_still_drops_it(self):
+        d = self.d
+        d.ILCT_BlSetNamesOnly(1)
+        d.ILCT_BlSetImageBase(0x10000)
+        d.ILCT_BlForceLocation(304)
+        snap = tdrv.snapshot(epoch=EPOCH, sampled=T0)
+        v = View()
+        d.ILCT_BlStep(ctypes.byref(snap), T0, ctypes.byref(v))
+        blk = self.chest(T0 + 10)
+        d.ILCT_BlStep(None, T0 + 20, ctypes.byref(v))
+        d.ILCT_BlForceLocation(305)
+        self.assertEqual(d.ILCT_BlStep(None, T0 + 40, ctypes.byref(v)), 0)
+        c = stats(d)
+        self.assertEqual((c.discarded, c.drained), (1, 0), 'another area: the kept events are dropped')
+        d.ILCT_BlForceLocation(305)
+        d.ILCT_BlStep(ctypes.byref(tdrv.snapshot(epoch=EPOCH + 2, sampled=T0 + 60)), T0 + 60, ctypes.byref(v))
+        self.chest(T0 + 70)
+        d.ILCT_BlStep(None, T0 + 80, ctypes.byref(v))
+        back = tdrv.snapshot(epoch=EPOCH + 4, sampled=T0 + 70 + LIFE_MS + 1)
+        d.ILCT_BlStep(ctypes.byref(back), T0 + 70 + LIFE_MS + 1, ctypes.byref(v))
+        self.assertEqual(stats(d).aged, 1, 'a long scene: an event older than LIFE_MS is not shown')
+        later = T0 + 70 + LIFE_MS + 100
+        self.chest(later + 50)                       # stamped after the beat's clock: never counted as old
+        d.ILCT_BlStep(None, later, ctypes.byref(v))
+        d.ILCT_BlStep(ctypes.byref(tdrv.snapshot(epoch=EPOCH + 6, sampled=later + 10)), later + 10, ctypes.byref(v))
+        self.assertEqual(stats(d).aged, 1, 'an event stamped after now is not aged')
+        del blk
+
     def test_no_world_withdraws(self):
         snap = tdrv.snapshot(epoch=EPOCH, sampled=T0)
         v = View()
@@ -1223,9 +1311,6 @@ class PipelineTest(unittest.TestCase):
 # ---- the native log: replaced while the log is live -----------------------------------------------------------------------
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
 class NativeLogTest(unittest.TestCase):
-    """h0 on host memory (the frame driver's harness): with a fresh battle-log view the layer is drawn at the hook and
-    the native log draw is skipped (RESUME at the call's return); otherwise the hook calls around as before. Every
-    case composes an empty frame: nothing of the game's runs here."""
 
     @classmethod
     def setUpClass(cls):

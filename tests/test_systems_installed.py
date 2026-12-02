@@ -1,9 +1,3 @@
-"""The smaller player systems against the INSTALLED files: the damage floor (party quarter, foe-on-party
-half, Glancing eighth), legendary mastery per family owner, the MP economy's numbers and the family identity constants
-the docs quote.
-
-Skips without IVALICE_LEGACY_GAME (see deployed_scripts.py).
-"""
 import unittest
 
 import deployed_scripts as D

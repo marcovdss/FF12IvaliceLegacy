@@ -1,13 +1,5 @@
-// Ivalice Legacy co-op module: the bridge entry point (ABI version 1).
-//
-// Threads: ILC_Bridge runs on whatever Lua script thread calls it, possibly several at once. All shared state
-// below is guarded by one SRW lock, held only while records are copied and checked (microseconds; nothing
-// inside it waits on anything else). The safe point only ever *tries* the lock, so the game-thread tick that
-// will call it can never be blocked by a script.
-//
-// Settings flow: SET_SETTINGS validates a copy and puts it in the staging slot; the safe point moves the
-// staging slot into the applied slot. Generation rules: a repeat (same generation, same bytes) changes
-// nothing, an older generation is refused, and the applied settings stay in force whatever Lua does next.
+// ILC_Bridge may run on several Lua threads at once; one SRW lock guards the state and the safe point only tries it.
+// SET_SETTINGS stages a validated copy; same generation is a no-op, older is refused.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -48,7 +40,7 @@ constexpr uint32_t OPS_MASK = (1u << ILC_OP_HELLO) | (1u << ILC_OP_SET_SETTINGS)
 
 struct bridge_state {
     SRWLOCK lock;
-    ilc_settings scratch;  // inbound copy, validated here, never the caller's memory
+    ilc_settings scratch;  // inbound copy, never the caller's memory
     ilc_settings staged;
     ilc_settings applied;
     uint32_t staged_pending;
@@ -69,12 +61,12 @@ struct bridge_state {
     uint32_t tick_attached;
 };
 
-// Constant-initialized: the defaults are data in the image, no start-up code builds them.
+// Constant-initialized: the defaults are data in the image.
 constinit bridge_state g = {
     SRWLOCK_INIT, ilc_settings{}, ilc_settings{}, default_settings(), 0, 0, 0, {}, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 };
 
-// The applied digest of the defaults is computed on first use (constexpr FNV over 3 KB would slow the build).
+// Computed on first use: a constexpr FNV over 3 KB would slow the build.
 uint32_t g_defaults_digest_ready = 0;
 
 class locked {
@@ -84,8 +76,6 @@ public:
     locked(const locked&) = delete;
     locked& operator=(const locked&) = delete;
 };
-
-// ---- helpers that need the lock held --------------------------------------------------------------------
 
 void ensure_defaults_digest()
 {
@@ -120,8 +110,7 @@ void push_event(uint16_t kind, uint8_t seat, uint32_t generation, int32_t code, 
     ++g.event_count;
 }
 
-// Moves the input service's outcomes (pairing, capture, seat commands) into the event queue, oldest first.
-// Lock order: the bridge lock, then the service's queue lock; the service thread never takes the bridge lock.
+// Lock order: bridge lock, then the service's queue lock; the service thread never takes the bridge lock.
 void pull_input_events()
 {
     input::control_event batch[ILC_EVENT_QUEUE];
@@ -137,8 +126,7 @@ uint32_t pack_location(const reject& r)
     return ((r.outer & 0xFFu) << 8) | (r.inner & 0xFFu);
 }
 
-// The seat (1..4) a rejected settings field belongs to, or 0 for header-, settings-, economy-, alias- and
-// kill-switch-level fields. Identities and bindings are seat fields only when their location is a seat.
+// Seat 1..4, or 0 outside a seat. Identities and bindings count only at a seat location.
 uint32_t seat_of_reject(const reject& r)
 {
     const uint32_t sid = r.field >> 8;
@@ -171,7 +159,7 @@ void fill_header(ilc_header& h, uint16_t type, uint32_t size, uint32_t generatio
     h.generation = generation;
 }
 
-// Writes a finished reply. outCap was checked before any state changed; the probe catches a bad out buffer.
+// outCap was checked before any state changed; the probe catches a bad out buffer.
 int32_t deliver(void* out, const void* reply, uint32_t size)
 {
     return copy_to_caller(out, reply, size) ? static_cast<int32_t>(size) : ILC_E_FAULT;
@@ -187,8 +175,6 @@ int32_t record_failure(uint32_t op, int32_t code)
     return code;
 }
 
-// ---- ops ------------------------------------------------------------------------------------------------
-
 int32_t op_hello(const void* in, uint32_t in_len, void* out, uint32_t out_cap)
 {
     if (in_len != 0 && in_len != sizeof(ilc_header)) {
@@ -202,8 +188,7 @@ int32_t op_hello(const void* in, uint32_t in_len, void* out, uint32_t out_cap)
         if (!copy_from_caller(&request, in, sizeof(request))) {
             return ILC_E_FAULT;
         }
-        // abi_version and record_type are not checked: HELLO is how a caller learns which ABI this module
-        // speaks, and the reply always carries the module's own version.
+        // abi_version and record_type are not checked: HELLO is how a caller learns the ABI.
         if (request.magic != ILC_ABI_MAGIC) {
             return ILC_E_BAD_HEADER;
         }
@@ -260,7 +245,6 @@ int32_t op_set_settings(const void* in, uint32_t in_len, void* out, uint32_t out
         if (!copy_from_caller(&s, in, sizeof(s))) {
             r.code = ILC_E_FAULT;
         } else if (!validate_header(s.header, in_len, ILC_REC_SETTINGS, &r)) {
-            // r filled in
         } else if (s.header.generation == 0) {
             r = {ILC_E_BAD_FIELD, header_generation_field(), 0, 0};
         }
@@ -291,7 +275,7 @@ int32_t op_set_settings(const void* in, uint32_t in_len, void* out, uint32_t out
                        r.code, r.field, pack_location(r), 0, 0);
             log::line l;
             l.s("settings refused: error ").i(r.code).s(", field ").x(r.field).s(", location ").x(pack_location(r));
-            log::post(log::WARNING, l);  // never blocks (try-lock); the co-op thread writes it to hook.log
+            log::post(log::WARNING, l);  // never blocks; the co-op thread writes it to hook.log
             return r.code;
         }
         fill_header(ack.header, ILC_REC_SETTINGS_ACK, sizeof(ack), generation);
@@ -320,10 +304,10 @@ int32_t op_command(const void* in, uint32_t in_len, uint32_t out_cap)
             return 0;
         }
         if (c.command == ILC_CMD_RESTORE_DEFAULTS) {
-            return ILC_E_NOT_READY;  // its subsystem is still to be built
+            return ILC_E_NOT_READY;  // its subsystem is not built yet
         }
         if (c.command == ILC_CMD_STALL_COOP_THREAD) {
-            // A developer test: only with the developer setting applied, and only while the co-op thread runs.
+            // Developer setting applied and co-op thread running only.
             bool allowed = false;
             {
                 locked hold;
@@ -334,14 +318,13 @@ int32_t op_command(const void* in, uint32_t in_len, uint32_t out_cap)
             } else if ((boot::current().flags & ILC_BOOTF_ARMED) == 0) {
                 return ILC_E_NOT_READY;
             } else if (!diag::post_stall(c.arg0, c.header.generation)) {
-                r.code = ILC_E_BUSY;  // one stall at a time: refused and counted like any other rejection
+                r.code = ILC_E_BUSY;  // one stall at a time
             } else {
-                return 0;  // the co-op thread sleeps at its next beat; COMMAND_RESULT follows when it wakes
+                return 0;  // COMMAND_RESULT follows when the co-op thread wakes
             }
         } else {
             if (c.command == ILC_CMD_CAPTURE_START) {
-                // A capture that reads the whole keyboard (the co-op on/off key's, or the keyboard seat's own): the
-                // switches stop acting on the kill-switch key before the input thread takes it.
+                // Whole-keyboard capture: the switches stop acting on the kill-switch key before the input thread takes it.
                 uint8_t kbm_seat = 0;
                 {
                     locked hold;
@@ -351,13 +334,12 @@ int32_t op_command(const void* in, uint32_t in_len, uint32_t out_cap)
                     control::note_kill_capture_posted();
                 }
             }
-            // Seat commands run on the input service's next tick; the outcome comes back as an event.
             const input::command_msg m = {c.command, c.seat, 0, c.header.generation, c.arg0, c.arg1};
             const int32_t queued = input::post_command(m);
             if (queued == 0 || queued == ILC_E_NOT_READY) {
                 return queued;
             }
-            r.code = queued;  // BUSY: refused and counted like any other rejection
+            r.code = queued;  // BUSY: refused and counted like any rejection
         }
     }
     locked hold;
@@ -367,9 +349,7 @@ int32_t op_command(const void* in, uint32_t in_len, uint32_t out_cap)
     return r.code;
 }
 
-// PUSH_HUD_STATES: the Legacy script states for the HUD (overlay/states.h). Copied through the probe, validated as
-// untrusted, then kept as the latest push (no lock of the bridge's: the states module has its own seqlock); the co-op
-// thread resolves it next beat. A refused record is counted like any rejection and changes nothing on screen.
+// Untrusted; the states module has its own seqlock, so no bridge lock.
 int32_t op_push_hud_states(const void* in, uint32_t in_len)
 {
     constexpr uint32_t op = ILC_OP_PUSH_HUD_STATES;
@@ -402,7 +382,7 @@ int32_t op_get_status(void* out, uint32_t out_cap)
     st.reason_detail = boot_status.detail;
     st.boot_flags = boot_status.flags;
     st.coop_switch = static_cast<uint8_t>(control::current_state());  // ON / RELEASING / OFF
-    st.hud_report = hud::battle_hud::report();  // the Battle HUD page's status line (0 before attach)
+    st.hud_report = hud::battle_hud::report();  // 0 before attach
     st.build_flags = 0;
     st.caller_thread_id = GetCurrentThreadId();
     st.ready_mask = ILC_READY_SETTINGS;
@@ -464,11 +444,11 @@ int32_t op_get_seats(void* out, uint32_t out_cap)
     memset(&reply, 0, sizeof(reply));
     reply.session_state = ILC_SESSION_NOT_RUNNING;
     reply.count = ILC_SEATS;
-    // The live view comes from the session core's published record (wait-free; no lock shared with it).
+    // Wait-free: no lock shared with the session core.
     session::session_record live;
     bool have = false;
     for (int attempt = 0; attempt < 3 && !have; ++attempt) {
-        have = session::read(&live);  // a torn copy (the co-op thread published meanwhile) is simply read again
+        have = session::read(&live);  // a torn copy is read again
     }
     const bool running = have && live.head.epoch != 0 && live.phase != session::PHASE_STOPPED;
     if (running) {
@@ -520,7 +500,6 @@ int32_t op_get_themes(void* out, uint32_t out_cap)
     if (out_cap < sizeof(ilc_themes_reply)) {
         return record_failure(ILC_OP_GET_THEMES, ILC_E_OUT_TOO_SMALL);
     }
-    // The theme module fills the list (built-ins first, then the valid player themes its scan found) under its own lock.
     ilc_themes_reply reply;
     memset(&reply, 0, sizeof(reply));
     overlay::theme::list(&reply);
@@ -535,7 +514,7 @@ int32_t op_get_themes(void* out, uint32_t out_cap)
 
 int32_t op_get_devices(void* out, uint32_t out_cap)
 {
-    // The input service fills the body from its latest snapshot (NOT_READY and no entries while it is stopped).
+    // NOT_READY and no entries while the service is stopped.
     alignas(8) uint8_t buffer[sizeof(ilc_devices_reply)];
     memset(buffer, 0, sizeof(buffer));
     ilc_devices_reply* reply = reinterpret_cast<ilc_devices_reply*>(buffer);
@@ -575,7 +554,7 @@ int32_t op_pop_events(void* out, uint32_t out_cap)
         r->next_seq = g.event_next_seq;
         r->pending_after = g.event_count;
     }
-    // A fault here loses the popped events; the out buffer is the caller's own memory, so that is its bug.
+    // A fault here loses the popped events; the out buffer is the caller's memory.
     return deliver(out, buffer, head_size + count * static_cast<uint32_t>(sizeof(ilc_event)));
 }
 
@@ -594,8 +573,7 @@ int32_t op_get_settings(void* out, uint32_t out_cap)
 
 int32_t op_test_safe_point(void* out, uint32_t out_cap)
 {
-    // Once the boot has started its init thread, the UI tick is about to own (or owns) the safe point: no script
-    // thread may apply settings, not even during start-up.
+    // Once the init thread started, the UI tick runs the safe point: no script thread may apply settings.
     if (__atomic_load_n(&g.tick_attached, __ATOMIC_ACQUIRE) ||
         (boot::current().flags & ILC_BOOTF_THREAD_STARTED) != 0) {
         return record_failure(ILC_OP_TEST_SAFE_POINT, ILC_E_NOT_AVAILABLE);
@@ -617,12 +595,12 @@ int32_t op_test_safe_point(void* out, uint32_t out_cap)
     return deliver(out, &result, sizeof(result));
 }
 
-}  // namespace
+}
 
 uint32_t bridge_safe_point(uint32_t* applied_subsystems, ilc_settings* applied_copy)
 {
     if (!TryAcquireSRWLockExclusive(&g.lock)) {
-        return ILC_SAFE_POINT_BUSY;  // the lock holder is a script thread copying a record; next tick
+        return ILC_SAFE_POINT_BUSY;  // a script thread holds the lock; next tick
     }
     ensure_defaults_digest();
     ++g.safe_points;
@@ -662,20 +640,20 @@ void bridge_note_command_result(uint32_t request_id, uint16_t command, uint32_t 
     push_event(ILC_EV_COMMAND_RESULT, 0, request_id, 0, 0, 0, command, b);
 }
 
-}  // namespace ilc
+}
 
 namespace {
 
 int32_t bridge_call(uint64_t op_arg, const void* in, uint64_t in_len_arg, void* out, uint64_t out_cap_arg)
 {
     using namespace ilc;
-    // Fail closed: each of op, inLen and outCap must fit in 32 bits (bridge_abi.h).
+    // Fail closed: op, inLen and outCap must each fit in 32 bits.
     if ((op_arg | in_len_arg | out_cap_arg) >> 32) {
         return record_failure(static_cast<uint32_t>(op_arg), ILC_E_BAD_ARGS);
     }
     const uint32_t op = static_cast<uint32_t>(op_arg);
     const uint32_t in_len = static_cast<uint32_t>(in_len_arg);
-    // Replies are at most a few KiB; the cap keeps every byte count representable as a positive s32.
+    // Keeps every byte count representable as a positive s32.
     const uint32_t out_cap = out_cap_arg > 0x7FFFFFFFu ? 0x7FFFFFFFu : static_cast<uint32_t>(out_cap_arg);
 
     if (in_len > ILC_MAX_RECORD) {
@@ -743,18 +721,16 @@ int32_t bridge_call(uint64_t op_arg, const void* in, uint64_t in_len_arg, void* 
     default:
         break;
     }
-    // OUT_TOO_SMALL and NOT_AVAILABLE were recorded where they arose; a probe fault on out is recorded here.
     if (status == ILC_E_FAULT) {
         return record_failure(op, status);
     }
     return status;
 }
 
-}  // namespace
+}
 
 extern "C" int32_t ILC_Bridge(uint64_t op_arg, const void* in, uint64_t in_len_arg, void* out, uint64_t out_cap_arg)
 {
-    // Each call is timed for the diagnostics counters (bridge and query maxima).
     const uint64_t started = ilc::diag::perf_now();
     const int32_t result = bridge_call(op_arg, in, in_len_arg, out, out_cap_arg);
     ilc::diag::note_bridge_call(static_cast<uint32_t>(op_arg), started);

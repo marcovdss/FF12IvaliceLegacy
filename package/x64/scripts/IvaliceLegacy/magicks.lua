@@ -1,11 +1,5 @@
--- Magicks: the party's attack spells, on the same climb as the weapons.
---
--- Arsenal took weapons from a typical hit of about 1,375 by the last shops to about 830. Spells kept their native power,
--- so by then a spell hit 4 to 7 times as hard as a weapon. These are the numbers each spell is set to, one at a time.
--- A spell costs MP and a charge, so it stays stronger than a swing: more where it hits one foe, less where it hits many.
---
--- Only the party's casts use this. Foes cast the same action rows, and their spells stay as they are, which is why this is
--- a Forge function and not an edit to the action table. MP cost, area and targeting stay native.
+-- Spell power for the party's casts, set per spell to sit on the weapon damage curve.
+-- Foes cast the same action rows, so this is a Forge function rather than an action-table edit.
 local M = {version = '0.2.1'}
 
 -- [action] = {name, native power, power here, why}
@@ -30,18 +24,13 @@ M.SPELLS = {
   [77] = {'Darkra', 91, 40, 'Same tier as Fira for 24 MP; dark is rarely resisted, so it does not need more'},
   [78] = {'Darkga', 130, 66, 'Same tier as Firaga, 38 MP'},
 }
--- Fire, Thunder and Blizzard stay native: at the start they are already a little above a swing, and low is the design.
--- Drain, Syphon and the Gravity spells work on other numbers and are not spell damage here. Cures stay native.
+-- Fire, Thunder, Blizzard, Drain, Syphon, Gravity and cures stay native.
 
--- Technicks: what Expose and Shear take from a foe. Wither and Addle take 30%, and these took 10%, too little to answer
--- an armoured or warded foe. Foes' own uses stay native.
+-- Expose and Shear take 30%, as Wither and Addle do. Foes' own uses stay native.
 M.BREAK = 0.7
 
--- Decoy (action 70, the Lure status): about 45 seconds when the party casts it. Native is the status table's 20 plus a
--- level share, gone too fast to plan around. 0.2.0's two minutes made a shield Knight a set-and-forget wall (play report,
--- 2026-11-10): 45 s keeps Decoy a choice the tank renews. Not a table edit: Knight's Proficiency Lure scales from that 20, and foes use
--- it. The game turns a table value into ticks as value * 2 * 300, so 45 is 27000; that the value reads as seconds is inferred
--- from the table (Stop 30, Bubble 240), not yet timed in game.
+-- Decoy (action 70, Lure status 17) lasts about 45 s for party casts. Ticks = table value * 2 * 300; reading the value
+-- as seconds is inferred from the table (Stop 30, Bubble 240), not timed in game.
 M.DECOY_ACTION, M.DECOY_STATUS, M.DECOY_TICKS = 70, 17, 45 * 2 * 300
 
 function M.power(action)

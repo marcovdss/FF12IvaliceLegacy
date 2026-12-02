@@ -1,9 +1,5 @@
-"""Preserving ARD section-3 battle-logic banks and source-pinned rule edits.
-
-Only the twelve documented group-jump objects (16662..16673) and four slot
-jumps (16658..16661) are interpreted. Unknown rule fields and bank bytes remain
-opaque. This module returns section overlays; it never writes game files.
-"""
+"""Preserving ARD section-3 battle-logic banks and source-pinned rule edits."""
+# Only the group-jump objects (16662..16673) and slot jumps (16658..16661) are interpreted; everything else stays opaque.
 from dataclasses import dataclass, field
 import hashlib
 import struct
@@ -130,11 +126,8 @@ class Bank:
                 + self.prefix + b''.join(parts) + self.trailing)
 
     def validate_jumps(self, unit_links=()):
-        """Validate groups and resolved slot destinations; return unresolved slot references.
-
-        Each unit link is its complete four-script A/B/C/D tuple. An unreferenced
-        script has no actor context in which a slot jump can be resolved.
-        """
+        """Validate groups and resolved slot destinations; return unresolved slot references."""
+        # An unreferenced script has no actor context in which a slot jump can be resolved.
         users = {i: [] for i in range(len(self.scripts))}
         for links in unit_links:
             if len(links) != 4:
@@ -160,11 +153,7 @@ class Bank:
         return unresolved
 
     def flag_usage(self):
-        """Static references, not proof that any flag is unused by EBP/native code.
-
-        Numeric write targets are candidates from the rule's active flag-target
-        conditions. Interpreter target-selection/lifecycle must still be audited.
-        """
+        """Static references, not proof that any flag is unused by EBP/native code."""
         rows = []
         for i, script in enumerate(self.scripts):
             reads, writes, numeric_reads, numeric_writes, unresolved = set(), set(), set(), set(), []
@@ -217,15 +206,9 @@ def _unit_links(raw):
 
 
 def edit_bank(section, edits, unit_links=()):
-    """Apply original-index operations with exact before bytes and explicit group tables.
-
-    Script patch: {index, groupSizesBefore:[32], groupSizesAfter:[32], operations:[
-      {op:replace|delete|insert, index:<original rule index>, beforeHex:<24 bytes>,
-       afterHex:<24 bytes for insert/replace>}]}.
-    An append insert uses index=len(source.rules), beforeHex=''. Indices refer to
-    the original script; duplicate coordinates are rejected, including insert+
-    replace at one coordinate. Insert-before requires the source anchor bytes.
-    """
+    """Apply original-index operations with exact before bytes and explicit group tables."""
+    # Patch: {index, groupSizesBefore:[32], groupSizesAfter:[32], operations:[{op:replace|delete|insert, index, beforeHex, afterHex}]}.
+    # An append insert uses index=len(source.rules), beforeHex=''. Indices refer to the original script.
     bank = Bank.from_bytes(section)
     if not isinstance(edits, list):
         raise ValueError('scripts must be a list')

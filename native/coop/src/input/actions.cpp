@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the action layer. See actions.h for the rules.
 #include "input/actions.h"
 
 #include <string.h>
@@ -13,7 +12,7 @@ uint16_t max_strength(uint16_t a, uint16_t b)
     return a > b ? a : b;
 }
 
-// Mouse buttons by virtual-key code (0x01 left, 0x02 right, 0x04 middle, 0x05/0x06 X1/X2): never a drop-in/out key.
+// VK 0x01, 0x02, 0x04, 0x05, 0x06 are mouse buttons: never a drop-in/out key.
 bool mouse_vk(uint32_t vk)
 {
     return vk == 0x01 || vk == 0x02 || (vk >= 0x04 && vk <= 0x06);
@@ -27,7 +26,7 @@ void seat_neutral(ilc_seat_action_frame& f, uint32_t seat, uint32_t seq, uint64_
     f.seat = static_cast<uint8_t>(seat + 1);
 }
 
-}  // namespace
+}
 
 ilc_binding effective_binding(const ilc_binding& b, uint32_t action, bool decide_swap)
 {
@@ -109,8 +108,7 @@ void actions_step(action_layer& st, const action_inputs& in, uint64_t now, uint3
         const bool reseed_keys = reseed_all || (kbm_moved && (owns_kbm || st.last_kbm == s + 1)) ||
                                  (focus_regained && (owns_kbm || hot)) || (hot_back && hot);
 
-        // Absorption is per control and per key: what is held at a discontinuity produces no edge until it is
-        // released. The pad frame already absorbed device changes (frame.absorbed); this layer adds its own.
+        // Held at a discontinuity: no edge until released; frame.absorbed already covers device changes.
         const uint32_t controls = pad_live ? frame.held : 0u;
         if (reseed_all) {
             ss.pad_absorbed |= controls;
@@ -130,7 +128,7 @@ void actions_step(action_layer& st, const action_inputs& in, uint64_t now, uint3
             edge_keys.down[i] = keys.down[i] & ~ss.key_absorbed.down[i];
         }
 
-        // Bindings: held (raw, for steering and other continuous use) and the parts that may make edges.
+        // Raw held bits feed steering and other continuous use.
         uint32_t held = 0, pad_edge = 0, key_edge = 0, key_held = 0, hot_edge = 0;
         uint16_t pad_strength[ILC_ACTIONS];
         memset(pad_strength, 0, sizeof(pad_strength));
@@ -189,7 +187,7 @@ void actions_step(action_layer& st, const action_inputs& in, uint64_t now, uint3
         }
 
         if (suppressed) {
-            // Pairing or capture owns the seat: nothing leaks. Timers stop; the end of the suppression reseeds.
+            // Nothing leaks, timers stop, and the end of the suppression reseeds.
             flags |= ILC_ACTF_SUPPRESSED;
             f.flags = flags;
             f.prompt_device = ss.prompt_device;
@@ -275,4 +273,4 @@ void actions_step(action_layer& st, const action_inputs& in, uint64_t now, uint3
     st.last_hot_off = in.hot_off != 0 ? 1 : 0;
 }
 
-}  // namespace ilc::input
+}

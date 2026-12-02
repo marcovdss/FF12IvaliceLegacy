@@ -1,7 +1,4 @@
--- Forge config/functions/113.lua (damage result, every physical and magick hit): Legacy's damage floor and spear
--- Pierce around the unchanged Forge function, plus the foe-profile observer, which only reads the target and prints
--- one line per new foe. 0.1.23 removed the charge-pushback and attack-area test probes (the pushback probe wrote foe
--- charge timers in live play).
+-- Forge 113 (damage result): damage floor and spear Pierce around the unchanged Forge function, plus a read-only observer.
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/113.lua', 't', _ENV))()
 local Diagnostic = assert(loadfile('scripts/IvaliceLegacy/foe_profile_diagnostic.lua', 't', _ENV))()
 -- Optional module: if the file is missing or fails to load, damage stays Forge's own.
@@ -11,16 +8,14 @@ local function optional(path)
   local ok, module = pcall(chunk)
   return ok and type(module) == 'table' and module or nil
 end
--- The damage formula (damage_formula.lua): attack - defense, never below a quarter of the attack, for every hit. If the file is
--- missing or broken, damage stays Forge's native attack - defense.
+-- The damage floor (damage_formula.lua); missing or broken leaves Forge's native attack - defense.
 local Damage = optional('scripts/IvaliceLegacy/damage_formula.lua')
 if Damage and type(Damage.wrap) == 'function' then
   original = Damage.wrap(original)
 else
   Damage = nil
 end
--- Family Pierce (prototypes/family_identities.lua): a spear hit ignores part of Defence, outside the
--- floor wrapper so the floor judges the pierced Defence, and restores the native fields afterwards.
+-- Family Pierce (family_identities.lua): outside the floor wrapper so the floor judges the pierced Defence.
 local Family = rawget(_G, 'IvaliceLegacyFamily')
 if not Family then
   local chunk = loadfile('scripts/IvaliceLegacy/family_identities.lua', 't', _ENV)
@@ -36,8 +31,8 @@ else
   print('Legacy Family: module not loaded; Forge 113 carries the damage formula only')
 end
 
--- Story progress: the word variable shop rows test (group 3, index 0). Mirrors the native reader 0x264640:
--- valid only while the flag byte's bit 0 is set and the table pointer is non-null.
+-- Story progress: the word variable shop rows test (group 3, index 0), as native reader 0x264640: valid only while
+-- the flag byte's bit 0 is set and the table pointer is non-null.
 local function story()
   if memory.u8[0x02098E20] & 1 ~= 1 then return nil end
   local table = memory.u64[0x02098E58]
@@ -80,7 +75,6 @@ local function hit(formula, caster, target)
           targetLevel = target.level, targetMaxHp = target.maxHp, removed = formula.target.removedHp}
 end
 
--- 0.1.32: the per-hit charge samples are no longer logged (they crowded everything else out of the session log).
 local observer = Diagnostic.new({profile = profile, hit = hit, emit = function(line) print(line) end})
 local resetRegistered = event.registerEventSync('onSaveLoad', function()
   observer:reset()

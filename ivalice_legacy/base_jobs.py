@@ -1,7 +1,4 @@
-"""Build the separate twelve-base-job candidate from source-pinned game files.
-
-No installation, save migration or Together modification is performed.
-"""
+"""Build the separate twelve-base-job candidate from source-pinned game files."""
 from pathlib import PurePosixPath
 import hashlib
 import json
@@ -110,8 +107,7 @@ def build(game, out):
             'Unsupported game executable')
     archive = VBF(game/'FFXII_TZA.vbf')
     deploy = game/'mods/deploy/ff12data'
-    # Rebuilding from our own exact deployed candidate is safe: all inputs
-    # still come from the pinned archive, never from the loose replacements.
+    # Rebuilding from our own deployed candidate is safe: all inputs still come from the pinned archive.
     own_outputs = {BOARD.format(j['nativeSlot']+1): j['candidateSha256'] for j in recipe['jobs']}
     previous_outputs = {BOARD.format(j['nativeSlot']+1): j['previousCandidateSha256'] for j in recipe['jobs']}
     from .job_labels import apply_text_patch

@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: fault-safe game reads (see reader.h).
 #include "session/reader.h"
 
 #include "runtime/probe.h"
@@ -37,10 +36,10 @@ bool game_reader::checked_region(uintptr_t address, size_t count)
 bool game_reader::load(uintptr_t address, void* out, size_t width)
 {
     if (address == 0 || (address & (width - 1)) != 0) {
-        return read(address, out, width);  // misaligned (never a game field) or null: the byte path decides
+        return read(address, out, width);  // misaligned (never a game field) or null
     }
     ++reads_;
-    // An aligned scalar never spans two regions (regions are page-granular).
+    // Regions are page-granular, so an aligned scalar never spans two.
     const bool ok = checked_region(address, width) &&
                     load_from_checked(out, reinterpret_cast<const void*>(address), width);
     if (ok) {
@@ -77,7 +76,7 @@ bool game_reader::read(uintptr_t address, void* out, size_t count)
                 }
                 ok = copy_from_checked(out, reinterpret_cast<const void*>(address), count);
             } else {
-                // Spans two regions: the probe checks every page itself.
+                // Spans two regions: the probe checks every page.
                 ok = copy_from_caller(out, reinterpret_cast<const void*>(address), count);
             }
         }
@@ -88,4 +87,4 @@ bool game_reader::read(uintptr_t address, void* out, size_t count)
     return ok;
 }
 
-}  // namespace ilc::session
+}

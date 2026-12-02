@@ -1,9 +1,5 @@
-// Ivalice Legacy co-op module, host tests only: the patch layer's ILCT_Patch* exports and a minimal image twin.
-//
-// The image twin maps FFXII_TZA.exe at its pinned base (0x120000) inside the test process: headers and sections
-// copied from the file, each with its own page protection; imports unresolved, no relocations, and never executed
-// natively (host tests read it, MinHook patches it, unicorn runs pieces of it). twin_drills.cpp adds parked
-// threads, allocation counters and the game-thread tick exports.
+// Host tests only. The image twin maps FFXII_TZA.exe at its pinned base (0x120000) with per-section protection; imports
+// unresolved, no relocations, never executed natively.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -36,12 +32,11 @@ int32_t passthrough_handler(ctx* c, uint32_t epoch)
     return RUN_ORIGINAL;
 }
 
-}  // namespace
+}
 
 extern "C" {
 
-// Maps (or re-maps from the file, restoring every byte and protection) the exe at its preferred base. Returns the
-// base, or 0 on failure. `file` is the exe's bytes, read by the test.
+// Re-mapping restores every byte and protection. Returns the base, 0 on failure.
 uint64_t ILCT_PatchTwinMap(const uint8_t* file, uint64_t file_size)
 {
     if (file_size < 0x400 || file[0] != 'M' || file[1] != 'Z') {
@@ -99,7 +94,7 @@ uint64_t ILCT_PatchTwinMap(const uint8_t* file, uint64_t file_size)
     return base;
 }
 
-// Writes bytes into the twin regardless of protection (to corrupt a site or a header field for a test).
+// Ignores protection.
 int32_t ILCT_PatchTwinPoke(uint64_t address, const uint8_t* data, uint32_t count)
 {
     DWORD old;

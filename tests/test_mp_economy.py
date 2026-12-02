@@ -1,5 +1,3 @@
-"""MP economy 0.3.0: a spell costs what the game charges (the Magick surcharge is gone; Marco, 2026-11-16), and one cast
-returns at most half of its cost as MP (Proficiency)."""
 from pathlib import Path
 import unittest
 
@@ -36,7 +34,7 @@ class EconomyMathTest(unittest.TestCase):
     def test_return_cap_is_half_the_cast(self):
         self.assertEqual(self.M.returnCap(26, 57), 13)
         self.assertEqual(self.M.returnCap(18, 20), 9)
-        self.assertEqual(self.M.returnCap(26, 200), 13)     # Magick no longer moves it
+        self.assertEqual(self.M.returnCap(26, 200), 13)     # Magick does not move it
 
     def test_only_magicks_with_a_cost_are_priced(self):
         t = self.lua.table_from
@@ -72,7 +70,6 @@ class EconomyMathTest(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 class SurchargeAdapterTest(unittest.TestCase):
-    """The real 261 adapter with the real diagnostic and economy modules, Forge's 261 stubbed."""
 
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
@@ -135,7 +132,6 @@ class SurchargeAdapterTest(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 class ReturnCapTest(unittest.TestCase):
-    """Proficiency MP handed back by one cast is capped at half of what the cast cost; foe drains are free."""
 
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
@@ -238,7 +234,7 @@ class ReturnCapTest(unittest.TestCase):
 
 
     def test_a_drain_adds_to_mp_already_queued(self):
-        # 0.1.23: a Proficiency drain no longer replaces an MP change an earlier stage queued on the formula.
+        # A Proficiency drain does not replace an MP change an earlier stage queued on the formula.
         self.lua.execute(r"""
           local f = {target={mpUpdateState=1, addedMp=0, removedMp=30}, caster={mpUpdateState=1, addedMp=30, removedMp=0}}
           R.apply({drainMp=7}, f, caster, {}, helpers, {address=0})

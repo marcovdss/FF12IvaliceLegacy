@@ -1,12 +1,5 @@
-// Ivalice Legacy co-op module: the battle log's game-thread side (battle_log.h): the event ring, LG-01, the per-hit
-// feed (HR-01, HR-02, HR-03, HR-05) and KR-01, the presentation and the log pass, the native log switch.
-//
-// Everything here runs on a game thread (LG-01 on whichever thread emits a message, the hit rows on the thread that
-// applies a hit, HR-03 and KR-01 on whichever thread shows a number or a kill reward; the pass and replaces_native
-// on the thread that draws the UI) or is pure. Nothing blocks, allocates, calls the C runtime or a game function,
-// and the only game memory touched is read through the fault-safe probe: the emitter's argument block, and at HR-01
-// and HR-02 the actors' handles and records, the hit slot's outcome byte, the action row's element, the target's
-// affinities and the caster's weapon id. No handler writes a saved register, the flags or the resume slot.
+// Game-thread side: never blocks, allocates or calls the CRT or a game function; reads only through the probe,
+// and no handler writes a saved register, the flags or the resume slot.
 #include "hud/battle_log.h"
 #include "runtime/loopback.h"
 
@@ -29,9 +22,8 @@ volatile uint32_t g_enabled = 1;
 volatile uint32_t g_epoch = 0;
 volatile uint64_t g_published_ms = 0;
 
-}  // namespace detail
+}
 
-// A status bit that helps its bearer (0.1.64; battle_log.h): blue when it lands; every other status is an ailment (violet).
 bool helpful_status(uint32_t bit)
 {
     switch (bit) {
@@ -103,7 +95,7 @@ static_assert(hook_row(ROW_BEGIN, f::FN_HIT) && hook_row(ROW_OUTCOME, f::HIT_OUT
                   hook_row(ROW_KILL, f::FN_KILL_POPUP),
               "the per-hit feed and the kill reward are OPTIONAL RENDER detours at their sites");
 
-// No row of ours (any policy) covers the call another mod rewrites next to HR-02's window.
+// Another mod rewrites the call next to HR-02's window; none of our rows may cover it.
 constexpr bool clear_of_other_patch()
 {
     const uint32_t a0 = static_cast<uint32_t>(f::HIT_OTHER_PATCH - f::PINNED_BASE);
@@ -119,8 +111,7 @@ constexpr bool clear_of_other_patch()
 }
 static_assert(clear_of_other_patch(), "no row covers the call at 0x30760a another mod rewrites");
 
-// The chain read's own verify rows: compared by the sampler before it reads the globals they name (INFO in the
-// patch layer: a mismatch there refuses nothing and only turns the chain off here).
+// INFO rows: a mismatch only turns the chain read off.
 constexpr int32_t ROW_CHAIN_RESET = find_row("CH-V1");
 constexpr int32_t ROW_CHAIN_SHOWN = find_row("CH-V2");
 static_assert(ROW_CHAIN_RESET >= 0 && patch::SITES[ROW_CHAIN_RESET].kind == ILC_SITE_KIND_VERIFY &&
@@ -131,8 +122,7 @@ static_assert(ROW_CHAIN_RESET >= 0 && patch::SITES[ROW_CHAIN_RESET].kind == ILC_
                   patch::SITES[ROW_CHAIN_SHOWN].rva == f::FN_CHAIN_SHOWN - f::PINNED_BASE,
               "the chain read's verify rows");
 
-// The globals the chain reset's stores and the display helper's load name (rel32 from the end of each instruction),
-// so the facts and the pinned bytes cannot drift apart.
+// rel32 from each instruction's end, so the facts and pinned bytes cannot drift apart.
 constexpr uint64_t rip_target(int32_t row, uint32_t at, uint32_t end)
 {
     const patch::site& s = patch::SITES[row];
@@ -148,25 +138,25 @@ static_assert(rip_target(ROW_CHAIN_SHOWN, 0x02, 0x06) == f::CHAIN_SHOWN_PLUS, "0
 
 void bump(volatile uint64_t& c) { __atomic_add_fetch(&c, 1, __ATOMIC_RELAXED); }
 
-// ---- the ring (lock-free: producers claim a sequence number, stamp the entry odd, fill it, stamp it even) ------------
+// Lock-free: claim a sequence number, stamp the entry odd, fill it, stamp it even.
 event g_ring[RING];
-volatile uint32_t g_write = 0;     // the last sequence number handed out
-uint32_t g_read = 0;               // the last sequence number drained (the co-op thread only)
+volatile uint32_t g_write = 0;
+uint32_t g_read = 0;               // co-op thread only
 volatile uint64_t g_lost = 0;
 volatile uint64_t g_torn = 0;
 volatile uint64_t g_unreadable = 0;
 
-// ---- the hit bracket: written only by the thread that applies hits (HR-01 opens, HR-05 closes) ----------------------
-volatile uint32_t g_hit_rows = 0;      // hit_row bits that act (attach; host tests)
-volatile uint32_t g_serial_next = 0;   // serials handed out
-volatile uint32_t g_open = 0;          // the open bracket's serial (0 = none)
-volatile uint64_t g_open_thread = 0;   // the thread that opened it
+// Written only by the thread applying hits (HR-01 opens, HR-05 closes).
+volatile uint32_t g_hit_rows = 0;      // attach; host tests
+volatile uint32_t g_serial_next = 0;
+volatile uint32_t g_open = 0;          // 0 = none
+volatile uint64_t g_open_thread = 0;
 volatile uint64_t g_open_ms = 0;
 
-// ---- the pass's copy of the view (the game thread that draws the UI; the hook is not re-entered) --------------------
+// UI draw thread; the hook is not re-entered.
 view g_pass;
 
-// ---- colours (0x80 = 1.0 per channel), our own choices ----------------------------------------------------------------
+// 0x80 = 1.0 per channel.
 constexpr rgba TONES[TONE_COUNT] = {
     {0x74, 0x76, 0x7C, 0x80},   // text
     {0x80, 0x80, 0x80, 0x80},   // seat 1..4: replaced by the seat colours
@@ -201,7 +191,7 @@ constexpr rgba DOT_TINT[9] = {
 };
 constexpr rgba ICON_OFF_TINT = {0x40, 0x40, 0x44, 0x48};
 
-// Our own short names of the 32 statuses (status bit order), for the expanded view's text.
+// Status bit order.
 const char* const STATUS_NAMES[32] = {
     "KO",      "Stone",   "Petrify", "Stop",      "Sleep",    "Confuse", "Doom",  "Blind",
     "Poison",  "Silence", "Sap",     "Oil",       "Reverse",  "Disable", "Immobilize", "Slow",
@@ -248,8 +238,6 @@ uint32_t length(const char* s, uint32_t cap)
     }
     return n;
 }
-
-// ---- runs: one line as coloured pieces of text (struct runs: battle_log.h) ----------------------------------------------
 
 void put(runs& r, const char* s, uint8_t tone)
 {
@@ -317,7 +305,6 @@ uint8_t status_tone(uint8_t icon)
     return helpful_status(icon & 0x1Fu) ? static_cast<uint8_t>(TONE_BUFF) : static_cast<uint8_t>(TONE_AILMENT);
 }
 
-// The colour of a status line's action name: the first status it lands (buff or ailment), else the line's own.
 uint8_t status_body_tone(const line& l, uint8_t fallback)
 {
     for (uint32_t k = 0; k < l.icon_count; ++k) {
@@ -396,7 +383,7 @@ bool same_word(const char* a, const char* b)
     return a[k] == b[k];
 }
 
-// status_words: the icons as words (the expanded view and tests), else left to the caller as sprites.
+// status_words: icons as words, else the caller draws them as sprites.
 void build(const line& l, runs& r, bool status_words)
 {
     r.n = 0;
@@ -412,7 +399,7 @@ void build(const line& l, runs& r, bool status_words)
             put_targets(r, l, " ");
         } else if (l.body[0] != '\0') {
             put(r, ": ", TONE_TEXT);
-            // 0.1.64 colours: a heal's action name in the healing colour; a foe's tell keeps the important one.
+            // A foe's tell keeps its important colour.
             put(r, l.body, l.cls == LK_HEAL && tone == TONE_TEXT ? static_cast<uint8_t>(TONE_HEAL) : tone);
             put_targets(r, l, " on ");
         } else {
@@ -450,15 +437,7 @@ void build(const line& l, runs& r, bool status_words)
         put(r, l.actor_name, l.actor_tone);
         put(r, " ", TONE_TEXT);
         put(r, l.body, tone);
-        // The reward first, then the loot: a line cut at the log's edge loses the loot first. The chain is not
-        // repeated here: our log header carries "Chain N . Lv X" for the whole fight (0.1.63: the per-kill chain
-        // repetition was noise).
-        if ((l.reward & REWARD_EXP) != 0 && (l.exp != 0 || l.lp != 0)) {
-            put_number(r, "  ", l.exp, tone);
-            put(r, " EXP ", tone);
-            put_number(r, "", l.lp, tone);
-            put(r, " LP", tone);
-        }
+        // No EXP/LP: the game's reward pop-up already shows them.
         if (l.extra[0] != '\0') {
             put(r, "  ", TONE_TEXT);
             put(r, l.extra, tone);
@@ -498,18 +477,27 @@ void build(const line& l, runs& r, bool status_words)
         }
         break;
     }
-    if (status_words && l.cls != LK_KO) {   // a KO line says it in words already
+    if (status_words && l.cls != LK_KO) {
         for (uint32_t k = 0; k < l.icon_count; ++k) {
             const uint8_t icon = l.icons[k];
             if ((icon & ICON_OFF) == 0 && same_word(STATUS_NAMES[icon & 0x1F], l.body)) {
                 continue;   // "Penelo: Protect on Fran", not "... Protect"
             }
             put(r, " ", TONE_TEXT);
-            // 0.1.64 colours: a landing buff blue, a landing ailment violet, a wear-off dim.
             put(r, STATUS_NAMES[icon & 0x1F], status_tone(icon));
             if ((icon & ICON_OFF) != 0) {
                 put(r, " off", TONE_DIM);
             }
+        }
+    }
+    if ((l.flags & LF_LOOT) != 0 && l.cls != LK_STEAL && l.cls != LK_ACTION) {
+        const bool poach = (l.flags & LF_POACH) != 0;
+        const bool got = l.extra[0] != '\0';
+        put(r, "  ", TONE_TEXT);
+        put(r, poach ? (got ? "poached" : "poach failed") : (got ? "stole" : "steal failed"), TONE_TEXT);
+        if (got) {
+            put(r, " ", TONE_TEXT);
+            put(r, l.extra, TONE_REWARD);
         }
     }
     r.tags = r.n;
@@ -524,9 +512,8 @@ int32_t advance(uint32_t chars)
     return corner::text_width(chars, LINE_SCALE);
 }
 
-}  // namespace
+}
 
-// ---- the ring -------------------------------------------------------------------------------------------------------------
 void ring_push(uint32_t msg, uint64_t key, uint64_t args_address, uint64_t now_ms)
 {
     const uint32_t seq = __atomic_add_fetch(&g_write, 1u, __ATOMIC_ACQ_REL);
@@ -552,7 +539,7 @@ uint32_t ring_drain(event* out, uint32_t cap, uint32_t* lost)
     uint32_t lost_now = 0;
     const uint32_t w = __atomic_load_n(&g_write, __ATOMIC_ACQUIRE);
     if (w - g_read > RING) {
-        lost_now += w - g_read - RING;   // lapped: those entries were overwritten before anyone read them
+        lost_now += w - g_read - RING;   // lapped: overwritten before anyone read them
         g_read = w - RING;
     }
     uint32_t n = 0;
@@ -561,10 +548,10 @@ uint32_t ring_drain(event* out, uint32_t cap, uint32_t* lost)
         event& e = g_ring[(seq - 1u) % RING];
         const uint32_t first = __atomic_load_n(&e.stamp, __ATOMIC_ACQUIRE);
         if (first == 2u * seq - 1u || first < 2u * seq - 1u) {
-            break;   // claimed, still being written (or not stamped yet): read it next time
+            break;   // claimed, still being written: read it next time
         }
         if (first > 2u * seq) {
-            ++lost_now;   // a later lap already took the slot
+            ++lost_now;   // a later lap took the slot
             ++g_read;
             continue;
         }
@@ -598,7 +585,6 @@ ring_view ring_stats()
     return v;
 }
 
-// ---- LG-01: copy, then the original (always) -------------------------------------------------------------------------------
 int32_t lg01(patch::ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -613,7 +599,6 @@ int32_t lg01(patch::ctx* c, uint32_t epoch)
     return patch::RUN_ORIGINAL;
 }
 
-// ---- the per-hit feed and the kill reward: copy, then the original (always) ------------------------------------------------
 uint64_t current_thread()
 {
     uint64_t id;
@@ -637,13 +622,13 @@ void ring_put(uint32_t msg, uint64_t key, const hook_payload& p, uint64_t now_ms
 
 namespace {
 
-// One fault-safe read of game memory (never address 0).
+// Never reads address 0.
 bool peek(uint64_t address, void* out, uint32_t n)
 {
     return address != 0 && copy_from_caller(out, reinterpret_cast<const void*>(address), n);
 }
 
-// The handle of an actor ([actor+8]); sets `bit` in *known when it was read.
+// [actor+8].
 uint32_t handle_of(uint64_t actor, uint8_t bit, uint8_t* known)
 {
     uint32_t h = 0;
@@ -654,7 +639,6 @@ uint32_t handle_of(uint64_t actor, uint8_t bit, uint8_t* known)
     return 0;
 }
 
-// The handler may act: the element is on and its row's bit is set (hooked and attached).
 bool hit_row_acts(uint32_t bit, int32_t row)
 {
     if (__atomic_load_n(&detail::g_enabled, __ATOMIC_ACQUIRE) != 0 &&
@@ -666,7 +650,6 @@ bool hit_row_acts(uint32_t bit, int32_t row)
     return false;
 }
 
-// The bracket this thread has open, or 0.
 uint32_t open_here(uint64_t self, uint64_t now)
 {
     const uint32_t serial = __atomic_load_n(&g_open, __ATOMIC_ACQUIRE);
@@ -677,9 +660,9 @@ uint32_t open_here(uint64_t self, uint64_t now)
     return now >= at && now - at <= BRACKET_MS ? serial : 0;
 }
 
-}  // namespace
+}
 
-// HR-01, the entry of 0x307300 (cx = action, rdx = caster actor, r8 = target actor): opens this thread's bracket.
+// Entry of 0x307300 (cx = action, rdx = caster actor, r8 = target actor).
 int32_t hr01(patch::ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -692,7 +675,7 @@ int32_t hr01(patch::ctx* c, uint32_t epoch)
     if (serial == 0) {
         serial = __atomic_add_fetch(&g_serial_next, 1u, __ATOMIC_ACQ_REL);
     }
-    // A bracket left open (its exit not seen) is replaced: its later numbers no longer match.
+    // A bracket whose exit was missed is replaced.
     __atomic_store_n(&g_open, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_open_thread, self, __ATOMIC_RELEASE);
     __atomic_store_n(&g_open_ms, now, __ATOMIC_RELEASE);
@@ -706,8 +689,7 @@ int32_t hr01(patch::ctx* c, uint32_t epoch)
     return patch::RUN_ORIGINAL;
 }
 
-// HR-02 at 0x307601 (rdi = caster actor, rbx = target actor, r15w = action, r14 = slot, r13 = action row, al = flags):
-// the outcome, with what WEAK needs (the row's element, the target's affinities, the caster's weapon).
+// 0x307601 (rdi = caster, rbx = target, r15w = action, r14 = slot, r13 = action row, al = flags).
 int32_t hr02(patch::ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -749,9 +731,7 @@ int32_t hr02(patch::ctx* c, uint32_t epoch)
     return patch::RUN_ORIGINAL;
 }
 
-// HR-03, the entry of the number pop-up 0x3283d0 (rcx = actor, edx = amount, r8b = heal, r9b = MP). Recorded only from
-// the thread whose bracket is open: the Forge's Lua-thread calls (and every number outside a hit) are counted, not
-// copied.
+// Entry of pop-up 0x3283d0 (rcx = actor, edx = amount, r8b = heal, r9b = MP); only the bracket's thread is copied.
 int32_t hr03(patch::ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -776,7 +756,7 @@ int32_t hr03(patch::ctx* c, uint32_t epoch)
     return patch::RUN_ORIGINAL;
 }
 
-// HR-05 at 0x307b91, the common exit: closes this thread's bracket.
+// 0x307b91, the common exit.
 int32_t hr05(patch::ctx* c, uint32_t epoch)
 {
     (void)c;
@@ -787,7 +767,7 @@ int32_t hr05(patch::ctx* c, uint32_t epoch)
     const uint64_t self = current_thread();
     const uint32_t serial = __atomic_load_n(&g_open, __ATOMIC_ACQUIRE);
     if (serial == 0 || __atomic_load_n(&g_open_thread, __ATOMIC_ACQUIRE) != self) {
-        return patch::RUN_ORIGINAL;   // nothing open here (the entry was missed, or another thread's)
+        return patch::RUN_ORIGINAL;   // entry missed, or another thread's
     }
     __atomic_store_n(&g_open, 0u, __ATOMIC_RELEASE);
     hook_payload p = {};
@@ -796,7 +776,7 @@ int32_t hr05(patch::ctx* c, uint32_t epoch)
     return patch::RUN_ORIGINAL;
 }
 
-// KR-01, the entry of the kill pop-up 0x28fb80 (ecx = victim handle, edx = EXP, r8d = LP): registers only.
+// Entry of kill pop-up 0x28fb80 (ecx = victim handle, edx = EXP, r8d = LP).
 int32_t kr01(patch::ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -812,7 +792,6 @@ int32_t kr01(patch::ctx* c, uint32_t epoch)
     return patch::RUN_ORIGINAL;
 }
 
-// ---- presentation ----------------------------------------------------------------------------------------------------------
 uint8_t time_alpha(const line& l, uint64_t now, uint64_t life)
 {
     static_assert(LINGER_MS == 2 * LIFE_MS, "an important line holds twice as long as an ordinary one");
@@ -859,46 +838,39 @@ uint64_t life_ms(const view& v)
 
 uint32_t select(const view& v, uint64_t now, uint8_t* index, uint8_t* alpha, uint32_t cap)
 {
+    // Compact holds the whole log for `life` after its last change, then fades it as one; a fully faded log restarts empty.
     const uint32_t count = v.line_count < HISTORY ? v.line_count : HISTORY;
     const bool expanded = (v.head.flags & VIEW_EXPANDED) != 0;
     const uint32_t want = expanded ? expanded_lines(v) : compact_lines(v);
     const uint64_t life = life_ms(v);
     uint8_t picked[EXPANDED_LINES];
     uint32_t n = 0;
-    // Newest first: lines that pass the filter (and, compact, have not faded out).
+    uint64_t last = 0;
+    uint64_t edge = 0;   // born time of the oldest line kept
     for (uint32_t k = count; k-- > 0 && n < want;) {
         const line& l = v.lines[k];
-        if (l.id == 0 || !passes(l, v.filter, v.filter_seat) || (!expanded && time_alpha(l, now, life) == 0)) {
+        if (l.id == 0 || !passes(l, v.filter, v.filter_seat)) {
             continue;
+        }
+        if (!expanded && edge != 0 && l.touched_ms + life + FADE_MS < edge) {
+            break;
+        }
+        if (l.touched_ms > last) {
+            last = l.touched_ms;
+        }
+        if (edge == 0 || l.born_ms < edge) {
+            edge = l.born_ms;
         }
         picked[n++] = static_cast<uint8_t>(k);
     }
+    uint8_t block = 0x80;
     if (!expanded) {
-        // Important lines linger: one still alive but pushed out takes the place of the oldest ordinary line shown.
-        uint32_t scan = n != 0 ? picked[n - 1] : count;
-        for (uint32_t k = scan; k-- > 0;) {
-            const line& l = v.lines[k];
-            if (l.id == 0 || (l.flags & LF_IMPORTANT) == 0 || !passes(l, v.filter, v.filter_seat) ||
-                time_alpha(l, now, life) == 0) {
-                continue;
-            }
-            int32_t replace = -1;
-            for (uint32_t j = n; j-- > 0;) {
-                if ((v.lines[picked[j]].flags & LF_IMPORTANT) == 0) {
-                    replace = static_cast<int32_t>(j);
-                    break;
-                }
-            }
-            if (replace < 0) {
-                break;   // every line shown is important
-            }
-            for (uint32_t j = static_cast<uint32_t>(replace); j + 1 < n; ++j) {
-                picked[j] = picked[j + 1];
-            }
-            picked[n - 1] = static_cast<uint8_t>(k);
+        const uint64_t age = now > last ? now - last : 0;
+        block = age <= life ? 0x80 : (age >= life + FADE_MS ? 0 : static_cast<uint8_t>((0x80u * (life + FADE_MS - age)) / FADE_MS));
+        if (block == 0) {
+            return 0;
         }
     }
-    // Oldest first (newest at the bottom).
     for (uint32_t a = 1; a < n; ++a) {
         for (uint32_t b = a; b > 0 && picked[b - 1] > picked[b]; --b) {
             const uint8_t t = picked[b - 1];
@@ -909,7 +881,7 @@ uint32_t select(const view& v, uint64_t now, uint8_t* index, uint8_t* alpha, uin
     uint32_t out = 0;
     for (uint32_t k = 0; k < n && out < cap; ++k) {
         const line& l = v.lines[picked[k]];
-        uint8_t a = expanded ? 0x80 : time_alpha(l, now, life);
+        uint8_t a = block;
         if (!expanded && (l.flags & LF_IMPORTANT) == 0) {
             const uint32_t from_newest = n - 1 - k;
             if (from_newest == 3) {
@@ -972,10 +944,7 @@ uint32_t line_text(const line& l, char* out, uint32_t cap)
 
 uint32_t compose(canvas& cv, const view& v, uint64_t now, int16_t dy)
 {
-    // The room left (the canvas already keeps the open menu windows' floor back: canvas::reserve), less what is
-    // still missing of MENU_RESERVE / TEXT_RESERVE on top of that floor, so the menus get more than their floor when
-    // room is plenty. The frame driver kept LOG_FLOOR / LOG_TEXT_FLOOR back from the passes before this one
-    // (log_floor_due), so room() holds at least the floor here.
+    // The driver kept LOG_FLOOR back, so room() holds at least the floor; the rest of MENU_RESERVE / TEXT_RESERVE goes to the menus.
     const uint32_t used0 = cv.view().count;
     const uint32_t room = cv.room();
     const uint32_t kept = cv.reserved_commands();
@@ -994,7 +963,7 @@ uint32_t compose(canvas& cv, const view& v, uint64_t now, int16_t dy)
     uint8_t alpha[EXPANDED_LINES];
     uint32_t n = select(v, now, index, alpha, EXPANDED_LINES);
     const uint32_t fit = layout::log_lines(dy, LINE_PITCH, LINES_DY, EXPANDED_LINES);
-    if (n > fit) {   // the boss gauge moved the header down: the oldest lines go, nothing shrinks
+    if (n > fit) {   // boss gauge moved the header down: oldest lines go
         const uint32_t drop = n - fit;
         for (uint32_t k = 0; k < fit; ++k) {
             index[k] = index[k + drop];
@@ -1032,7 +1001,7 @@ uint32_t compose(canvas& cv, const view& v, uint64_t now, int16_t dy)
     }
     const corner::box hb = corner::header_box(corner::RIGHT);
     const int16_t x0 = static_cast<int16_t>(hb.x);
-    // Newest first, so a short budget drops the oldest lines; each line keeps its row (newest at the bottom).
+    // Newest first, so a short budget drops the oldest lines.
     for (uint32_t k = n; k-- > 0;) {
         const line& l = v.lines[index[k]];
         const uint8_t a = alpha[k];
@@ -1046,7 +1015,7 @@ uint32_t compose(canvas& cv, const view& v, uint64_t now, int16_t dy)
         uint32_t cost = 1 + (expanded ? 1 : r.n) + icons;
         bool single = expanded;
         if (used + cost > budget || text_used + r.used + r.n > text_budget) {
-            single = true;   // the line in one colour, no icons
+            single = true;
             cost = 2;
             if (used + cost > budget || text_used + r.used + 1 > text_budget) {
                 bump(detail::g_counters.capped);
@@ -1060,7 +1029,7 @@ uint32_t compose(canvas& cv, const view& v, uint64_t now, int16_t dy)
         int32_t x = x0 + TEXT_DX;
         if (single) {
             if (!expanded) {
-                build(l, r, true);   // the icons as words, since no sprites follow
+                build(l, r, true);   // no sprites follow
             }
             const uint32_t fit = static_cast<uint32_t>((RIGHT_LIMIT - x) * 100 / (corner::ADVANCE_X100 * LINE_SCALE / 100));
             if (r.used > fit) {
@@ -1073,7 +1042,6 @@ uint32_t compose(canvas& cv, const view& v, uint64_t now, int16_t dy)
         }
         for (uint32_t j = 0; j <= r.n; ++j) {
             if (j == r.tags) {
-                // The status icons, between the text and the tags.
                 for (uint32_t i = 0; i < icons; ++i) {
                     if (x + ICON_W > RIGHT_LIMIT) {
                         break;
@@ -1122,7 +1090,6 @@ uint32_t compose(canvas& cv, const view& v, uint64_t now, int16_t dy)
     return cv.view().count - used0;
 }
 
-// ---- the pass and the native log switch ----------------------------------------------------------------------------------
 void draw(canvas& cv, const driver::pass_input& in)
 {
     if (__atomic_load_n(&detail::g_enabled, __ATOMIC_ACQUIRE) == 0) {
@@ -1158,7 +1125,6 @@ void note_native_hidden()
     bump(detail::g_counters.native_hidden);
 }
 
-// ---- publication -------------------------------------------------------------------------------------------------------
 bool latest(view& out)
 {
     const uint32_t first = __atomic_load_n(&detail::g_slot.seq, __ATOMIC_ACQUIRE);
@@ -1175,7 +1141,7 @@ namespace detail {
 
 void publish(const view& v_in)
 {
-    ILC_LOOPBACK_COPY_STATIC(view, FAM_LOG_VIEW, v_in, v);  // the seam (host tests: the loopback codec)
+    ILC_LOOPBACK_COPY_STATIC(view, FAM_LOG_VIEW, v_in, v);  // host tests: the loopback codec
     const uint32_t odd = (g_slot.seq + 1u) | 1u;
     __atomic_store_n(&g_slot.seq, odd, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
@@ -1199,14 +1165,13 @@ void withdraw()
     __atomic_add_fetch(&g_counters.withdrawn, 1, __ATOMIC_RELAXED);
 }
 
-}  // namespace detail
+}
 
 const counters* stats()
 {
     return &detail::g_counters;
 }
 
-// Host tests: the ring back to empty (the co-op thread side resets the rest).
 void ring_test_reset()
 {
     zero_bytes(g_ring, sizeof(g_ring));
@@ -1247,7 +1212,6 @@ int32_t hit_row_index(uint32_t bit)
 
 void set_hit_rows(uint8_t rows)
 {
-    // An amount needs the bracket; the bracket needs both of its ends.
     if ((rows & (HROW_BEGIN | HROW_END)) != (HROW_BEGIN | HROW_END)) {
         rows = static_cast<uint8_t>(rows & ~(HROW_BEGIN | HROW_END | HROW_NUMBER));
     }
@@ -1279,4 +1243,4 @@ uint64_t test_ring_write_address()
     return reinterpret_cast<uint64_t>(&g_write);
 }
 
-}  // namespace ilc::hud::battle_log
+}

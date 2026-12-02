@@ -1,10 +1,6 @@
-"""Licence-board help for the job stat trainings, written into the word table's help sub-table in place.
-
-The board shows a licence's effect through its augment: battle pack section 12 grants the augment, section 58 row
-+2 holds the augment's help reference (sub-table = ref >> 11, record = ref & 0x7FF), section 61 sub-table 10 holds the
-text. Each record is u16 flags, glyph bytes, a 00 terminator and padding. New texts reuse their record's existing
-slot, so no offset in the table moves.
-"""
+"""Licence-board help for the job stat trainings, written into the word table's help sub-table in place."""
+# Section 12 grants the augment; section 58 row +2 holds its help ref (sub-table = ref >> 11, record = ref & 0x7FF);
+# section 61 sub-table 10 holds the text (u16 flags, glyphs, 00, padding). New texts reuse their record's slot.
 import hashlib
 import struct
 

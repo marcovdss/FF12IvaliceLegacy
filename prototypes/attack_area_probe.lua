@@ -1,6 +1,5 @@
--- Read-only companion to the Attack area experiment: one line per hit of the basic Attack (action 150), naming the
--- caster's weapon category and whether the hit landed on the unit the caster had targeted or on a bystander caught by
--- the area. That's the evidence a later greatsword-only cleave would gate on. No writes, capped per load.
+-- Read-only probe: one line per basic Attack (action 150) hit, naming the weapon category and whether it hit the aimed unit
+-- or a bystander. Capped per load.
 local M = {}
 M.version = '0.1.0'
 

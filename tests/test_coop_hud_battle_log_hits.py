@@ -1,24 +1,3 @@
-"""Host tests for the battle log's per-hit feed, kill reward and chain (native/coop/src/hud/battle_log*). No game run,
-nothing deployed; the exe is only read (IVALICE_LEGACY_GAME, a copy).
-
-* rows: HR-01/02/03/05 and KR-01 are OPTIONAL RENDER detours with their verify-only gates (HR-V1..HR-V5, KR-V1), CH-V1
-  and CH-V2 are the chain read's own checks (INFO); every expected byte is the exe's, every signature has one hit; no
-  row covers the call at 0x30760a another mod rewrites; the facts the rows pin;
-* pinned exe: the flag nibble reaches HR-02 in eax untouched on both paths, the kill pop-up's arguments, the chain
-  reset's stores and the counter's display rule;
-* the handlers, called directly: copy-only (every saved register unchanged, RUN_ORIGINAL), what each copies, the
-  bracket on its own thread, the Forge-thread exclusion (a number from another thread, outside a bracket or from a stale
-  bracket is counted, never copied), declined when off;
-* the model: the outcome tags, tag-only lines, exact amounts (and the diff they absorb), the pending attribution of
-  the Forge's hits (the real attacker over the heuristic), pending hits nobody claimed, the kill line with EXP, LP and
-  the chain;
-* the pipeline: handlers -> ring -> assembler -> model -> view (attribution and merge with tags, an outcome without a
-  bracket, a bracket whose exit never came, the kill line);
-* the chain on the image twin: count and level from their globals, the display rule, off when a verify row or a value
-  is not what it should be;
-* unicorn on the hooked twin: each of the five windows with its handler attached runs exactly as stock (registers,
-  flags, memory) and leaves the expected event in the ring; HR-03 from another thread leaves nothing.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -315,7 +294,6 @@ class PinnedCodeTest(unittest.TestCase):
 
 # ---- the handlers, called directly ----------------------------------------------------------------------------------------
 class Mem:
-    """Actors, records, a hit slot and an action row in host memory (the game, as the handlers see it)."""
 
     def __init__(self):
         self.keep = []
@@ -560,8 +538,9 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(s.texts()[-1], 'Balthier attacks Hyena C  402', 'a change no number showed: the diff path')
         self.hit(FRAN, HYENA_C, FIRA, OUT_HIT, amounts=[-500], t=T0 + 1000)
         s.set(HYENA_C, hp=800).sample(T0 + 1020)          # 700: 500 shown, 200 more from elsewhere
-        self.assertEqual(s.texts(), ['Fran: Fira on Hyena C x2  880, 500  CRIT  WEAK',
-                                     'Balthier attacks Hyena C x2  402, 200'])
+        self.assertEqual(s.texts(), ['Fran: Fira on Hyena C  880  CRIT  WEAK', 'Balthier attacks Hyena C  402',
+                                     'Fran: Fira on Hyena C  500', 'Balthier attacks Hyena C  200'],
+                         'a second cast and a later attack get their own lines')
         self.hit(PENELO, FRAN, CURE, OUT_HIT, amounts=[348], t=T0 + 1100)
         s.set(FRAN, hp=1325).sample(T0 + 1120)            # Fran was at full: nothing to absorb from, no line
         self.assertEqual(s.texts()[-1], 'Penelo: Cure on Fran  +348')
@@ -613,16 +592,16 @@ class ModelTest(unittest.TestCase):
         s.msg(T0 + 200, 38, value=120)
         s.msg(T0 + 250, 36, item_name=b'Wolf Pelt', count=1)
         kills = [x for x in s.lines() if x.cls == LK_KILL]
-        self.assertEqual(len(kills), 1, 'the diff, the reward and the loot make one line')
-        self.assertEqual(tbl.text(self.d, kills[0]), 'Hyena A defeated  120 EXP 2 LP  120 gil, Wolf Pelt',
-                         'the chain lives in the log header now, not in the kill line (0.1.63 trim)')
+        self.assertEqual(len(kills), 1, 'the diff and the reward make one kill line')
+        self.assertEqual(tbl.text(self.d, kills[0]), 'Hyena A defeated', 'EXP and LP are left to the reward pop-up')
+        self.assertEqual(s.texts()[-2:], ['Obtained 120 gil', 'Obtained Wolf Pelt'], 'loot on its own lines')
         self.assertEqual((kills[0].exp, kills[0].lp, kills[0].chain, kills[0].chain_level, kills[0].reward),
                          (120, 2, 12, 1, 3))
         # The reward first, the message after: still one line.
         self.kill(HYENA_B, 80, 1, t=T0 + 5000)
         s.msg(T0 + 5100, 16, b=HYENA_B)
         kills = [x for x in s.lines() if x.cls == LK_KILL]
-        self.assertEqual([tbl.text(self.d, x) for x in kills][-1], 'Hyena B defeated  80 EXP 1 LP')
+        self.assertEqual([tbl.text(self.d, x) for x in kills][-1], 'Hyena B defeated')
         self.assertEqual(len(kills), 2)
         # No reward (the no-EXP mode), no chain known: the plain kill line.
         self.kill(HYENA_C, 0, 0, t=T0 + 9000)
@@ -746,7 +725,7 @@ class PipelineTest(unittest.TestCase):
         v = self.step()
         (line,) = self.lines(v)
         self.assertEqual((line.cls, line.actor, line.exp, line.lp, line.reward), (LK_KILL, HYENA_C, 120, 2, 1))
-        self.assertTrue(tbl.text(self.d, line).endswith('defeated  120 EXP 2 LP'))
+        self.assertTrue(tbl.text(self.d, line).endswith('defeated'))
 
 
 # ---- the chain on the image twin -----------------------------------------------------------------------------------------------
@@ -885,8 +864,6 @@ TID = 0x4D2
 @unittest.skipUnless(GAME and pe.unicorn is not None and pe.capstone is not None,
                      'requires IVALICE_LEGACY_GAME, unicorn and capstone')
 class HookWindowEmulationTest(unittest.TestCase):
-    """Each hook window in unicorn on the hooked twin, our handler attached and its gate open, against the original
-    bytes from the same random states: same continuation, registers, flags and memory (only our ring changes)."""
 
     TRIALS = 3
 

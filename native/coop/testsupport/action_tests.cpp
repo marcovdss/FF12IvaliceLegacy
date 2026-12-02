@@ -1,5 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: a scripted keyboard and the action/seat-command views of the
-// manual input service (exports of the test build, ilc-coop-test.dll).
+// Host tests only: a scripted keyboard and the manual input service's action and seat-command views.
 #include <string.h>
 
 #include "input/actions.h"
@@ -35,11 +34,11 @@ public:
 
 world_keys g_keys;
 
-}  // namespace
+}
 
 extern "C" {
 
-// on = 1: the manual service reads the scripted keyboard; 0: no keyboard. Resets keys, focus (on) and counters.
+// on = 1: the scripted keyboard; 0: none. Resets keys, focus and counters.
 void ILCT_KeyboardUse(uint32_t on)
 {
     g_keys.state = {};
@@ -67,7 +66,7 @@ void ILCT_Focus(uint32_t on)
     g_keys.has_focus = on;
 }
 
-// reads, focus queries, then the 256-bit set of keys asked since the last call (8 u32); the counters reset.
+// Reads, focus queries, then the 256-bit set of keys asked since the last call; the counters reset.
 void ILCT_KeyReads(uint32_t out[10])
 {
     out[0] = g_keys.reads;
@@ -111,13 +110,12 @@ uint32_t ILCT_ControlViewSize(void)
     return sizeof(control_view);
 }
 
-// The co-op on/off key's capture word the co-op switches read (input_service.h).
 uint32_t ILCT_KillCaptureWord(void)
 {
     return kill_capture_word();
 }
 
-// The binding a seat's table holds after the decide swap (for prompt tests): kind | code << 8.
+// After the decide swap: kind | code << 8.
 uint32_t ILCT_EffectiveBinding(uint32_t kind, uint32_t code, uint32_t action, uint32_t swap)
 {
     ilc_binding b;

@@ -1,14 +1,3 @@
-"""A small synthetic battle around the INSTALLED Proficiency runtime, for tests that replay real Forge hook calls.
-
-The runtime and the rule modules are loaded from the game folder (deployed_scripts.py); memory, events, the battle
-pack and the Forge helper/class tables are stubs. Nothing here touches a game or a save.
-
-`World(lua)` fills the Lua globals that the tests use:
-  R                    the runtime, registered, with a Legacy campaign loaded at Clan rank 12 and all three Writs owned
-  unit{...}            makes a battle unit keep (party member or foe) and registers it
-  F{...}               makes a Forge formula
-  hits, helpers, classes, LOG, works
-"""
 import deployed_scripts as D
 
 MODULES = ('proficiency', 'proficiency_runtime', 'hybrid_proficiency', 'mp_economy')
@@ -138,7 +127,6 @@ function reset() LOG.added, LOG.removed, LOG.mp, LOG.hp = {}, {}, {}, {} end
 
 
 def world(lua, rank=12, overrides=None, loader=None):
-    """`loader(name)` returns a module's text (default: the installed file); pass one to replay another copy."""
     read = loader or D.module
     sources = {f'scripts/IvaliceLegacy/{n}.lua': read(n) for n in MODULES}
     sources['scripts/IvaliceLegacy/clan_rank.lua'] = 'return {MARKS_FN=0, read=function() return {rank=12} end}'

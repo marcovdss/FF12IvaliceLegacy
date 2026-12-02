@@ -1,16 +1,5 @@
--- Ivalice Legacy co-op: what the Status rows say, and which of the three "not running" views applies.
---
--- Inputs: the Lua bridge's own status (is the module there, does it match) and the module's GET_STATUS answer (its state
--- and boot reason id). Output: {kind, text, detail, advice}. kind is one of
---   ok           the module is running (any of INERT, STARTING, ARMED, READY)
---   starting     the bridge is still looking for the module
---   missing      ivalice-legacy-coop.dll is not loaded
---   unsupported  wrong game build, a module of another version, or the module found the game's code changed
---   blocked      another co-op mod (Ivalice Together) is installed, so Legacy co-op stays off
---   disabled     the module is off at start (Advanced > Start co-op with the game) or its settings file is not usable
---   fault        the module is degraded or faulted (see the log), or the bridge cannot talk to it
--- The boot reason ids are the module's own (the schema's `reason` enum). Known names have a row in M.REASONS; any
--- other name is matched by keyword, so the view keeps working when a reason is added; an unknown id is shown by number.
+-- What the co-op Status rows say. Output: {kind, text, detail, advice}; kind is ok | starting | missing | unsupported |
+-- blocked | disabled | fault. Unknown boot reason names are matched by keyword, unknown ids shown by number.
 local M = {}
 
 M.STATE_TEXT = {
@@ -61,7 +50,7 @@ M.REASON_ADVICE = {
 M.SWITCH_TEXT = {RELEASING = 'Co-op switching off', OFF = 'Co-op off (kill switch)'}
 M.SWITCH_ADVICE = 'Co-op is off for everyone: the game plays as normal. Press the on/off key (F8 by default) or turn Co-op back On on this page to resume.'
 
--- SETTINGS_INVALID with reason_detail 3: the file is from a newer version. It is left alone on purpose (read-only).
+-- SETTINGS_INVALID with reason_detail 3: a newer version's file, left alone (read-only).
 M.NEWER_SCHEMA_TEXT = 'Off (settings file is from a newer version)'
 M.NEWER_SCHEMA_ADVICE = 'coop.json was written by a newer version of Legacy, so co-op stays off and the file is left untouched. Update Legacy, or delete coop.json to start from fresh settings.'
 
@@ -145,7 +134,6 @@ function M.classify(bridgeStatus, native, C)
           switch = switch, interactionsFailed = interactionsFailed}
 end
 
--- A view that replaces the settings pages with an explanation.
 function M.blocks_settings(kind)
   return kind == 'missing' or kind == 'unsupported' or kind == 'blocked' or kind == 'fault' or kind == 'starting'
 end

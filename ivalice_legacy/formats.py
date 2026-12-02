@@ -27,12 +27,9 @@ def ebp_section(raw, index):
 
 
 def shop_table(section):
-    """Shop data (battle_pack section 39): shops -> stock rows ('events') -> item lists.
-
-    Each table header is 6 magic bytes, u16 count, u32 offset. A stock row has a condition code, an offset
-    parameter, a u16 threshold and a pointer to its item list. The game selects the first row whose
-    condition holds and sells that row plus every later row; the last row is the unconditional baseline.
-    """
+    """Shop data (battle_pack section 39): shops -> stock rows ('events') -> item lists."""
+    # Table header: 6 magic bytes, u16 count, u32 offset. A row has a condition code, an offset parameter, a u16 threshold and
+    # an item-list pointer; the game sells the first row whose condition holds plus every later row.
     def header(pos, magic, stride):
         if section[pos:pos + 6] != magic:
             raise ValueError(f'bad shop table header at {pos:#x}')

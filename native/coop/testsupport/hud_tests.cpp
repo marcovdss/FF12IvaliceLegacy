@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the HUD canvas, its frame hook and the guard (ILCT_Hud*).
+// Host tests only: the HUD canvas, its frame hook and the guard.
 #include <windows.h>
 
 #include <string.h>
@@ -16,8 +16,7 @@ namespace {
 
 hud::canvas g_test_canvas;
 
-// Guard drills. Each keeps values in non-volatile registers across the call so a resumed fault that failed to
-// restore them would show.
+// Values live in non-volatile registers across the call, so a resumed fault that failed to restore them shows.
 volatile uint64_t g_guard_trace = 0;
 
 void guard_returns(void* arg)
@@ -38,8 +37,7 @@ void guard_writes_null(void* arg)
     asm volatile("movq $1, %%rax\n\tmovq %%rax, 16" : : : "rax", "memory");
 }
 
-// Clobbers every non-volatile register (as a game function that saved them would have done before faulting), then
-// faults: the guard must hand the caller back its own values.
+// Clobbers every non-volatile register, then faults: the guard must hand the caller back its own values.
 void guard_clobbers_then_faults(void* arg)
 {
     (void)arg;
@@ -66,18 +64,16 @@ void guard_nested(void* arg)
     *static_cast<int32_t*>(arg) = guard::call(guard_returns, nullptr);
 }
 
-// ---- the frame-hook bench: h0 + h0_after on host memory, the game's draw functions stood in for ---------------------
-// The world the hook reads lives in one large committed region (the game's heaps are large regions, and VirtualQuery
-// walks the whole region), the image facts in an image-sized region: the cost per frame is the module's own work
-// (gate, ring sample, ancestors, context, compose, replay loop, atlas checks) plus trivial stand-in calls.
-float g_bench_matrix[16];        // the matrix the last stand-in text draw was handed (its context's first 64 bytes)
+// Frame-hook bench: the world lives in one large committed region (VirtualQuery walks the whole region), so the cost
+// per frame is the module's own work plus trivial stand-in draws.
+float g_bench_matrix[16];        // the last stand-in text draw's context matrix
 struct bench_counts {
     uint64_t texts, params, begins, sprites, ends, bars, lookups;
-    uint64_t sprites_on_entry;   // sprites drawn with the texture entry the registry names now
+    uint64_t sprites_on_entry;   // sprites drawn with the entry the registry names now
 };
 bench_counts g_bench = {};
-uint64_t g_bench_entry = 0;      // what the texture lookup answers (the registry's current entry)
-uint64_t g_bench_arena = 0;      // the ring cursors; 0 = the stand-ins add nothing to the ring
+uint64_t g_bench_entry = 0;      // the registry's current entry
+uint64_t g_bench_arena = 0;      // 0 = the stand-ins add nothing to the ring
 uint64_t g_bench_cursor = 0x100000;  // NOTADDR: the ring cursor carried from one bench to the next (no false traffic)
 
 void bench_text_draw(void* context, int32_t, int32_t, void*)
@@ -114,8 +110,8 @@ void bench_bar(void*, int32_t, int32_t, int32_t, int32_t, const uint32_t*)
     ++g_bench.bars;
     bench_ring(3 * (hud::facts::ARENA_BATCH_BYTES + 4 * hud::facts::ARENA_VERTEX_BYTES));
 }
-uint64_t g_bench_clip_lifts = 0;     // scissor calls with the clip bit clear (lift)
-uint64_t g_bench_clip_last = 0;      // the context of the last scissor call
+uint64_t g_bench_clip_lifts = 0;     // scissor calls with the clip bit clear
+uint64_t g_bench_clip_last = 0;
 void bench_scissor(void* context)
 {
     uint32_t flags = 0;
@@ -131,7 +127,7 @@ uint64_t bench_texture(const char*)
     return g_bench_entry;
 }
 
-// The HUD root space of the bench (a scale and an offset, as a screen mapping would be).
+// A scale and an offset, as a screen mapping would be.
 const float BENCH_ROOT_SPACE[16] = {0.5f, 0, 0, 0, 0, 0.5f, 0, 0, 0, 0, 1, 0, 40.0f, 30.0f, 0, 1};
 
 const hud::test_natives BENCH_NATIVES = {
@@ -146,39 +142,35 @@ void put(uint64_t address, T value)
     memcpy(reinterpret_cast<void*>(address), &value, sizeof(T));
 }
 
-}  // namespace
+}
 
 extern "C" {
 
 struct ilct_bench_result {
-    uint64_t frames;           // timed frames
-    uint64_t qpc_ticks;        // QueryPerformanceCounter ticks over the timed frames (h0 + h0_after calls only)
+    uint64_t frames;
+    uint64_t qpc_ticks;        // h0 + h0_after only
     uint64_t qpc_frequency;
-    uint64_t queries;          // VirtualQuery calls of the probe over the timed frames
-    uint64_t atlas_lookups;    // texture lookups by name over the timed frames
-    uint64_t texts, sprites, bars, begins;   // stand-in draw calls over the timed frames
-    uint64_t drawn;            // frames replayed to the end over the timed frames
-    uint64_t hook_ticks_total; // the hook's own rdtsc sum over the timed frames (the counter)
+    uint64_t queries;
+    uint64_t atlas_lookups;
+    uint64_t texts, sprites, bars, begins;
+    uint64_t drawn;            // replayed to the end
+    uint64_t hook_ticks_total; // the hook's own rdtsc sum
     uint64_t hook_calls;
-    uint64_t heap_bytes;       // the region the world lives in
-    uint64_t sprites_on_entry; // sprites drawn with the entry the registry named at that moment
-    uint64_t zero_output;      // the hook's zero-output count over the timed frames
-    uint64_t declined_matrix;  // frames refused for want of a usable matrix over the timed frames
-    uint64_t child_space;      // frames drawn in the root's child space over the timed frames
-    float matrix[16];          // the matrix the last stand-in text draw was handed
-    uint64_t clip_lifts;       // scissor lifts over the timed frames
-    uint64_t clip_last;        // the context of the last scissor call (the clip set back)
-    uint64_t manager_context;  // the context handed to the log draw (what the clip must be set back to)
+    uint64_t heap_bytes;
+    uint64_t sprites_on_entry;
+    uint64_t zero_output;
+    uint64_t declined_matrix;  // refused for want of a usable matrix
+    uint64_t child_space;      // drawn in the root's child space
+    float matrix[16];
+    uint64_t clip_lifts;
+    uint64_t clip_last;        // the clip set back
+    uint64_t manager_context;  // what the clip must be set back to
 };
 
-// Runs `warm` untimed then `frames` timed hook calls on the published snapshot and views (the caller sets them up,
-// with the fixed clock). legacy = 1: the 0.1.53 behaviour (every game read probed with a VirtualQuery, the atlas cache
-// dropped before every frame). `restore_base` is the image base the HUD gets back afterwards. 0 = ran.
-// flags: BENCH_REPLACE_AT(n) (bits 0..15, timed frame 1..) = before that frame the registry starts naming another
-// entry for every atlas (a copy of the picture elsewhere) while the old entry stays intact and valid, as when the game
-// re-registers its HUD textures: every sprite from then on must be drawn with the new entry. BENCH_RING (bit 16) = the
-// stand-in batch and bar draws add to the ring like the game's (else they add nothing: zero output). BENCH_NO_ROOT_SPACE
-// (bit 17) = the root's child space is all zero too (no usable matrix anywhere).
+// `warm` untimed then `frames` timed hook calls. legacy = 1: the uncached path. 0 = ran.
+// BENCH_REPLACE_AT(n), bits 0..15: before timed frame n the registry names a new entry for every atlas while the old one
+// stays valid; every later sprite must use the new entry. BENCH_RING (bit 16): stand-ins add to the ring.
+// BENCH_NO_ROOT_SPACE (bit 17): no usable matrix anywhere.
 int32_t ILCT_HudBench(uint32_t epoch, uint32_t warm, uint32_t frames, uint32_t heap_mib, int32_t legacy,
                       uint64_t restore_base, uint32_t flags, ilct_bench_result* out)
 {
@@ -197,7 +189,7 @@ int32_t ILCT_HudBench(uint32_t epoch, uint32_t warm, uint32_t frames, uint32_t h
     const uint64_t h = reinterpret_cast<uint64_t>(heap);
     const uint64_t base = reinterpret_cast<uint64_t>(image);
     const auto img = [base](uint64_t va) { return base + (va - hud::facts::PINNED_BASE); };
-    // the log manager -> its background window -> the root, each with a draw context (alpha and colour 1.0)
+    // Log manager -> background window -> root, each with a draw context.
     const uint64_t mgr = h + 0x10000, bg = h + 0x20000, root = h + 0x21000;
     const uint64_t ctx = h + 0x30000, ctx_bg = h + 0x30200, ctx_root = h + 0x30400;
     const uint64_t contexts[] = {ctx, ctx_bg, ctx_root};
@@ -210,7 +202,7 @@ int32_t ILCT_HudBench(uint32_t epoch, uint32_t warm, uint32_t frames, uint32_t h
             memcpy(reinterpret_cast<void*>(c), identity, sizeof(identity));   // children: a live matrix
         }
     }
-    // the root: its own context's matrix all zero (as 0x2d8c00 leaves it), the root space in its child space
+    // The root's own matrix all zero, as 0x2d8c00 leaves it; the root space in its child space.
     if ((flags & 0x20000u) == 0) {
         memcpy(reinterpret_cast<void*>(ctx_root + hud::facts::CONTEXT_CHILD_SPACE), BENCH_ROOT_SPACE,
                sizeof(BENCH_ROOT_SPACE));
@@ -220,12 +212,11 @@ int32_t ILCT_HudBench(uint32_t epoch, uint32_t warm, uint32_t frames, uint32_t h
     put<uint64_t>(bg + hud::facts::WINDOW_CONTEXT, ctx_bg);
     put<uint64_t>(bg + hud::facts::WINDOW_PARENT, root);
     put<uint64_t>(root + hud::facts::WINDOW_CONTEXT, ctx_root);
-    // the render ring's cursors
     const uint64_t arena = h + 0x40000;
     put<uint64_t>(arena + hud::facts::ARENA_START, 0x100000);
     put<uint64_t>(arena + hud::facts::ARENA_CURSOR, g_bench_cursor);
     put<uint64_t>(arena + hud::facts::ARENA_END, 0x100000 + hud::facts::ARENA_CAPACITY);
-    // one texture entry for every atlas: a picture whose eXt block resolves every page/sheet/cell to a 16x16 frame
+    // One texture entry for every atlas; its eXt block resolves every cell to a 16x16 frame.
     const uint64_t entry = h + 0x50000, picture = h + 0x51000, ext = picture + hud::facts::PICTURE_USER;
     constexpr uint32_t EXT_BYTES = 0x4000, FRAMES_AT = 0x400, CLUT_AT = 0x100;
     put<uint64_t>(entry + hud::facts::TEXTURE_PICTURE, picture);
@@ -239,7 +230,6 @@ int32_t ILCT_HudBench(uint32_t epoch, uint32_t warm, uint32_t frames, uint32_t h
     g_bench_entry = entry;
     g_bench_arena = (flags & 0x10000u) != 0 ? arena : 0;
     const uint32_t replace_at = flags & 0xFFFFu;
-    // the image facts
     put<uint32_t>(img(hud::snapfacts::RENDER_FLAGS), hud::snapfacts::RENDER_UI);
     put<uint64_t>(img(hud::facts::RENDER_ARENA), arena);
     put<uint32_t>(img(hud::facts::UI_READY), 1);
@@ -247,11 +237,11 @@ int32_t ILCT_HudBench(uint32_t epoch, uint32_t warm, uint32_t frames, uint32_t h
     hud::test_set_image_base(static_cast<uintptr_t>(base));
     hud::test_set_natives(&BENCH_NATIVES);
     const bool layer_was = hud::driver::layer_enabled();
-    hud::driver::set_layer_enabled((flags & 0x40000u) == 0);   // BENCH_LAYER_OFF (bit 18): the 0.1.57 default
+    hud::driver::set_layer_enabled((flags & 0x40000u) == 0);   // BENCH_LAYER_OFF (bit 18)
     test_set_hot_reads(legacy == 0);
     const auto frame = [&]() {
         if (legacy != 0) {
-            hud::test_forget_atlases();  // 0.1.53: the cache was reset at the start of every replay
+            hud::test_forget_atlases();  // uncached path: reset before every replay
         }
         patch::ctx c;
         memset(&c, 0, sizeof(c));
@@ -289,7 +279,7 @@ int32_t ILCT_HudBench(uint32_t epoch, uint32_t warm, uint32_t frames, uint32_t h
     const bench_counts calls = g_bench;
     const uint64_t lifts = g_bench_clip_lifts;
     const uint64_t queries = probe_stats().queries - probes.queries;
-    frame();  // publishes the last timed call's cost (the hook's own sum)
+    frame();  // publishes the last timed call's cost
     const hud::counters after = *hud::stats();
     out->frames = frames;
     out->qpc_ticks = static_cast<uint64_t>(t1.QuadPart - t0.QuadPart);
@@ -325,7 +315,6 @@ int32_t ILCT_HudBench(uint32_t epoch, uint32_t warm, uint32_t frames, uint32_t h
     return 0;
 }
 
-// ---- the probe's hot-path reads ------------------------------------------------------------------------------------
 int32_t ILCT_ProbeReadGame(void* dst, uint64_t src, uint64_t n) { return read_game(dst, reinterpret_cast<const void*>(src), n) ? 1 : 0; }
 int32_t ILCT_ProbeLoadGame(void* dst, uint64_t src, uint64_t width)
 {
@@ -447,8 +436,8 @@ void ILCT_HudGuardFault(guard::fault_view* out) { *out = guard::last_fault(); }
 
 uint64_t ILCT_HudGuardTrace(void) { return g_guard_trace; }
 
-// mode 0 returns, 1 reads address 8, 2 writes address 16, 3 clobbers the non-volatile registers then faults,
-// 4 nests a second guarded call (it must be refused BUSY: the result goes to *nested).
+// 0 returns, 1 reads address 8, 2 writes address 16, 3 clobbers non-volatile registers then faults, 4 nests a second
+// guarded call (must be refused BUSY; result in *nested).
 int32_t ILCT_HudGuardCall(uint32_t mode, uint64_t arg, int32_t* nested)
 {
     switch (mode) {
@@ -461,14 +450,12 @@ int32_t ILCT_HudGuardCall(uint32_t mode, uint64_t arg, int32_t* nested)
     }
 }
 
-// Calls mode 3 with known values in every non-volatile register and reports which came back changed (bit per
-// register: rbx, rbp, rsi, rdi, r12..r15, xmm6, xmm15). 0 = all restored. *result receives the guard's result.
+// Bit per register that came back changed: rbx, rbp, rsi, rdi, r12..r15, xmm6, xmm15. 0 = all restored.
 uint32_t ILCT_HudGuardPreserves(int32_t* result);
 
 }  // extern "C"
 
-// ilct_guard_preserves(result = RCX) -> EAX mask (see ILCT_HudGuardPreserves). Entry RSP = 8 mod 16; eight pushes
-// and 0x58 bytes put the call at RSP = 0 mod 16. Saves and restores its caller's non-volatile registers itself.
+// result = RCX -> EAX mask. Entry RSP = 8 mod 16; eight pushes and 0x58 bytes align the call to 16.
 asm(".text\n"
     ".p2align 4\n"
     ".globl ILCT_HudGuardPreserves\n"

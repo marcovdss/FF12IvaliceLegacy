@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: target candidates and the target cursor (see targets.h).
 #include "targets/targets.h"
 
 #include <math.h>
@@ -20,7 +19,7 @@ bool attackable(uint8_t type) { return type == facts::UNIT_FOE || type == facts:
 
 bool finite(float v) { return v == v && v < 1.0e30f && v > -1.0e30f; }
 
-// A world actor the picker may offer at all (before range): live, visible, targetable, alive, with a handle.
+// Live, visible, targetable, alive, with a handle; range is checked later.
 bool eligible(const actor_snapshot& a)
 {
     return a.handle != 0 && a.actor != 0 && (a.flags & SNAP_ACTIVE) && !(a.flags & SNAP_HIDDEN) &&
@@ -35,8 +34,7 @@ double ground_distance(float ax, float az, float bx, float bz)
     return sqrt(dx * dx + dz * dz);
 }
 
-// The suffix of one eligible foe among all eligible actors: the game's own copy number when it has one, else its
-// position among the actors that share its name (only when there are several).
+// The game's own copy number when it has one, else its position among actors sharing its name (only when several).
 void suffix_of(const picker_input& in, uint32_t k, uint8_t* letter, uint16_t* number)
 {
     const actor_snapshot& a = in.actors[k];
@@ -104,7 +102,7 @@ struct list_builder {
     }
 };
 
-// World actors of one group, nearest first (stable: equal distances keep scan order).
+// Nearest first; equal distances keep scan order.
 void add_world(const picker_input& in, list_builder& b, bool foes)
 {
     uint16_t order[ACTOR_CAP];
@@ -145,13 +143,12 @@ void add_world(const picker_input& in, list_builder& b, bool foes)
     }
 }
 
-}  // namespace
+}
 
 uint32_t remedy_mask(uint32_t action)
 {
-    // Status bits: 1 Stone, 2 Petrify, 3 Stop, 4 Sleep, 5 Confuse, 7 Blind, 8 Poison, 9 Silence, 10 Toad,
-    // 11 Oil, 13 Disable, 14 Immobilize, 15 Slow, 16 Disease. Action ids are the game's (items use the action they
-    // name; Legacy keeps these rows).
+    // Status bits: 1 Stone, 2 Petrify, 3 Stop, 4 Sleep, 5 Confuse, 7 Blind, 8 Poison, 9 Silence, 10 Toad, 11 Oil,
+    // 13 Disable, 14 Immobilize, 15 Slow, 16 Disease. Items use the action they name.
     struct remedy {
         uint16_t action;
         uint32_t mask;
@@ -255,8 +252,7 @@ void build_candidates(const picker_input& in, const action_rules& act, candidate
         c->member = m;
         b.selectable(c);
     }
-    // Groups the action does not offer keep their candidates (the presentation may show them) but are never
-    // selectable through the model, which cycles only the action's own groups.
+    // Groups the action does not offer keep their candidates but the model never cycles to them.
     (void)act.groups;
 }
 
@@ -319,7 +315,7 @@ void remember(target_cursor* cur, const candidate* c)
     cur->member = c->member;
 }
 
-}  // namespace
+}
 
 int32_t sync(menu::menu_model* m, target_cursor* cur, const candidate_list& l)
 {
@@ -329,7 +325,7 @@ int32_t sync(menu::menu_model* m, target_cursor* cur, const candidate_list& l)
     }
     const uint8_t available = static_cast<uint8_t>(available_groups(l) & m->pending.groups);
     if (m->target_group >= TG_COUNT || !(available & (1u << m->target_group))) {
-        // The current group has nothing selectable: move to the next one that has (the action's own order).
+        // Move to the next group with candidates, in the action's order.
         if (available != 0) {
             menu::model_cycle_group(m, 1, available);
         }
@@ -408,4 +404,4 @@ void note_selection(const menu::menu_model& m, target_cursor* cur, const candida
     cur->fresh = 0;
 }
 
-}  // namespace ilc::targets
+}

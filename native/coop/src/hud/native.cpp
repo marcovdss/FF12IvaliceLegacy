@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the native HUD changes and who makes them (see native.h).
 #include "hud/native.h"
 
 #include <string.h>
@@ -21,7 +20,7 @@ volatile uint32_t g_wanted_seen = 0;
 volatile int32_t g_force_live = -1;
 volatile int32_t g_last_job = 0;
 
-// co-op thread only
+// Co-op thread only.
 bool g_in_flight = false;
 uint32_t g_ticket = 0;
 uint64_t g_pushed_ms = 0;
@@ -57,8 +56,7 @@ int32_t run_job(uint64_t now_ms)
 int32_t op_native(const gtq::job& j)
 {
     (void)j;
-    // The drain has checked RENDER, the epoch, the generation and the world; the element switch may have changed
-    // since the push.
+    // The element switch may have changed since the push.
     if (__atomic_load_n(&g_enabled, __ATOMIC_ACQUIRE) == 0) {
         return gtq::RESULT_DONE;
     }
@@ -71,7 +69,7 @@ void forget_flight()
     g_ticket = 0;
 }
 
-}  // namespace
+}
 
 bool attach()
 {
@@ -99,8 +97,7 @@ uint32_t parts()
 
 bool wanted()
 {
-    // The reduced party list and circles off make room for, and stand in for, pieces of the co-op layer: with the layer
-    // off (0.1.57 interim) the native list and circles stay stock (a held change is given back).
+    // With the replay layer off these stay stock and a held change is given back.
     return __atomic_load_n(&g_enabled, __ATOMIC_ACQUIRE) != 0 && parts() != 0 && render_live() &&
            driver::layer_enabled();
 }
@@ -227,4 +224,4 @@ int32_t test_run_job(uint64_t now_ms)
     return run_job(now_ms);
 }
 
-}  // namespace ilc::hud::native
+}

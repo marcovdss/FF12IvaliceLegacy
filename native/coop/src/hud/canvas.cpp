@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the HUD canvas builder, its publication and the Diagnostics test draw (see canvas.h).
 #include "hud/canvas.h"
 
 #include "hud/hud_internal.h"
@@ -11,13 +10,13 @@ namespace detail {
 frame_slot g_slot = {};
 volatile uint32_t g_test_draw = 0;  // co-op thread writes, game thread reads
 
-}  // namespace detail
+}
 
 namespace {
 
 using detail::copy_bytes;
 
-// The st2e banks' single-byte character table (game fact): ASCII -> code.
+// st2e single-byte character table: ASCII -> code.
 constexpr uint8_t QUESTION = 154;  // '?'
 
 uint8_t code_of(char ch)
@@ -57,7 +56,7 @@ const char* const ATLAS_NAMES[ATLAS_COUNT] = {"battle_4_c", "partytop_4_c", "par
                                               "icons_c",    "cursol_4_p",   "bt_win_0_c",   "buttonicon",
                                               "targetline_p"};
 
-// Seat colours of the test draw (ilc_colour order), 0x80 = full: our own RGB choice, halved to the PS2 scale.
+// ilc_colour order, halved to the PS2 scale where 0x80 = full.
 constexpr rgba scaled(uint8_t r, uint8_t g, uint8_t b)
 {
     return {static_cast<uint8_t>((r + 1) / 2), static_cast<uint8_t>((g + 1) / 2), static_cast<uint8_t>((b + 1) / 2),
@@ -75,7 +74,7 @@ const rgba SEAT_RGB[ILC_ENUM_COUNT(ILC_COLOURS)] = {
 
 uint8_t g_seat_colour[ILC_SEATS] = {ILC_COLOUR_GOLD, ILC_COLOUR_SAPPHIRE, ILC_COLOUR_EMERALD, ILC_COLOUR_AMETHYST};
 uint64_t g_last_build = 0;
-uint32_t g_published = 0;  // the producer has a frame out
+uint32_t g_published = 0;
 uint64_t g_generation = 0;
 canvas g_canvas;
 
@@ -84,7 +83,7 @@ void bump(volatile uint64_t& c)
     __atomic_add_fetch(&c, 1, __ATOMIC_RELAXED);
 }
 
-}  // namespace
+}
 
 const char* atlas_name(uint32_t atlas)
 {
@@ -116,7 +115,6 @@ int32_t encode(const char* ascii, char* out, uint32_t cap, uint32_t* substituted
     return static_cast<int32_t>(n);
 }
 
-// ---- builder ---------------------------------------------------------------------------------------------------
 void canvas::begin(uint32_t epoch, uint64_t now_ms)
 {
     f_.head.epoch = epoch;
@@ -201,7 +199,6 @@ bool canvas::bar(int16_t x, int16_t y, uint16_t w, uint16_t h, rgba colour)
     return true;
 }
 
-// ---- publication -----------------------------------------------------------------------------------------------
 void publish(const frame& f)
 {
     detail::frame_slot& s = detail::g_slot;
@@ -241,7 +238,7 @@ bool latest(frame& out)
 uint64_t ring_estimate(const frame& f)
 {
     uint64_t bytes = 0;
-    uint32_t run = 0;  // sprites in the open batch
+    uint32_t run = 0;
     const uint64_t vertex4 = 4ull * facts::ARENA_VERTEX_BYTES;
     for (uint32_t k = 0; k < f.count && k < MAX_COMMANDS; ++k) {
         const cmd& c = f.cmds[k];
@@ -262,11 +259,9 @@ uint64_t ring_estimate(const frame& f)
     return bytes;
 }
 
-// ---- co-op thread: settings and the test draw ----------------------------------------------------------------------
 void configure_from_settings(const ilc_settings& s)
 {
-    // Generation 0 is the native defaults record: the test draw stays off until the player's settings say otherwise.
-    // The old canvas test draw stays off: hud_test_draw now shows our own overlay's test card (overlay.h).
+    // The canvas test draw stays off: hud_test_draw shows the overlay's test card.
     const bool on = false;
     for (uint32_t k = 0; k < ILC_SEATS; ++k) {
         const uint8_t c = s.seats[k].colour;
@@ -282,8 +277,7 @@ bool test_draw_on()
 
 namespace {
 
-// The test draw: one string per seat in its colour (the four lines of a full couch frame), the Protect status icon
-// (partytop_4_c 3.0 cell 18) and a thin bar in P2's colour. Top centre, clear of the native windows.
+// One string per seat in its colour, the Protect icon (partytop_4_c 3.0 cell 18) and a thin bar.
 void build_test_frame(canvas& cv, uint32_t epoch, uint64_t now_ms)
 {
     static const char* const LINES[ILC_SEATS] = {"P1  Co-op canvas test", "P2  Native text, seat colour",
@@ -296,7 +290,7 @@ void build_test_frame(canvas& cv, uint32_t epoch, uint64_t now_ms)
     cv.bar(760, 320, 400, 12, SEAT_RGB[g_seat_colour[1]]);
 }
 
-}  // namespace
+}
 
 void step(uint64_t now_ms)
 {
@@ -335,4 +329,4 @@ void test_set_test_draw(bool on)
     __atomic_store_n(&detail::g_test_draw, on ? 1u : 0u, __ATOMIC_RELEASE);
 }
 
-}  // namespace ilc::hud
+}

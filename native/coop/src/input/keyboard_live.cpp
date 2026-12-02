@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the live keyboard and mouse reader (see keyboard.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -28,11 +27,11 @@ public:
 
 constinit live_keys g_live_keys;
 
-}  // namespace
+}
 
 keyboard_api* live_keyboard()
 {
     return &g_live_keys;
 }
 
-}  // namespace ilc::input
+}

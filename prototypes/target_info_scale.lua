@@ -1,14 +1,9 @@
--- Ivalice Legacy: smaller native TARGET INFO window.
---
--- The window object lives at [[0x209BE80] + 0x9FD0] (UI manager -> HUD window -> target info),
--- non-null only while the window is open. Its layout group (+0x58) belongs to a loaded menu
--- resource pack: 0x14-byte group records (count, index<<2, flags, x, y, w, h, u32, entries),
--- each followed by variable-length entries (len, type, ...; rect at +4). Type 1 entries embed
--- another group of the same pack by index (u32 at +0x0C); type 5 is text (font scale byte at
+-- Smaller native TARGET INFO window.
+-- The window object lives at [[0x209BE80] + 0x9FD0], non-null only while open. Its layout group (+0x58) belongs to a menu
+-- resource pack: 0x14-byte group records (count, index<<2, flags, x, y, w, h, u32, entries), each followed by entries
+-- (len, type, ...; rect at +4). Type 1 embeds another group by index (u32 at +0x0C); type 5 is text (font scale byte at
 -- +0x10); type 7 is a gauge (inner sizes at +0x20/+0x22 and +0x34/+0x36, offsets at +0x28/+0x2A).
---
--- The layout is scaled once per session, only when the root group still has its vanilla
--- signature, so it can never be applied twice or to unrelated data.
+-- Scaled once per session, only while the root group keeps its vanilla signature.
 
 local M = {}
 

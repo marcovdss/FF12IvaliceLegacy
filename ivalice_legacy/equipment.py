@@ -1,12 +1,6 @@
-"""Source-pinned field edits to the equipment table (battle_pack section 13).
-
-Section 13 is an ST2E table: u32 row count at +4, u16 row size at +8, u32 first-row offset at +12, and at +24
-the start of the 24-byte attribute blocks (stat bonuses, granted/immune statuses, element affinities) that rows
-address by byte offset. Every edit states the value it expects to find; a different game version, another mod's
-data or a typo is rejected instead of patched. Attribute blocks can be shared by several items, so a block edit
-must name every item that uses it. `appendAttributeBlocks` adds empty blocks after the last one for items that need
-their own effects; the game finds blocks by offset, so the table may grow.
-"""
+"""Source-pinned field edits to the equipment table (battle_pack section 13)."""
+# ST2E: u32 row count at +4, u16 row size at +8, u32 first-row offset at +12; 24-byte attribute blocks from +24 that rows
+# address by byte offset. Blocks can be shared, so a block edit must name every item that uses it.
 import hashlib
 import struct
 
@@ -97,8 +91,7 @@ def equipment(read, patch):
     if sha256(original) != patch['sourceSectionSha256']:
         raise ValueError(f"{patch['file']} section {patch['section']} differs from the supported game version")
     count, size, entry, attributes = layout(original)
-    # New attribute blocks go after the last one, before the zero padding that keeps the table 8-byte aligned. Every
-    # native block is in use (some only by Esper and guest gear), so an item that needs its own effects gets a new one.
+    # Appended blocks go before the zero padding that keeps the table 8-byte aligned; every native block is in use.
     blocks_end = attributes + (len(original) - attributes) // 24 * 24
     append = patch.get('appendAttributeBlocks', 0)
     if type(append) is not int or append < 0:
@@ -131,8 +124,7 @@ def equipment(read, patch):
         spec = fields_for(category)
         for field, change in item['set'].items():
             if field == 'attributeBlock':
-                # Move the item to another attribute block (normally an appended one), so it gains effects without
-                # changing the block it shared with other items.
+                # Move the item to another attribute block so it gains effects without changing the block it shared.
                 if (not isinstance(change, list) or len(change) != 2 or any(type(v) is not int or v < 0 for v in change)
                         or attributes + 24 * change[1] + 24 > len(original)):
                     raise ValueError(f'{what} attributeBlock: expected [current, new] block indexes')
@@ -148,8 +140,7 @@ def equipment(read, patch):
                 out[at + CATEGORY_AT] = CATEGORIES.index(change[1])
                 changed.add(at + CATEGORY_AT)
             elif field in ('hitsFlying', 'licenseFree'):
-                # Flag bits of row +7. A shield carries the flying bit too (native guest shields), though only the
-                # weapon slot's bit is ever read in battle.
+                # Flag bits of row +7. Shields carry the flying bit too, though only the weapon slot's bit is read in battle.
                 bit = HITS_FLYING if field == 'hitsFlying' else LICENSE_FREE
                 if (field == 'hitsFlying' and category > 18) or [type(v) for v in change] != [bool, bool]:
                     raise ValueError(f'{what} {field}: [before, after] booleans' + (', weapons and shields only'

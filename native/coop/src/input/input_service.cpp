@@ -1,13 +1,5 @@
-// Ivalice Legacy co-op module: input service lifecycle and publication.
-//
-// One writer at a time: the live service thread, or a host test in manual mode. The writer owns the core and
-// publishes a whole snapshot after each tick under a sequence lock (odd while writing). Readers copy and retry
-// if the sequence moved; they never block the writer and the writer never waits for them.
-//
-// A tick: settings -> queued seat commands -> the configuration the core resolves with (settings plus park
-// overrides and Player 1's provisional pad) -> devices (core_step) -> keyboard -> pairing/capture -> actions ->
-// publish. Seat commands and their outcomes cross threads through two small queues under one SRW lock that is
-// held for a copy only; the bridge pulls the outcomes, so the service thread never touches the bridge lock.
+// One writer publishes a snapshot per tick under a seqlock; readers retry. Commands and outcomes cross through two
+// queues; the bridge pulls outcomes.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -41,7 +33,6 @@ uint32_t g_cfg_applied_serial = 0;
 uint8_t g_knob_fast[SEATS] = {};
 uint8_t g_knob_swap = 0;
 
-// Seat commands in, outcomes out.
 constexpr uint32_t INBOX = 16;
 constexpr uint32_t OUTBOX = 32;
 constinit SRWLOCK g_ctl_lock = SRWLOCK_INIT;
@@ -53,10 +44,9 @@ uint32_t g_out_head = 0;
 uint32_t g_out_count = 0;
 uint32_t g_out_dropped = 0;
 
-// Writer-owned.
 core g_core;
 snapshot g_work;
-config g_settings;       // the applied settings as configured
+config g_settings;
 config g_effective;      // what the core resolves devices with
 uint32_t g_effective_set = 0;
 control_state g_ctl;
@@ -68,13 +58,10 @@ sdl_api* g_manual_sdl = nullptr;
 keyboard_api* g_manual_keyboard = nullptr;
 uint64_t g_manual_now = 0;
 
-// Published.
 uint32_t g_pub_seq = 0;
 snapshot g_pub;
 
-// A capture that reads the whole keyboard (the co-op on/off key's, or the keyboard seat's own), for the co-op
-// switches (control.h): bit 0 running, the rest a serial that moves at every start and end. Never reset, so a reader
-// that missed a whole session still sees the serial move.
+// Bit 0 running, the rest a serial that moves at every start and end; never reset, so a missed session still shows.
 volatile uint32_t g_kill_word = 0;
 uint32_t g_kill_serial = 0;  // writer-owned
 bool g_kill_running = false;
@@ -154,7 +141,7 @@ constinit outbox_sink g_sink;
 
 void take_config()
 {
-    static config next;  // writer-owned scratch (too large for the stack frame of every tick)
+    static config next;  // writer-owned scratch, too large for every tick's stack frame
     bool changed = false;
     AcquireSRWLockExclusive(&g_cfg_lock);
     if (g_cfg_serial != g_cfg_applied_serial) {
@@ -191,7 +178,7 @@ void set_accepting(bool on)
     ReleaseSRWLockExclusive(&g_ctl_lock);
 }
 
-// The service stops: no more commands; queued starts and running sessions end as CANCELLED.
+// Queued starts and running sessions end as CANCELLED.
 void stop_commands()
 {
     command_msg batch[INBOX];
@@ -230,7 +217,7 @@ void read_keys(keyboard_api* keyboard, uint8_t kbm_seat, bool* focused, key_stat
     if (!*focused) {
         return;  // keys are read only in the foreground
     }
-    const bool all = control_wants_all_keys(g_ctl, kbm_seat);  // a capture (the co-op on/off key's: any owner)
+    const bool all = control_wants_all_keys(g_ctl, kbm_seat);  // a capture of the co-op on/off key
     key_state wanted;  // the kbm seat's bindings and the other guests' drop-in/out keys
     actions_wanted_keys(g_settings, &wanted);
     for (uint32_t vk = 1; vk < 255; ++vk) {
@@ -257,7 +244,7 @@ void begin_run(uint32_t backends, uint32_t issues, uint32_t session)
     g_work.backends = backends;
     g_work.issues = issues;
     g_work.session = session;
-    edges::reset(session);  // consumers' cursors from an earlier run re-seed
+    edges::reset(session);  // cursors from an earlier run re-seed
     pads::reset();
     for (uint32_t s = 0; s < SEATS; ++s) {
         g_work.frames[s] = g_core.frames[s];
@@ -298,10 +285,10 @@ void tick(uint64_t now, xinput_api* xinput, sdl_api* sdl, keyboard_api* keyboard
     memcpy(in.reseed, g_ctl.reseed_now, sizeof(in.reseed));
     memset(g_ctl.reseed_now, 0, sizeof(g_ctl.reseed_now));
     actions_step(g_actions, in, now, g_core.seq, g_work.actions);
-    // The seam: every consumer below reads these frames and action frames (host tests: through the loopback codec).
+    // Host tests read these through the loopback codec.
     ILC_LOOPBACK_EACH(FAM_ACTION, g_work.actions, SEATS);
     ILC_LOOPBACK_ARRAY(ilc_seat_input_frame, FAM_FRAME, g_core.frames, SEATS, seam_frames);
-    edges::record(g_core.seq, seam_frames, g_work.actions);  // each consumer's cursor sees this tick's edges
+    edges::record(g_core.seq, seam_frames, g_work.actions);
     pads::record(seam_frames, g_work.actions);  // the small per-seat copy detours read
 
     g_work.seq = g_core.seq;
@@ -340,8 +327,7 @@ void publish_state(uint32_t state, uint32_t issues)
     publish(g_work);
 }
 
-// SDL's device-change detection (joystick and HIDAPI hot-plug) uses message-only windows owned by this thread
-// when video is off; their messages only arrive if the thread pumps them. Never blocks; bounded per tick.
+// SDL's hot-plug detection uses message-only windows owned by this thread when video is off; they need pumping.
 constexpr uint32_t MESSAGES_PER_TICK = 64;
 
 void drain_thread_messages()
@@ -434,7 +420,7 @@ public:
 
 constinit local_action_source g_local_actions;
 
-}  // namespace
+}
 
 bool snapshot_read(snapshot* out)
 {
@@ -671,4 +657,4 @@ void manual_keyboard(keyboard_api* keyboard)
     g_manual_keyboard = keyboard;
 }
 
-}  // namespace ilc::input
+}

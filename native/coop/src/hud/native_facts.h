@@ -1,18 +1,11 @@
-// Ivalice Legacy co-op module: game facts for the native HUD relayout (the party list) and the target-circle switch
-// (FFXII_TZA.exe 1.0.4.0, VAs at the pinned base 0x120000; the module always loads there, see sites.inc).
-//
-// The layout facts describe the field MRP (the menu resource pack section that lays out the field and battle HUD):
-// a 0x30-byte header, then 0x14-byte group records, each pointing at its variable-length entries. Once loaded, the
-// pack's offsets have been turned into absolute 32-bit pointers (the HUD heap lives below 4 GiB). The approved
-// reduced layout (party list at 75 % about a bottom-right anchor, action bar 70 %, digits 85 %, selection panel moved
-// right) is stated here as values and SHA-256 fingerprints of the stock and the reduced field bytes.
+// Party list relayout and circle switch facts. The field MRP is a 0x30-byte header, then 0x14-byte group records; once
+// loaded its offsets are absolute 32-bit pointers (the HUD heap lives below 4 GiB).
 #pragma once
 
 #include <stdint.h>
 
 namespace ilc::hud::native_facts {
 
-// ---- where the field HUD layout lives ---------------------------------------------------------------------------
 constexpr uint64_t MRP_FIELD_SLOT = 0x209AC68;    // VA: u64, slot 1 of the MRP section table 0x209AC60 (field HUD)
 constexpr uint32_t MRP_LIVE_MAGIC = 0x0150524D;   // NOTADDR: 'MRP' with byte 3 set to 1 once the section is live
 constexpr uint32_t MRP_GROUP_COUNT = 0x1C;        // u32: groups in the section (52 in the stock pack)
@@ -33,9 +26,7 @@ constexpr uint32_t ENTRY_MIN = 0x0C;
 constexpr uint32_t ENTRY_MAX = 0x80;
 constexpr uint32_t ENTRIES_MAX = 96;
 
-// ---- the groups the relayout owns ---------------------------------------------------------------------------------
-// 40 party row template (embeds 41-48: MP bars, HP/MP digit variants, Esper row, TIME), 49 row glow, 50 the ACTION
-// bar (one window per member; not the command menu), 51 the leader band. 21 is the party selection panel (rect only).
+// 40 party row template (embeds 41-48), 49 row glow, 50 the ACTION bar, 51 the leader band; 21 the selection panel.
 constexpr uint32_t GROUP_FIRST = 40;
 constexpr uint32_t GROUP_LAST = 51;
 constexpr uint32_t GROUP_TEMPLATE_LAST = 48;      // 40..48: the row template and its embedded groups
@@ -46,8 +37,8 @@ constexpr uint32_t GROUP_BAND = 51;
 constexpr uint32_t GROUP_ESPER = 47;
 constexpr uint32_t GROUP_PANEL = 21;
 
-// Fields in the fingerprint, in this order: per group 40..51, its rect (8 bytes) and gap (4); per entry, its rect
-// (8) and, for a text entry of at least 0x18 bytes, its text scale (1). 110 fields in the stock pack.
+// Fingerprint order: per group 40..51 rect (8) and gap (4); per entry rect (8) and, for text entries >= 0x18 bytes,
+// text scale (1). 110 fields in the stock pack.
 constexpr uint32_t FIELDS_MAX = 192;
 constexpr char FINGERPRINT_STOCK[] = "24e93218b194875235248869b51c8ca710d297df3f0cf32a8cd204cc2b3dc71c";
 constexpr char FINGERPRINT_REDUCED[] = "3c2d721e5fc305d28272ce5b61848d79eadd1a5983c56e68c67812d736641a81";
@@ -56,14 +47,12 @@ constexpr char FINGERPRINT_REDUCED[] = "3c2d721e5fc305d28272ce5b61848d79eadd1a59
 constexpr int16_t PANEL_STOCK[4] = {570, 741, 1800, 304};
 constexpr int16_t PANEL_REDUCED[4] = {950, 741, 1800, 304};
 
-// ---- the reduced layout ---------------------------------------------------------------------------------------------
-// Scale 3/4, rounded half away from zero. Root groups (40, 49, 50, 51) scale about the anchor; embedded groups and
-// entries scale about their parent's origin. Then the reviewed corrections below.
+// Scale 3/4, rounded half away from zero; roots (40, 49, 50, 51) about the anchor, embedded groups about their parent.
 constexpr int32_t SCALE_NUM = 3;
 constexpr int32_t SCALE_DEN = 4;
 constexpr int32_t ANCHOR_X = 1402;
 constexpr int32_t ANCHOR_Y = 286;
-constexpr int16_t ROOT_X_ROW = 122;               // reviewed x of the root groups after scaling
+constexpr int16_t ROOT_X_ROW = 122;               // x of the root groups after scaling
 constexpr int16_t ROOT_X_GLOW = 317;
 constexpr int16_t ROOT_X_ACTION = 78;
 constexpr int16_t ROOT_X_BAND = 470;
@@ -103,14 +92,8 @@ constexpr int16_t ACTION_ENTRY_RECTS[5][4] = {
 };
 constexpr uint8_t ACTION_TEXT_SCALE = 56;
 
-// ---- the target circle -----------------------------------------------------------------------------------------------
-// 0x28c590 walks the circle list [ui+0x10f00] (the TARGET INFO target's circle; the AoE aiming ring is the area list
-// [ui+0x10f40], drawn elsewhere) and draws a node only when `test byte [rbx+0xd4c], 1` leaves ZF clear:
-//   28c5a0  f6 83 4c 0d 00 00 01   test byte ptr [rbx+0xd4c], 1
-//   28c5a7  74 57                  je 0x28c600   (skip this node)
-// Off = the same instruction with immediate 0: ZF is always set, the je always skips, and no instruction boundary
-// moves (one byte, written atomically). Insurgent's Vision "No Target Circle" writes `cmp eax,eax` + a 5-byte nop
-// there instead: also ZF set, adopted as is.
+// 0x28C590 draws a circle node only when `test byte [rbx+0xd4c], 1` leaves ZF clear (28C5A0 f6 83 4c 0d 00 00 01;
+// 28C5A7 74 57 je skip). Off = immediate 0. Insurgent's Vision writes `cmp eax,eax` + a 5-byte nop, adopted as is.
 constexpr uint64_t CIRCLE_SITE = 0x28C5A0;        // VA: 16-aligned; the qword covers the test and the je opcode
 constexpr uint8_t CIRCLE_STOCK[8] = {0xF6, 0x83, 0x4C, 0x0D, 0x00, 0x00, 0x01, 0x74};
 constexpr uint32_t CIRCLE_IMM = 6;                // offset of the immediate inside the qword
@@ -119,10 +102,10 @@ constexpr uint8_t CIRCLE_IMM_OFF = 0x00;
 constexpr uint32_t CIRCLE_LEN = 7;                // the instruction Vision replaces
 constexpr uint8_t CIRCLE_JE = 0x74;               // byte 7 must stay the je opcode in every accepted form
 
-// ---- the native TARGET INFO window (documentation for the Target Info plan; nothing here writes it) ---------------
+// Reference only; nothing here writes it.
 constexpr uint64_t UI_MANAGER = 0x209BE80;        // VA: u64 UI manager
 constexpr uint32_t UI_TARGET_INFO = 0x9FD0;       // its TARGET INFO window (null while closed)
 constexpr uint32_t WINDOW_FLAGS = 0x40;           // u32: the window draw needs (flags & 0x405) == 5
 constexpr uint32_t WINDOW_GROUP = 0x58;           // the window's layout group record
 
-}  // namespace ilc::hud::native_facts
+}

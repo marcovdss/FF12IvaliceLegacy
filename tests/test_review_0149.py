@@ -1,10 +1,3 @@
-"""Review fixes of Ivalice Legacy 0.1.49: Montblanc's topic claims the rank even without the Lua loader's dialog plugin
-(the hall byte claims directly and his lines go to the log); every topic window wires onError to its failure step behind one
-settled flag shared with onClose, so a window that is accepted and then fails can never leave the talk stuck, and the next
-step never runs twice; "About Proficiency." with no Legacy campaign loaded answers with one short line and hands nothing out;
-the axe's evade gate is documented as a defensive guard (Forge's onHitPre middleware 280 already keeps evaded swings out of
-the hit stage). Every change carries a control. Static: the prototypes with mocked dialogue windows whose callbacks arrive
-later; nothing here touches a game or a save."""
 import re
 import unittest
 from pathlib import Path
@@ -119,7 +112,7 @@ class Review0149Tests(unittest.TestCase):
             return w
 
 
-        # ---- F1: no dialog plugin: the topic byte still claims the rank, and speak() logs Montblanc's lines as in 0.1.47
+        # ---- no dialog plugin: the topic byte still claims the rank, and speak() logs Montblanc's lines
         got = topic_world().execute(r'''
           local o = {}
           campaign(3); handlers.load('C:/saves/LEGCY_000', {schema=1, campaign='LEGCY_000', claimedRank=2})
@@ -174,8 +167,7 @@ class Review0149Tests(unittest.TestCase):
         check('F1: a direct claim that raises is logged, nothing is claimed, and the next ask (plugin back) opens the menu',
               got[5] is True and got[6] is True)
 
-        # ---- F2: an accepted window that fails later: topicBusy is cleared (the next ask opens the menu); onClose and onError never
-        # both run the next step
+        # ---- an accepted window that fails later: topicBusy is cleared (the next ask opens the menu); onClose and onError never
         got = topic_world().execute(r'''
           local o = {}
           campaign(3); handlers.load('C:/saves/LEGCY_000', {schema=1, campaign='LEGCY_000', claimedRank=2})
@@ -220,7 +212,7 @@ class Review0149Tests(unittest.TestCase):
           ASKMODE = {'refuse', 'refuse'}
           pick({0})
           o.e7 = #asked == 1 and R.claimed() == 3 and keys[0x81F0] == true
-          -- 8. the claim's own reward boxes (speak, queue = true) are unchanged: no onError wrapper there, as in 0.1.48
+          -- 8. the claim's own reward boxes (speak, queue = true) are unchanged: no onError wrapper there
           return o.e1, o.e1next, o.e1again, o.e2, o.e3, o.e3next, o.e4, o.e4next, o.e5, o.e6, o.e7, standing
         ''')
         check('F2: the menu window accepted then failing (onError, no onClose) runs the fail step: nothing claimed, the failure logged',
@@ -236,7 +228,7 @@ class Review0149Tests(unittest.TestCase):
         check('F2: every topic window (menu and pages) carries an onError function', got[9] is True)
         check('F2: a window refused up front is still retried; once accepted its choice runs once (the claim 2 -> 3)', got[10] is True)
 
-        # ---- F4: "About Proficiency." with no Legacy campaign loaded: one short line, nothing claimed
+        # ---- "About Proficiency." with no Legacy campaign loaded: one short line, nothing claimed
         got = topic_world().execute(r'''
           local o = {}
           handlers.onNewGameStart()

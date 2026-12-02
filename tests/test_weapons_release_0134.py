@@ -1,5 +1,3 @@
-"""Weapons release 0.1.34, family and damage side: the Forge-chain membership check (B6) and the behaviours of
-B1, B3, B5, B7, D1a, D2, D4, D6, D8 and D11 (0.6.0: Open, Reckless and rod Lure are gone; their tests prove it), against Forge-shaped strict fakes (see test_family_identities)."""
 import json
 import os
 from pathlib import Path
@@ -23,8 +21,6 @@ FORGE_LIVE = Path(_forge) if _forge else None
 
 MELEE = [20, 21, 22, 23, 24, 28, 29, 64, 103, 104]
 
-# identity -> (adapter file that wraps the Forge function, phase, the weapon formulas that must run that function)
-# Formulas are the deployed section_013 ids per family (RUNTIME-AUDIT 0 fact 2); Mend wraps the heal of formula 4.
 IDENTITIES = {
     'sunder': ('forge_family_68.lua', 'onHit', [23]),
     'pierce': ('forge_diagnostic_113.lua', 'onHit', [20]),
@@ -46,7 +42,6 @@ IDENTITIES = {
 
 
 def adapter_function(path):
-    """The Forge function number an adapter file wraps (its loadfile of scripts/TheInsurgentsForge/functions/N.lua)."""
     text = (ROOT / 'prototypes' / path).read_text(encoding='utf-8')
     found = re.search(r"functions/(\d+)\.lua'", text)
     if found:
@@ -55,7 +50,6 @@ def adapter_function(path):
 
 
 class ChainMembershipTests(unittest.TestCase):
-    """A wrap on a function the weapon's formula never runs is a dead identity (Marksman was one for ten releases)."""
 
     def test_every_identitys_function_is_in_its_weapon_formulas_chain(self):
         for name, (adapter, phase, formulas) in sorted(IDENTITIES.items()):
@@ -115,8 +109,6 @@ class ReleaseBehaviourTests(unittest.TestCase):
           end
         ''')
 
-    # ---------- B1 ----------
-
     def test_greatsword_sweep_reaches_foes_only(self):
         self.lua.execute('''
           local logs = {}
@@ -135,10 +127,8 @@ class ReleaseBehaviourTests(unittest.TestCase):
           assert(logs[2]:find('target=party:8 decision=skip', 1, true), logs[2])
         ''')
 
-    # ---------- B3 ----------
-
     def test_a_katana_combo_leaves_the_wielder_its_evasion(self):
-        # 0.6.0: Open is gone. A combo no longer strips the Samurai's evasion from the next attack on it.
+        # A combo does not strip the Samurai's evasion from the next attack on it.
         self.lua.execute(r"""
           cat = 'katana'
           local sam = wielder(7, 93)
@@ -157,8 +147,6 @@ class ReleaseBehaviourTests(unittest.TestCase):
           for i = 1, 3 do assert(seen[i][1] == 30 and seen[i][2] == 20 and seen[i][3] == 40, 'evasion untouched ' .. i) end
           assert(module.OPEN_WINDOW == nil and module.open == nil)
         """)
-
-    # ---------- B5 ----------
 
     def test_a_failing_reader_logs_one_error_per_identity(self):
         self.lua.execute('''
@@ -229,8 +217,6 @@ class ReleaseBehaviourTests(unittest.TestCase):
           assert(found, kinds())
         ''')
 
-    # ---------- B7 ----------
-
     def test_spellbreak_keeps_a_queued_mp_gain_on_the_target(self):
         self.lua.execute('''
           cat = 'mace'
@@ -260,7 +246,7 @@ class ReleaseBehaviourTests(unittest.TestCase):
           assert(SEEN == 30, 'the loan keeps the Speed / 2 rule plus flow: ' .. tostring(SEEN))
         ''')
 
-    # ---------- D1a: counter-parry ----------
+    # ---------- counter-parry ----------
 
     PARRY = """
           local seen = {}
@@ -339,8 +325,6 @@ class ReleaseBehaviourTests(unittest.TestCase):
           blow(sam, 20, 1); assert(seen[#seen] == 30, 'counter-parry applies: ' .. tostring(seen[#seen]))
         """)
 
-    # ---------- D2 ----------
-
     CADENCE = '''
           cat = 'unarmed'
           calls = {}
@@ -383,7 +367,7 @@ class ReleaseBehaviourTests(unittest.TestCase):
           assert(errors == 1)
         ''')
 
-    # ---------- D6: Reckless is gone (0.6.0: a downside is never a punishment) ----------
+    # ---------- no Reckless: a downside is never a punishment ----------
 
     RECKLESS = """
           cats = {}
@@ -451,8 +435,6 @@ class ReleaseBehaviourTests(unittest.TestCase):
           assert(seenDefense == 40)
         """)
 
-    # ---------- D8 / D4 ----------
-
     GLANCING = '''
           local function native(f) f.target.removedHp = f.power * (f.multiplier - f.modifier) end
           function strike(casterType, category, attack, defense, action)
@@ -515,8 +497,6 @@ class ReleaseBehaviourTests(unittest.TestCase):
           _G.IvaliceLegacyFamily = nil
         ''')
 
-    # ---------- D11 ----------
-
     LURE = '''
           cat = 'rod'
           helpers = {getStatusEffectDuration = function(a, id) return 600 end}
@@ -533,7 +513,7 @@ class ReleaseBehaviourTests(unittest.TestCase):
     '''
 
     def test_an_overflowing_rod_heal_draws_nothing_to_the_caster(self):
-        # 0.6.0: the rod's Lure is gone. Mend still lifts the heal by 20%, and overflow costs the caster nothing.
+        # No rod Lure: Mend lifts the heal by 20%, and overflow costs the caster nothing.
         self.lua.execute(self.LURE + '''
           local f = cast(200, 100)                     -- 240 after Mend, 100 missing: overflow
           assert(f.target.addedHp == 240)

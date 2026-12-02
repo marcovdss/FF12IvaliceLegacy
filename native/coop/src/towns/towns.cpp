@@ -1,5 +1,4 @@
-// Ivalice Legacy co-op module: town visibility, the co-op-thread step and the rebuild operation (see towns.h). The
-// TW-01 handler is in hooks.cpp.
+// TW-01 is in hooks.cpp.
 #include "towns/towns.h"
 
 #include <string.h>
@@ -17,19 +16,19 @@ namespace detail {
 patch::record_slot<town_record> g_slot;
 counters g_counters;
 volatile uintptr_t g_image_base = facts::IMAGE_VA;  // set once at start, before the module arms
-volatile uint64_t g_pending = 0;     // (epoch << 32) | member bits: see allow_pending()
-volatile uint64_t g_pending_ms = 0;  // when it was set (module clock)
-}  // namespace detail
+volatile uint64_t g_pending = 0;     // (epoch << 32) | member bits
+volatile uint64_t g_pending_ms = 0;  // module clock
+}
 
 namespace {
 
 using detail::g_counters;
 using detail::g_slot;
 
-// The town arm of the layout builder as the exe ships it (sub eax,1; je <town collapse>).
+// sub eax,1; je <town collapse>
 constexpr uint8_t STOCK_TOWN_ARM[facts::TOWN_ARM_LEN] = {0x83, 0xE8, 0x01, 0x0F, 0x84, 0x82, 0x01, 0x00, 0x00};
 
-// Co-op thread state.
+// Co-op thread.
 planner_state g_planner;
 planner_inputs g_last_inputs;
 int32_t g_last_action = 0;
@@ -54,18 +53,18 @@ uintptr_t at(uintptr_t base, uintptr_t va)
     return base + (va - facts::IMAGE_VA);
 }
 
-// ---- game-thread reads (fault-safe probe; one load per aligned scalar) ----------------------------------------
+// Game thread, fault-safe; one load per aligned scalar.
 bool load(uintptr_t address, void* out, size_t width)
 {
     const void* src = reinterpret_cast<const void*>(address);
     return address != 0 && (load_from_caller(out, src, width) || copy_from_caller(out, src, width));
 }
 
-}  // namespace
+}
 
 namespace detail {
 
-// The engine's town mode, read on the game thread. False with *ok = false if a read failed.
+// False with *ok = false if a read failed.
 bool town_mode_now(uintptr_t base, uintptr_t* block_out, bool* ok)
 {
     *ok = false;
@@ -94,11 +93,10 @@ bool town_mode_now(uintptr_t base, uintptr_t* block_out, bool* ok)
     return town_mode(table != 0, location, count, town_byte, mode);
 }
 
-}  // namespace detail
+}
 
 namespace {
 
-// ---- co-op thread ---------------------------------------------------------------------------------------------
 struct view {
     bool ok;
     bool in_town;
@@ -151,7 +149,7 @@ bool read_view(session::game_reader& r, view* v)
     return true;
 }
 
-// The pending member leaves once the record names it, at another epoch, or after PENDING_MAX_MS.
+// Leaves once the record names it, at another epoch, or after PENDING_MAX_MS.
 void expire_pending(uint32_t epoch, uint64_t allowed, uint64_t now)
 {
     const uint64_t w = __atomic_load_n(&detail::g_pending, __ATOMIC_ACQUIRE);
@@ -173,7 +171,7 @@ void forget_flight()
     }
 }
 
-}  // namespace
+}
 
 void start(uintptr_t base, uint64_t now_ms)
 {
@@ -205,8 +203,7 @@ void step(uint64_t now)
     rec.head.epoch = s.head.epoch;
     rec.head.flags = TOWNF_ACTIVE;
     rec.head.generation = s.head.generation;
-    // Settings town_view PARTY: every member may keep a body, so the filter hides nobody and the planner only asks
-    // (once per key and world) for the bodies a players-only town had hidden. PLAYERS: the controlled characters.
+    // PARTY: nobody is hidden and the planner only restores bodies a players-only town had hidden.
     rec.allowed = options::town_view() == ILC_TOWN_VIEW_PARTY ? ALL_MEMBERS : controlled_members(s);
     g_slot.publish(rec);
     bump(g_counters.published);
@@ -214,7 +211,7 @@ void step(uint64_t now)
     expire_pending(s.head.epoch, rec.allowed, now);
     const uint64_t allowed = rec.allowed | pending_allowed(s.head.epoch);  // what TW-01 keeps now
 
-    // A job in flight: collect its result (await_result reaps it once past its ttl, so it never stays pending).
+    // await_result reaps it once past its ttl, so it never stays pending.
     if (g_planner.in_flight) {
         const int32_t res = gtq::await_result(g_planner.ticket, g_pushed_ms, REBUILD_TTL_MS, nullptr);
         if (res != gtq::RESULT_PENDING) {
@@ -276,7 +273,6 @@ void stop()
     planner_reset(g_planner);
 }
 
-// ---- game thread: the rebuild operation -------------------------------------------------------------------------
 int32_t op_rebuild(const gtq::job& j)
 {
     int32_t result = REBUILD_APPLIED;
@@ -330,16 +326,8 @@ bool read_town_state(session::game_reader& r, town_state* out)
     return true;
 }
 
-// One pending member is enough. Only the party change operation writes the word, on the game thread, for a guest's
-// town take, and two takes never hold it at once:
-//  * a take runs the rebuild, which leaves a re-materialize task in flight. Any other take, in the same drain or
-//    until that task ends, reads task_busy and is refused with OP_TOWN_BUSY before it writes anything, the word
-//    included;
-//  * the take posts its change to the session. A guest's take leaves the leader alone, so the session step of the
-//    co-op thread's next beat decides it at once (it waits only while the leader it reads disagrees): adopted, the
-//    record's allowed set names the member. Then towns::step drops the word in expire_pending, and only then does
-//    party::step plan another take (the step order in the boot's beat loop). From then on the record keeps the
-//    first member visible, not the word.
+// One pending member suffices: a take leaves a re-materialize task in flight, so any other take is refused with
+// OP_TOWN_BUSY until the session adopts the first and towns::step drops the word (beat order: towns before party).
 void allow_pending(uint32_t epoch, uint32_t member, uint64_t now_ms)
 {
     if (epoch == 0 || member >= 32) {
@@ -399,4 +387,4 @@ void test_reset()
     __atomic_store_n(&detail::g_image_base, facts::IMAGE_VA, __ATOMIC_RELEASE);
 }
 
-}  // namespace ilc::towns
+}

@@ -1,8 +1,3 @@
-"""Review fixes of Ivalice Legacy 0.1.51: the busy retry of a Montblanc topic window does not open a second window once a
-late onClose has settled it; a talk carries the generation it started in (the map changes and loads move it on), so the
-callbacks, steps, retries and next pages of a talk cut off by a map change are dropped and never touch a newer talk or its
-busy flag; an onClose with the reason "gameClosed" stops the talk. Every change carries a control. Static: the prototypes
-with mocked dialogue windows whose callbacks arrive later or are fired by hand; nothing here touches a game or a save."""
 import unittest
 from pathlib import Path
 
@@ -112,10 +107,6 @@ class Review0151Tests(unittest.TestCase):
             return w
 
 
-        # The dialogue world with three more window modes ('busy', 'conflict': accepted, then onError with the plugin's busy or conflict
-        # reason, no onClose; 'busy-close': that onError, then a late onClose from the same handle) and two helpers: topicBusyNow()
-        # reads the runtime's topicBusy (an upvalue of watchTopic, through debug.getupvalue), notLegacy()/legacyAgain() make the exe
-        # check fail or pass.
         TOPIC_WORLD_H = TOPIC_WORLD
         _old = "    if mode == 'error' then later(function() if t.onError then t.onError('late failure') end end)\n"
         assert TOPIC_WORLD_H.count(_old) == 1
@@ -155,12 +146,6 @@ class Review0151Tests(unittest.TestCase):
             return w
 
 
-        # The busy-retry world with three more window modes and helpers:
-        #   'hold'            accepted and shown; its callbacks are kept in HELD (not delivered) so a scenario fires them later, by hand
-        #   'gameClosed'      shown, then onClose(nil, "gameClosed") (the game took the window down)
-        #   'busy-close-now'  accepted, then onError (busy) and, on the same tick, a late onClose from the same handle: the onClose
-        #                     arrives before the busy retry fires
-        # leave() moves to another map (the generation moves on), generationNow() reads topicGeneration.
         TOPIC_WORLD_I = TOPIC_WORLD_H
         _old = "    if mode == 'error' then later(function() if t.onError then t.onError('late failure') end end)\n"
         assert TOPIC_WORLD_I.count(_old) == 1
@@ -400,7 +385,7 @@ class Review0151Tests(unittest.TestCase):
         check('3: "gameClosed" on the menu runs no choice and clears topicBusy', got[3] is True)
         check('3 control: a page dismissed by the player goes on to every page and back to the menu', got[4] is True)
 
-        # ---- code checks (0.1.51)
+        # ---- code checks
         topic51 = RT51[RT51.index('local function endTalk'):RT51.index('local function watchTopic')]
         check('1 code: the delayed busy-retry closure starts with `if settled then return end`',
               "        after(TOPIC_BUSY_MS, function()\n          if settled then return end" in RT51)
@@ -409,7 +394,7 @@ class Review0151Tests(unittest.TestCase):
               'local function step(generation, name, fn, ...)\n  if generation ~= topicGeneration then\n' in RT51
               and 'local function endTalk(generation)\n  if generation == topicGeneration then topicBusy = false end\nend' in RT51
               and 'topic = function()\n' in RT51 and '  local generation = topicGeneration\n' in topic51
-              and "        if generation ~= topicGeneration then return end   -- 0.1.51: the map changed before the talk began\n" in RT51
+              and "        if generation ~= topicGeneration then return end   -- the map changed before the talk began\n" in RT51
               and "if select(2, ...) == 'gameClosed' then" in RT51)
         check('3 code: no topic path clears topicBusy except through endTalk (the poll sets it, watchTopic resets it per visit)',
               topic51.count('topicBusy = false') == 1 and 'topicBusy = true' in topic51

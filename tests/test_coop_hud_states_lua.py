@@ -1,6 +1,3 @@
-"""The Lua producers of the HUD states channel (PUSH_HUD_STATES): family_identities.hudStates (a read-only view of the
-Family module's own tables, no rule changed) and coop/hud_states.lua (packs it into ilc_hud_states and pushes it from a
-timer through the bridge). Run under lupa with the generated schema and the real codec. Nothing touches the game."""
 from __future__ import annotations
 
 import unittest
@@ -158,7 +155,6 @@ class HudStatesLuaTest(unittest.TestCase):
 
 
 class SharedMemory:
-    """One process address space seen by several loader scripts: blocks, global symbols, a battle-state root."""
 
     def __init__(self):
         self.blocks, self.symbols, self.next = {}, {}, 0x600000
@@ -172,7 +168,6 @@ class SharedMemory:
         raise KeyError(hex(address))
 
     def bind(self, lua):
-        """The loader's memory table as one script's Lua state sees it (its own tables, the shared bytes)."""
         t = lua.table_from({})
         fn = lua.eval('function(f) return function(...) return f(...) end end')
 
@@ -219,7 +214,6 @@ class SharedMemory:
 
 
 class LoaderScript:
-    """One loader script: its own Lua runtime (so its own globals), the shared memory, its own timer queue."""
 
     def __init__(self, shared):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
@@ -243,9 +237,6 @@ class LoaderScript:
 
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 class SeparateStatesTest(unittest.TestCase):
-    """Each loader script has its own Lua state (loader docs README: "Each script has its own Lua state"). The Family
-    module lives in the Forge script's state; the co-op script reads it only through the shared block. Control: the
-    global the Forge adapters set is invisible from the co-op state, so a design reading it there fails these tests."""
 
     def setUp(self):
         self.shared = SharedMemory()

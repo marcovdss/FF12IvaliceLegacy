@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the shared camera's maths (see camera_math.h).
 #include "camera/camera_math.h"
 
 #include <math.h>
@@ -42,7 +41,7 @@ double alpha(double dt, double seconds)
     return 1.0 - exp(-dt / (seconds > 0.01 ? seconds : 0.01));
 }
 
-// A critically damped spring on one axis.
+// Critically damped, one axis.
 void spring(double& position, double& velocity, double target, double dt, double settle)
 {
     const double omega = 4.0 / (settle > 0.01 ? settle : 0.01);
@@ -63,9 +62,7 @@ void set_axis(vec3& v, int a, double value)
     (a == 0 ? v.x : (a == 1 ? v.y : v.z)) = value;
 }
 
-// The velocity history, keyed by (seat, actor): one sample per member. A seat that leaves the framed set (parked,
-// dropped, disconnected, down) forgets its history, and a seat whose body changed (a character swap, a reconcile
-// after a pad change) starts a fresh one: a position jump between two bodies never becomes a velocity.
+// Keyed by (seat, actor), so a body swap never becomes a velocity.
 vec3 group_velocity(controller& c, const member* m, uint32_t n, double dt)
 {
     bool present[MAX_MEMBERS] = {};
@@ -135,7 +132,7 @@ vec3 group_velocity(controller& c, const member* m, uint32_t n, double dt)
     return average;
 }
 
-}  // namespace
+}
 
 void reset(controller& c)
 {
@@ -304,7 +301,7 @@ double collision_safe(controller& c, double actual_boom, double native_boom, dou
         return 0.0;
     }
     if (wall) {
-        // The game reports its camera against a wall: freeze the extension where it was (never zero it).
+        // The game reports a wall: freeze the extension where it was, never zero it.
         if (!c.wall_latched) {
             const double previous = c.last_output_extra > 0.0 ? c.last_output_extra : 0.0;
             const double base = previous > 1e-4 ? previous : desired;
@@ -398,7 +395,7 @@ double collision_safe(controller& c, double actual_boom, double native_boom, dou
     return correction;
 }
 
-}  // namespace
+}
 
 double limited_extra(controller& c, double actual_boom, double native_boom, double dt_in, bool new_native_sample,
                      bool native_back_on_wall, bool allow_limiter, bool wall_release_requested)
@@ -578,7 +575,6 @@ float focus_escape(const tuning& t, const member* m, uint32_t n, const vec3& f)
 
 bool inside_capsule(const capsule& c, const float hit[3])
 {
-    // The hit projected onto the capsule's axis (horizontal plane), then the vertical band at that point.
     float rx = hit[0] - c.a[0];
     float rz = hit[2] - c.a[2];
     const float sx = c.b[0] - c.a[0];
@@ -603,4 +599,4 @@ bool inside_capsule(const capsule& c, const float hit[3])
     return rx * rx + rz * rz <= c.horizontal_r2;
 }
 
-}  // namespace ilc::camera
+}

@@ -1,11 +1,5 @@
-// Ivalice Legacy co-op module: the interaction detours and the consumer window (see interaction.h).
-//
-// Every handler runs on the game thread and never blocks or allocates. The handlers at mid-function sites
-// (MV-08, IX-02..IX-10, IX-17..IX-19) touch game memory only through the fault-safe probe and call nothing; the
-// ones at call rows (MV-07, IX-01, IX-20, LT-01) run at a call boundary with static unwind data and call the game's
-// own functions there, exactly where the game itself would. IX-02..IX-10 and IX-17..IX-19 act only inside our own
-// nested call (a private pass started by IX-01, the exact NPC scan started by IX-20), which runs synchronously on
-// this thread; outside it they run the original instructions.
+// Game thread only. Mid-function handlers read through the probe and call nothing, acting only inside the module's
+// own nested pass (IX-01) or NPC scan (IX-20); call-row handlers call the game exactly where it would itself.
 #include <string.h>
 
 #include "interaction/interaction.h"
@@ -25,7 +19,7 @@ extern patch::record_slot<ix_record> g_slot;
 extern patch::record_slot<ix_private> g_private[SLOTS];
 extern counters g_counters;
 extern request g_request;
-}  // namespace detail
+}
 
 namespace {
 
@@ -130,10 +124,9 @@ bool store_bytes(uint64_t address, const void* data, size_t n)
     return address != 0 && store_game(reinterpret_cast<void*>(address), data, n);
 }
 
-// ---- the game's functions (replaceable by host tests) ------------------------------------------------------------
 game_calls g_game = {};
 const game_calls* volatile g_override = nullptr;
-volatile uint32_t g_test_fail_attach = 0;  // host tests: attach() fails after arming its rows
+volatile uint32_t g_test_fail_attach = 0;  // host tests
 
 void fill_game_calls()
 {
@@ -153,16 +146,15 @@ const game_calls& calls()
     return o != nullptr ? *o : g_game;
 }
 
-// ---- game-thread state of our own nested calls -------------------------------------------------------------------
 struct pass_state {
-    volatile uint32_t active;  // a private pass runs (IX-01's nested generic scan)
+    volatile uint32_t active;  // IX-01's nested generic scan
     uint32_t slot;
-    uint64_t entry;            // the guest's entry, resolved by IX-01 right before the pass
+    uint64_t entry;            // resolved by IX-01 right before the pass
 };
 pass_state g_pass = {};
 volatile uint32_t g_guard = 0;  // the window's exact NPC scan runs
-ix_private g_scratch = {};      // this pass's publications
-ix_private g_last[SLOTS] = {};  // per guest: the last pass that found something, plus the counters
+ix_private g_scratch = {};
+ix_private g_last[SLOTS] = {};  // per guest: last pass that found something, plus counters
 volatile int32_t g_last_result = WR_NONE;
 volatile uint32_t g_last_policy = 0;
 
@@ -193,12 +185,10 @@ int32_t resume_at(ctx* c, uintptr_t target_va)
 
 bool return_address(const ctx* c, uint64_t* out)
 {
-    return load(c->rsp, out);  // a call row: [rsp] is the return address the original call pushed
+    return load(c->rsp, out);  // call row: [rsp] is the return address the original call pushed
 }
 
-// ---- MV-07: gateway trigger call (call row) ---------------------------------------------------------------------
-// Live: no arguments; the callee reads the controlled handle itself. The stock pass runs as the game's own call
-// (CALL_AROUND), then mv07_after runs one native pass per steering guest.
+// MV-07 call row: the callee reads the controlled handle. Stock pass first, then one per steering guest.
 int32_t mv07_body(ctx* c, const ix_record& r)
 {
     (void)c;
@@ -208,9 +198,7 @@ int32_t mv07_body(ctx* c, const ix_record& r)
     return patch::CALL_AROUND;
 }
 
-// ---- MV-08: gateway collision class store `mov [rcx+0x80],bx` ---------------------------------------------------
-// Live: rcx = skeleton keep, bx = the class about to be stored (1 = follower). A guest's skeleton gets class 0 (the
-// leader's), as `xor ebx,ebx` would leave it; the store and the byte copy after it then run natively.
+// MV-08 `mov [rcx+0x80],bx`: rcx = skeleton keep, bx = class (1 = follower). A guest's skeleton gets class 0.
 int32_t mv08_body(ctx* c, const ix_record& r)
 {
     if ((r.head.flags & IXF_GATEWAYS) == 0 || (c->rbx & 0xFFFF) != 1 || c->rcx == 0) {
@@ -226,11 +214,7 @@ int32_t mv08_body(ctx* c, const ix_record& r)
     return RUN_ORIGINAL;
 }
 
-// ---- IX-01: dual scan call (call row) ---------------------------------------------------------------------------
-// Live: ecx = registry index. For each steering guest: resolve its entry from its handle now, run the native scan
-// with the pass flag up (IX-02..IX-10 measure from the guest and publish privately), keep what it found. Then the
-// stock scan runs for P1 with every register as it was, after the passes: the scan clears and recomputes the
-// objects' range bits, so P1's view of this frame is the last one written.
+// IX-01 call row, ecx = registry index. The stock scan runs last because it recomputes range bits for P1.
 int32_t ix01_body(ctx* c, const ix_record& r)
 {
     if ((r.head.flags & IXF_ROUTING) == 0 || r.active == 0) {
@@ -243,7 +227,7 @@ int32_t ix01_body(ctx* c, const ix_record& r)
             continue;
         }
         ix_private& last = g_last[k];
-        ++last.tick;  // an unresolvable guest still completes a pass: an old find ages out
+        ++last.tick;  // an unresolvable guest still completes a pass, so an old find ages out
         const uint64_t entry = g.resolve(r.slot[k].handle);
         if (entry != 0) {
             memset(&g_scratch, 0, sizeof(g_scratch));
@@ -274,9 +258,8 @@ int32_t ix01_body(ctx* c, const ix_record& r)
     return RUN_ORIGINAL;
 }
 
-// ---- IX-02: publisher entry `mov rax,[rsp+0x28]` (leaf: rcx handle, edx slot, r8d state, r9 resource) -----------
-// During a pass the publication goes to the guest's private slots and the function returns at its own `ret`,
-// leaving rax, rdx and r10 as the stock body would (text, image base, slot).
+// IX-02 publisher entry `mov rax,[rsp+0x28]` (leaf: rcx handle, edx slot, r8d state, r9 resource).
+// During a pass publish to the guest's slots and return at `ret` with rax, rdx, r10 as stock.
 int32_t ix02_body(ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -302,7 +285,7 @@ int32_t ix02_body(ctx* c, uint32_t epoch)
     return resume_at(c, facts::PUBLISHER_RET);
 }
 
-// ---- IX-03 / IX-04: the scan sources `mov rax,[source]` / `mov rsi,[source]` ------------------------------------
+// IX-03 / IX-04: `mov rax,[source]` / `mov rsi,[source]`.
 int32_t ix03_body(ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -323,12 +306,12 @@ int32_t ix04_body(ctx* c, uint32_t epoch)
     return resume_at(c, facts::PROXIMITY_AFTER);
 }
 
-// ---- IX-05: enable gate `test ebx,ebx; je reject` -------------------------------------------------------------
+// IX-05: `test ebx,ebx; je reject`.
 int32_t ix05_body(ctx* c, uint32_t epoch)
 {
     (void)epoch;
     if (static_cast<uint32_t>(c->rbx) != 0) {
-        return RUN_ORIGINAL;  // the game accepts on its own
+        return RUN_ORIGINAL;
     }
     if (!in_pass(static_cast<uint32_t>(c->index)) || g_pass.entry == 0) {
         return RUN_ORIGINAL;
@@ -336,9 +319,8 @@ int32_t ix05_body(ctx* c, uint32_t epoch)
     return resume_at(c, facts::ENABLE_ACCEPT);
 }
 
-// ---- IX-06 / IX-07: range gates `test byte [rsi+0x5D],mask; je reject` ----------------------------------------
-// The range bits are the controlled actor's; during a pass the object is accepted when the scan's source (the
-// frame slot [rbp-0x71]) is the guest, and the geometry checks that follow decide.
+// IX-06 / IX-07 `test byte [rsi+0x5D],mask; je reject`: range bits are the controlled actor's, so accept during a
+// pass when the scan source ([rbp-0x71]) is the guest.
 int32_t range_gate(ctx* c, uint8_t mask, uintptr_t accept)
 {
     uint8_t bits = 0;
@@ -367,7 +349,7 @@ int32_t ix07_body(ctx* c, uint32_t epoch)
     return range_gate(c, facts::RANGE_OUTER, facts::OUTER_ACCEPT);
 }
 
-// ---- IX-08: broadphase `test eax,r15d; je reject` (rbx = the scan source) ----------------------------------------
+// IX-08 broadphase `test eax,r15d; je reject` (rbx = scan source).
 int32_t ix08_body(ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -380,7 +362,7 @@ int32_t ix08_body(ctx* c, uint32_t epoch)
     return resume_at(c, facts::BROADPHASE_ACCEPT);
 }
 
-// ---- IX-09 / IX-10: proximity and secondary filters `cmp rbx,<source>; jne reject` -------------------------------
+// IX-09 / IX-10 `cmp rbx,<source>; jne reject`.
 int32_t ix09_body(ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -399,7 +381,7 @@ int32_t ix10_body(ctx* c, uint32_t epoch)
     return resume_at(c, c->rbx == g_pass.entry ? facts::SECONDARY_ACCEPT : facts::SECONDARY_REJECT);
 }
 
-// ---- IX-17..IX-19: the NPC candidate guards (armed only during the window's exact scan) -------------------------
+// IX-17..19 are armed only during the window's exact scan.
 // IX-17 `and byte [rdx+0xC],0xFD; mov rdi,rdx`: keep the NPC's range bit (only the mov runs).
 int32_t ix17_body(ctx* c, uint32_t epoch)
 {
@@ -411,9 +393,8 @@ int32_t ix17_body(ctx* c, uint32_t epoch)
     return resume_at(c, facts::NPC_ENTRY_AFTER);
 }
 
-// IX-18 `or byte [rdi+0xC],2; movzx eax,byte [rdi+0xB]`: no range bit, no proximity timer, no proximity script.
-// Continue at the distance bias with al = 0, so the game's own `test bpl,al; je` takes its out-of-range branch:
-// the facing cone and the descriptor publication still run with the bias applied, as on the stock path.
+// IX-18 `or byte [rdi+0xC],2; movzx eax,byte [rdi+0xB]`: continue at the distance bias with al = 0 so
+// `test bpl,al; je` goes out of range; the facing cone and publication still run.
 int32_t ix18_body(ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -434,7 +415,7 @@ int32_t ix19_body(ctx* c, uint32_t epoch)
     return resume_at(c, facts::NPC_CLEANUP_SKIP);
 }
 
-// ---- LT-01: loot ownership query call (call row; ecx = the actor's handle) ----------------------------------------
+// LT-01 loot ownership call row; ecx = the actor's handle.
 int32_t lt01_body(ctx* c, const ix_record& r)
 {
     const uint32_t handle = static_cast<uint32_t>(c->rcx);
@@ -456,14 +437,13 @@ int32_t lt01_body(ctx* c, const ix_record& r)
     return RUN_ORIGINAL;
 }
 
-// ---- IX-20: the consumer window --------------------------------------------------------------------------------
+// IX-20 consumer window.
 uint64_t registry_va(int32_t index)
 {
     return va(facts::REGISTRY_BASE) + static_cast<uint64_t>(index) * facts::REGISTRY_STRIDE;
 }
 
-// The entry the consumer will take for this descriptor, read as the consumer reads it (registry enabled, index
-// inside its table); 0 when it would be null.
+// As the consumer reads it; 0 when it would be null.
 uint64_t descriptor_target(const uint32_t d[6])
 {
     const int32_t reg = static_cast<int32_t>(d[1]);
@@ -488,7 +468,7 @@ bool target_view_of(uint64_t entry, target_view* out)
 {
     memset(out, 0, sizeof(*out));
     if (entry == 0) {
-        return true;  // not present
+        return true;
     }
     out->present = 1;
     return load(entry + facts::E_TYPE, &out->type) && load(entry + facts::E_FLAGS, &out->flags) &&
@@ -499,7 +479,7 @@ bool target_view_of(uint64_t entry, target_view* out)
 bool actor_facts(uint64_t entry, uint64_t* flags, uint32_t* state, uint32_t* action)
 {
     uint64_t actor = 0;
-    uint16_t word = 0;  // the action is a u16: the bytes after it are not part of it
+    uint16_t word = 0;  // u16: the bytes after it are not part of it
     const bool ok = load(entry + facts::E_ACTOR, &actor) && actor != 0 && load(actor + facts::ACTOR_FLAGS, flags) &&
                     load(actor + facts::ACTOR_STATE, state) && load(actor + facts::ACTOR_ACTION, &word);
     *action = word;
@@ -532,7 +512,6 @@ void restore_state(const saved_state& s)
     store_bytes(va(facts::DESCRIPTOR), s.descriptor, sizeof(s.descriptor));
 }
 
-// Checks that touch nothing, then the swap. *touched = the game's interaction state was written (and restored).
 int32_t run_window(const request& q, bool* touched, uint32_t* target_handle)
 {
     *touched = false;
@@ -556,9 +535,9 @@ int32_t run_window(const request& q, bool* touched, uint32_t* target_handle)
         return WR_GUARDS_OFF;
     }
     if (g.gate(0) == 0) {
-        return WR_P1_BUSY;  // the consumer checks P1's controlled actor whoever starts the interaction
+        return WR_P1_BUSY;  // the consumer checks P1's controlled actor whoever starts it
     }
-    // The guest's entry, resolved now from its stable handle (never a pointer from another thread).
+    // From the stable handle, never a pointer from another thread.
     const uint64_t owner = g.resolve(q.source_handle);
     if (owner == 0) {
         return WR_SOURCE_GONE;
@@ -574,7 +553,7 @@ int32_t run_window(const request& q, bool* touched, uint32_t* target_handle)
     if (q.policy == POLICY_NPC) {
         uint64_t physics = 0;
         if (!load(owner + facts::E_PHYSICS, &physics) || physics == 0) {
-            return WR_SOURCE_GONE;  // the exact scan reads the source's physics object without a check
+            return WR_SOURCE_GONE;  // the exact scan reads the source's physics object unchecked
         }
     }
     if (q.policy != POLICY_TREASURE) {
@@ -591,7 +570,6 @@ int32_t run_window(const request& q, bool* touched, uint32_t* target_handle)
         return WR_BLOCKED;
     }
 
-    // From here on the game's interaction state is ours until restore_state().
     *touched = true;
     int32_t result = WR_TARGET_STALE;
     uint32_t d[6];
@@ -618,9 +596,7 @@ int32_t run_window(const request& q, bool* touched, uint32_t* target_handle)
     }
     *target_handle = d[4];
 
-    // The target, immediately before the call: the consumer takes registry[d1].table[d2] and dereferences it
-    // without a check. A stale descriptor (the entry gone, its handle reused, a sub-object torn down) never reaches
-    // the consumer.
+    // The consumer dereferences registry[d1].table[d2] unchecked, so a stale descriptor must never reach it.
     uint64_t target = descriptor_target(d);
     target_view view;
     if (target != 0 && d[4] != 0 && g.resolve(d[4]) != target) {
@@ -635,8 +611,7 @@ int32_t run_window(const request& q, bool* touched, uint32_t* target_handle)
             restore_state(saved);
             return WR_TARGET_STALE;
         }
-        // The resolver may have changed the tables: the entry read now must be the one validated above, and it is
-        // checked again in full (handle generation, sub-objects, script context). Anything else is refused.
+        // The resolver may have changed the tables: re-check in full.
         const uint64_t again = descriptor_target(d);
         target_view view_again;
         if (again != target || (d[4] != 0 && g.resolve(d[4]) != again) || !target_view_of(again, &view_again) ||
@@ -645,8 +620,7 @@ int32_t run_window(const request& q, bool* touched, uint32_t* target_handle)
             return WR_TARGET_STALE;
         }
     }
-    // The consumer expects the target in range of the source (bit 1, which the controlled actor's own scan sets).
-    // Set it for this call only; put the old byte back unless the consumer changed it.
+    // The consumer expects range bit 1, which only the controlled actor's scan sets.
     uint8_t range = 0;
     if (!load(target + facts::E_RANGE, &range)) {
         restore_state(saved);
@@ -671,8 +645,7 @@ int32_t run_window(const request& q, bool* touched, uint32_t* target_handle)
     return result;
 }
 
-// The world the request was made for: same epoch, a valid world, the same seat layout (a swap or a seat change
-// bumps the session generation), and the requesting seat still steers the character the request names.
+// The seat must still steer the character the request names.
 bool world_ok(const request& q, uint32_t epoch)
 {
     session::session_record s;
@@ -689,7 +662,7 @@ void count_result(int32_t result)
     }
 }
 
-}  // namespace
+}
 
 int32_t ix02(ctx* c, uint32_t epoch)
 {
@@ -756,10 +729,7 @@ int32_t mv07(ctx* c, uint32_t epoch)
     return patch::fail_open<ix_record, detail::g_slot, mv07_body>(c, epoch);
 }
 
-// After the stock pass (registers as the callee returned them, which are put back unchanged). One native pass per
-// steering guest: the controlled handle names the guest for the call and is restored right after. Never twice for
-// one character (a guest whose handle is the controlled one is P1's leader this frame), and no further pass once a
-// pass has requested an area change.
+// Stock registers are restored. Never twice per character, and no further pass once one requested an area change.
 void mv07_after(ctx* c, uint32_t epoch)
 {
     (void)c;
@@ -809,9 +779,7 @@ int32_t lt01(ctx* c, uint32_t epoch)
     return patch::fail_open<ix_record, detail::g_slot, lt01_body>(c, epoch);
 }
 
-// The window. With no request armed (every frame but the guest's press) it is the game's own consumer call. A
-// request is claimed only while P1's own trigger byte is clear: P1's interaction this frame goes first and the
-// request waits for the next frame (or its deadline).
+// A request waits while P1's trigger byte is set.
 int32_t ix20(ctx* c, uint32_t epoch)
 {
     const uint32_t row = static_cast<uint32_t>(c->index);
@@ -827,8 +795,7 @@ int32_t ix20(ctx* c, uint32_t epoch)
     if (!load(va(facts::TRIGGER), &trigger) || (trigger & 1) != 0) {
         return RUN_ORIGINAL;
     }
-    // Where the consumer call returns to, read before anything runs: without it the window could not take this
-    // frame's call, and the game's own consumer would run a second time after ours. The request waits instead.
+    // Without the return address the game's consumer would run again after ours.
     uint64_t back = 0;
     if (!return_address(c, &back)) {
         return RUN_ORIGINAL;
@@ -854,10 +821,10 @@ int32_t ix20(ctx* c, uint32_t epoch)
     q.touched = touched ? 1u : 0u;
     __atomic_store_n(&q.state, static_cast<uint32_t>(REQ_DONE), __ATOMIC_RELEASE);
     if (!touched) {
-        return RUN_ORIGINAL;  // nothing of the game's was written: its own consumer call runs as usual
+        return RUN_ORIGINAL;  // nothing of the game's was written
     }
     c->rax = 0;
-    c->resume = back;  // the window consumed this frame's consumer call (P1's trigger was clear)
+    c->resume = back;  // the window consumed this frame's consumer call
     return RESUME;
 }
 
@@ -890,9 +857,9 @@ bool attach()
         }
         return false;
     }
-    // The guests' prompt (IX-21) stands alone: cosmetic and optional, it never decides whether interactions attach.
+    // Optional: never decides whether interactions attach.
     prompt::attach(static_cast<uintptr_t>(patch::IMAGE_BASE));
-    // Chests to the combat log without a pause (TL-01/TL-02): optional too, both rows or neither.
+    // Both rows or neither.
     treasure_log::attach();
     return true;
 }
@@ -938,11 +905,11 @@ void read_state(uint32_t* pass_active, uint32_t* pass_slot, uint64_t* pass_entry
     *policy = g_last_policy;
 }
 
-}  // namespace hooks_detail
+}
 
 void test_fail_attach(bool fail)
 {
     __atomic_store_n(&g_test_fail_attach, fail ? 1u : 0u, __ATOMIC_RELEASE);
 }
 
-}  // namespace ilc::interaction
+}

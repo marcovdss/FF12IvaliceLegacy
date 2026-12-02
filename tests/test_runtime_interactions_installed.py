@@ -1,12 +1,3 @@
-"""Cross-system behaviour of the INSTALLED Proficiency runtime (the composed file), replayed through real
-Forge hook calls (R.hook165, 170, 110, 240, 182, 222) against a synthetic battle (runtime_world.py).
-
-Covers what single-line tests rarely do: the pushback budget across several sources, the MP give-back cap across a
-cast's targets and items, Haste and Bravery self-grants, immunities and never shortening a grant, once-per-cast rewards,
-and a full Cadence streak counting as a counter for every counter stage.
-
-Skips without IVALICE_LEGACY_GAME (see deployed_scripts.py).
-"""
 import unittest
 
 import deployed_scripts as D
@@ -304,9 +295,6 @@ class InstalledRuntimeTest(unittest.TestCase):
     # ---------- a full Cadence streak is a counter ----------
 
     def test_a_full_cadence_streak_counts_as_a_counter_for_every_counter_stage(self):
-        # Every stage that listens to 'counter' is replayed alone (in the first hybrid line's slot, under that pair's
-        # two jobs) with its conditions met, and a full Cadence streak is delivered through the Family hook. Stages that
-        # listen to a parry or block only ('guard') must NOT fire: a streak is a counter, not a parry.
         out = self.run_lua(r"""
           PARTY_IDS = {1}
           IvaliceLegacyFamily = {}
@@ -335,7 +323,7 @@ class InstalledRuntimeTest(unittest.TestCase):
             if conds.lured then caster.temporaryStatusEffects.lure = 1 end
             foe.temporaryStatusEffects.poison = (conds.ailing or conds.ailing2 or conds.ailing3) and 1 or 0
             foe.temporaryStatusEffects.slow = conds.slowed and 1 or 0
-            -- 0.1.44: a stage that reads Staggered needs a foe whose push budget is spent (cleared otherwise)
+            -- a stage that reads Staggered needs a foe whose push budget is spent (cleared otherwise)
             R.resetPushes()
             if conds.staggered then R.pushAllowance(900, works[900], 99999, 7) end
             IvaliceLegacyFamily.onFullCadence(caster, foe)

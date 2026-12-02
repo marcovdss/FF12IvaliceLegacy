@@ -1,5 +1,4 @@
--- Forge config/functions/62.lua: spell power for the party's casts (prototypes/magicks.lua). The original runs first, so
--- everything else stays Forge's own, and a foe's cast or a spell not in the table is untouched.
+-- Spell power for the party's casts (magicks.lua). The original runs first; foe casts and unlisted spells stay as is.
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/62.lua', 't', _ENV))()
 local M = rawget(_G, 'IvaliceLegacyMagicks')
 if not M then

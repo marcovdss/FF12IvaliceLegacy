@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op overlay: the status icon sets (see icons.h).
+// Status icon sets (see icons.h).
 #include "overlay/icons.h"
 
 #include "input/sha256.h"

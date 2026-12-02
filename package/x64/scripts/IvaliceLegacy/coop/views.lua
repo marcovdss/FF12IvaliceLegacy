@@ -1,8 +1,5 @@
--- Ivalice Legacy co-op: plain-Lua views of the native replies the Mod Menu page reads (status, seats, devices, events).
---
--- Like store.lua, this file never names a native record field. Fields are addressed by their position in the generated
--- schema (field order is part of the ABI), and tests/test_coop_lua_positions.py checks the kind and range at each
--- position, so a rename in the schema cannot silently break the page. The views use our own vocabulary.
+-- Plain-Lua views of the native replies the co-op page reads. Fields are addressed by schema position (part of the
+-- ABI); tests/test_coop_lua_positions.py pins each position.
 local M = {}
 
 -- Field positions inside the schema structs (0-based, the header is 0 where there is one).
@@ -104,7 +101,7 @@ function M.new(C)
   end
 
   -- CAPTURE_RESULT: a = outcome | action << 8 | slot << 16; b = binding kind | code << 8 (when captured).
-  -- The schema's on/off key action byte (0xFF) is not an action: no name is looked up for it and killSwitch is true.
+  -- The on/off key's action byte (0xFF) is not an action: no name lookup, killSwitch is true.
   function V.capture(ev)
     local action = (ev.a >> 8) & 0xFF
     local isKill = action == KILL

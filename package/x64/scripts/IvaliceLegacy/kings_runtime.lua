@@ -1,36 +1,8 @@
--- Ivalice Legacy: Kings of the zone. Every rare game (Bestiary entries 293-372) rules its zone: it is there on every
--- visit until it has been defeated once. After that it follows the game's own conditions (rolls, play time, chains and
--- so on), so it can return, but rarely.
---
--- Two small native pieces, each installed only when the original game is found:
---   0x3504BE    script command 0x5A9 (the engine's "100% Spawn Rare Monster" debug switch), after the call at 0x3504B9
---               that Bountiful Bundle may patch. Every asking thread that takes part in a King's chain answers for that
---               King alone (K.SPAWNERS): yes while that King has never been defeated, the game's own answer afterwards.
---               This includes the five Kings whose King row is held by a second thread (Ripe Rampager, Razorfin,
---               Dreadguard, Crypt Bunny, Glaring Eye): their asking "writer" threads are mapped too, so the latch that
---               brings the King in (a native roll OR this switch) settles deterministically while the King lives and
---               keeps its native roll after defeat. Spawners and maps outside the table keep the per-location answer
---               (K.HOMES presence 2), exactly as 0.7.0 gave them. The pairs are the 2026-11-08 effective-script study
---               of all 230 switch-asking threads in the 103 King maps.
---   0x1F28B70   the handler of btlAtelCanselInitialSpawnFlag in the script command table. Presence 3 only (Grey Molter,
---               whose map has no switch and whose entry is a play-time window): the command does nothing for the
---               undefeated King in its home, on the inference that a unit enters by default unless this command ran.
---               0.7.0 keyed this on the asking thread's actor class, but at cancel time a never-entered spawner has no
---               unit flag and no class row yet, so that key could never fire; 0.8.0 keys on (location, thread index),
---               the same identity the 0x5A9 hook uses (K.CANCEL_SKIPS). For every other spawner, and after a defeat,
---               the game's handler 0x5102D0 runs.
--- Scripts (patches/kings.json, same-length edits, natural conditions intact when the switch says no): Cultsworn Lich and
--- Evil Spirit are made to ask the switch. Several spawners can hold one King (Wary Wolf, Matriarch Bomb, Grimalkin, Disma,
--- Evil Spirit): each selection tests their shared one-King flag first, flag < (natural roll OR switch), so the first
--- spawner the party triggers takes the King and the rest keep their ordinary foes. A spawner the game restores from
--- memory to an ordinary group has an ordinary class and so gets the native answer: that entry may have no King.
--- Keep Bountiful Bundle's "Always Spawn Rare Game" off: it makes the native answer always 1, which brings every defeated
--- King back on every visit. Never replace a spawner's unit: every spawner goes on to set its direction, level and so on
--- through the unit's work pointer, so a spawner given "no unit" (0xFF) crashes the game.
--- "Defeated" is the game's own Bestiary count, which the save keeps: the save image is at 0x2164280 and entry n's byte is
--- at +0xB603+n. The class table's +0x52 counts from 0 (Nekhbet 330) while these count from 1 (331). The byte is encoded:
--- 0 unknown, 1 recorded without a kill (0x315A90), otherwise kills + 1 (getter 0x315434, increment 0x31582D). So a King
--- is defeated only when its byte is 2 or more.
+-- Kings of the zone: every rare game (Bestiary 293-372) appears on each visit until defeated once, then follows the
+-- game's own spawn conditions. Hooks script command 0x5A9 (rare-spawn switch, site 0x3504BE) per spawner thread and
+-- the btlAtelCanselInitialSpawnFlag handler (table slot 0x1F28B70) for presence-3 homes.
+-- Never give a spawner "no unit" (0xFF): it still writes direction and level through the unit pointer and crashes.
+-- Bestiary byte (save image 0x2164280 + 0xB603 + n): 0 unknown, 1 seen, else kills + 1, so defeated means >= 2.
 local K = {version = '0.8.0'}
 
 K.FIRST, K.LAST = 293, 372
@@ -49,10 +21,8 @@ K.CANCEL_COUNT = 0x2C
 -- +0x600 recognised spawners {u32 location, u16 thread index, u16 Bestiary entry},
 -- then the cancel-skip pairs in the same shape, directly after them.
 
--- Home locations of every King (field maps whose scripts set the King's roster row; location ids from the map names).
--- Presence 0: natural spawn rules (Aeros, Ishteen's mic_e01 twin, Larva Eater's gil_e/f/g spawners). 1: forced until
--- defeated, a recognised own spawner only (no home uses this now). 2: any unmapped asker in this location gets yes
--- until defeated. 3: no switch on the map: its spawn cancel does nothing until defeated (K.CANCEL_SKIPS).
+-- Home locations of every King. Presence 0: native rules. 1: forced until defeated, own spawner only (unused).
+-- 2: any unmapped asker here gets yes until defeated. 3: no switch on the map; its spawn cancel is skipped.
 K.HOMES = {  -- {location, Bestiary entry, presence}
   {505, 293, 2},  -- Aspidochelon (srb_b03)
   {358, 294, 2},  -- Aerieel (lus_a02)
@@ -165,13 +135,9 @@ K.HOMES = {  -- {location, Bestiary entry, presence}
   {385, 372, 2},  -- Urutan Exile (ene_a07)
 }
 
--- Every asking thread that takes part in a King's chain: the King's own spawners (including every spawner of the
--- multi-spawner Kings), and the writers of the five indirect Kings. The thread index is u16 [thread] (stored at
--- 0x2665EB). Each pair answers for its own King alone: yes until that King is defeated, then the game's own answer,
--- so a defeated King stays out beside a living neighbour. Generated from kings-force-map.json, 2026-11-08; each
--- (location, Bestiary) pair exists in K.HOMES with presence 2. Threads outside the table (trophy sequences, ordinary
--- spawners that ask for their own gates) keep the location answer. Each map's trophy thread also asks, sets no unit,
--- and keeps the location answer.
+-- Every asking thread in a King's chain (own spawners and the writers of the five indirect Kings); the thread index is
+-- u16 [thread], stored at 0x2665EB. Each answers yes until its own King is defeated, then natively. Each pair is a
+-- presence-2 home; unlisted threads keep the location answer.
 K.SPAWNERS = {  -- {location, thread, Bestiary entry}
   {133, 31, 330},  -- Terror Tyrant (dst_c02)
   {137, 23, 329},  -- Grimalkin (pla_a01)
@@ -368,8 +334,7 @@ K.SPAWNERS = {  -- {location, thread, Bestiary entry}
   {1141, 56, 343},  -- Tower (rbl_n02)
 }
 
--- The presence-3 pairs: spawner threads whose cancel is skipped while their King is undefeated. Grey Molter is the
--- only such King; its thread never asks the switch, so it cannot appear in K.SPAWNERS.
+-- Presence-3 spawners whose cancel is skipped while their King lives. Grey Molter's thread never asks the switch.
 K.CANCEL_SKIPS = {  -- {location, thread, Bestiary entry}
   {216, 20, 345},  -- Grey Molter: the only presence-3 King
 }
@@ -395,7 +360,7 @@ local function matches(address, expected)
   return true
 end
 
--- Same exe and save namespace checks as Proficiency: only the Legacy build of the game (LEGCY_ saves).
+-- Same exe and save namespace checks as Proficiency: Legacy game build only (LEGCY_ saves).
 local function text(s, wide)
   local out = {}
   for i = 1, #s do
@@ -409,8 +374,8 @@ function K.legacyMode()
     and matches(0xD113D4, text('LEGCY_\0')) and matches(0xD12200, text('%sLEGCY_%03d\0', true))
 end
 
--- Validates the tables: every entry a King, every location a plain id, no duplicates, every pair a home,
--- cancel skips only presence-3 homes, and the block big enough for all three tables.
+-- Validates the tables: every entry a King, plain location ids, no duplicates, every pair a home, cancel skips only
+-- presence-3 homes, and a block big enough for all three tables.
 function K.validate(homes)
   local seen = {}
   for i, h in ipairs(homes) do
@@ -445,7 +410,7 @@ function K.validate(homes)
   return true
 end
 
--- The data block as bytes (pure: tested offline).
+-- Pure: tested offline.
 function K.dataBytes(homes, on)
   local b = {}
   for i = 1, K.DATA_SIZE do b[i] = 0 end
@@ -609,12 +574,10 @@ legacy_kings_cancel_run:
 legacy_kings_data:
   .dq 0x00
 ]]
--- Every absolute address is loaded into a register first: an assembler may encode "[imm]" as rip-relative for
--- registers other than rax (Keystone does), which would read the wrong address. rbx is the handler's calling thread
--- (+0x30 its actor; flag 4 = has a unit; +0xE68 its class). The tail call at 0x26B4E0 reads only rcx and edx.
--- legacy_kings_cancel replaces a handler (rdx = thread): the game's handler reads only rdx, so r8-r11, rax and rcx are free.
--- It keys on the thread's own index (u16 [rdx], stored at 0x2665EB) and the live location - the same identity the rare
--- hook uses - because a spawner that has never entered has no unit flag and no class row yet (2026-11-07 RE study, Q3).
+-- Absolute addresses go through a register: Keystone encodes "[imm]" as rip-relative for registers other than rax.
+-- rbx is the calling thread (+0x30 actor; flag 4 = has a unit; +0xE68 class); the tail call at 0x26B4E0 reads only
+-- rcx and edx. The cancel handler reads only rdx, so r8-r11, rax and rcx are free; it keys on u16 [rdx] and the
+-- location because a never-entered spawner has no unit flag or class row yet.
 K.SYMBOLS = {'legacy_kings_rare', 'legacy_kings_cancel', 'legacy_kings_data'}
 K.RARE_PATCH = 'jmp %legacy_kings_rare%'
 
@@ -651,8 +614,7 @@ function K.install()
     state.failed = true; log('not installed: code block rejected (' .. tostring(err) .. ')'); return false
   end
   memory.u64[slot] = data
-  -- The site and the table slot last, once the block and its data are in place. Both stay inert until K.setOn.
-  -- memory.assemble reports most failures by returning 0, not by throwing; and the site must really have changed.
+  -- Site and table slot last, once the block is in place; inert until K.setOn. memory.assemble often fails by returning 0.
   local placed
   done, placed = pcall(memory.assemble, K.RARE_PATCH, K.RARE_SITE)
   if not done or not placed or placed == 0 or matches(K.RARE_SITE, K.ORIGINAL) then
@@ -698,8 +660,7 @@ function K.report(location)
   if #here > 0 then log(string.format('location %d: %s', location, table.concat(here, ', '))) end
 end
 
--- On from the start: the hook reads the live location and defeat counts at each decision, so a save loaded at
--- any point is handled from its first map. The map report is diagnostics only.
+-- The hook reads the live location and defeat counts per decision, so any loaded save works.
 function K.register()
   local installed = K.install()
   if installed then K.setOn(true) end

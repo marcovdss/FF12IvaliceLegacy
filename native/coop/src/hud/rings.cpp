@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the AoE-only ring rule (see rings.h).
 #include "hud/rings.h"
 
 #include "control/control.h"
@@ -25,7 +24,7 @@ using detail::zero_bytes;
 
 constexpr uint32_t REGULARS = 6;
 
-// The first bytes of every game function the operation reaches (pinned build); any other bytes -> no operation.
+// Any other bytes mean no operation.
 struct prologue {
     uint64_t va;
     uint8_t n;
@@ -34,14 +33,14 @@ struct prologue {
 constexpr prologue PROLOGUES[] = {
     {FN_AREA_INFO, 10, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20}},
     {FN_TARGET_LIVE, 8, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0xD9}},
-    // the 4-instruction thunk (mov r9d, edx; mov edx, ecx; mov rcx, [UI]; jmp 0x2911d0)
+    // thunk: mov r9d, edx; mov edx, ecx; mov rcx, [UI]; jmp 0x2911d0
     {FN_RING_CREATE, 17, {0x44, 0x8B, 0xCA, 0x8B, 0xD1, 0x48, 0x8B, 0x0D, 0x54, 0xD4, 0xE0, 0x01, 0xE9, 0x9F, 0x27, 0x00,
                           0x00}},
     // the factory it jumps to
     {0x2911D0, 16, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57}},
 };
-// What RG-01 relies on: the call's arguments (edx = r14d target, r8d = owner +0xdc action, ecx = page +0x2fe0
-// caster, r9d = row flags & 2) and 0x27dc10's entry (no ring without a target; the flag in r9d).
+// RG-01 relies on edx = r14d target, r8d = +0xdc action, ecx = page +0x2fe0 caster, r9d = row flags & 2;
+// 0x27dc10 makes no ring without a target.
 struct pin {
     uint64_t va;
     uint8_t n;
@@ -80,7 +79,7 @@ const game_fns* volatile g_test_fns = nullptr;
 const seat_aim* volatile g_test_aims = nullptr;
 patch::record_slot<rings_record> g_slot = {};
 
-// Co-op thread.
+// Co-op thread only.
 uint32_t g_published = 0;
 uint64_t g_generation = 0;
 bool g_in_flight = false;
@@ -92,7 +91,7 @@ uint8_t g_seat_colours[ILC_SEATS] = {ILC_COLOUR_GOLD, ILC_COLOUR_SAPPHIRE, ILC_C
 uint8_t g_character_colours[REGULARS] = {ILC_COLOUR_SAPPHIRE, ILC_COLOUR_PINK, ILC_COLOUR_AMETHYST,
                                          ILC_COLOUR_BRONZE,   ILC_COLOUR_EMERALD, ILC_COLOUR_GOLD};
 
-// Game thread: the rings this module made (by target; the node itself is found again by its key).
+// Game thread only; the node is found again by its key.
 applied_ring g_applied[SEATS] = {};
 volatile uint32_t g_applied_count = 0;
 
@@ -164,8 +163,7 @@ game_fns live_fns()
     return f;
 }
 
-// Release every live node of the area list keyed by `target`, as the game's own release does (bit 0 and the key
-// cleared; the per-frame tick fades and frees it). Game thread.
+// As the game's own release: bit 0 and the key cleared; the per-frame tick fades and frees it. Game thread.
 uint32_t release_target(uint64_t ui, uint32_t target)
 {
     if (ui == 0 || target == 0) {
@@ -234,13 +232,13 @@ int32_t trigger_body(patch::ctx* c, const rings_record& r)
         return patch::RUN_ORIGINAL;
     }
     if (!stock_ring_allowed(static_cast<uint16_t>(c->r8))) {
-        c->r9 = STOCK_NO_RING;  // 0x27dc10 still releases the other rings, then makes none (as for any non-area action)
+        c->r9 = STOCK_NO_RING;  // 0x27dc10 still releases the other rings, then makes none
         bump(g_counters.cleave_gated);
     }
     return patch::RUN_ORIGINAL;
 }
 
-// The action row's radius and flags (the action table the game loaded: rows below 4 GiB, resource base 0).
+// Action table rows lie below 4 GiB, resource base 0.
 bool read_area(session::game_reader& r, uint16_t action, uint8_t* kind)
 {
     uintptr_t resource = 1;
@@ -297,9 +295,8 @@ bool same_rings(const seat_ring* a, const seat_ring* b)
     return true;
 }
 
-}  // namespace
+}
 
-// ---- the rule ----------------------------------------------------------------------------------------------------------------
 uint8_t area_kind(uint8_t radius, uint32_t flags)
 {
     if (radius == 0 || (flags & (1u << 12)) != 0) {
@@ -347,7 +344,7 @@ uint32_t wanted_target(const seat_aim& a)
     return ring_allowed(a.action, family_of_page(a.page), a.area_kind) ? a.target : 0;
 }
 
-// ---- the operation (game thread) -------------------------------------------------------------------------------------------
+// Game thread.
 int32_t run_job(uint64_t ui, uint32_t epoch)
 {
     bump(g_counters.jobs);
@@ -358,7 +355,7 @@ int32_t run_job(uint64_t ui, uint32_t epoch)
     zero_bytes(next, sizeof(next));
     if (have) {
         const game_fns f = live_fns();
-        // Oldest aim first: on a shared target the most recent seat's colour is written last.
+        // Oldest aim first, so on a shared target the most recent seat's colour is written last.
         for (uint32_t order = 0; order < SEATS; ++order) {
             for (uint32_t s = 0; s < SEATS; ++s) {
                 const seat_ring& w = rec.seats[s];
@@ -392,7 +389,6 @@ int32_t run_job(uint64_t ui, uint32_t epoch)
             }
         }
     }
-    // Rings we made that nothing wants now (page closed, action or target changed, refused, switched off).
     for (const applied_ring& old : g_applied) {
         if (old.target == 0) {
             continue;
@@ -412,17 +408,16 @@ int32_t run_job(uint64_t ui, uint32_t epoch)
     return have ? 1 : 2;
 }
 
-// ---- module ---------------------------------------------------------------------------------------------------------------
 bool attach(uintptr_t image_base)
 {
     g_base = image_base;
     uint32_t mask = 0;
     session::game_reader r(image_base);
-    // Fail closed: without the pinned functions no ring is ever made (the stock rings stay as they are).
+    // Fail closed: without the pinned functions no ring is ever made.
     if (pinned(r, PROLOGUES) && gtq::register_op(OP_HUD_RINGS, ILC_SITE_SUBSYS_TARGETS_CARDS, op_rings)) {
         mask |= 1u;
     }
-    // RG-01 on its own: without its pins the stock target list keeps its native rings (Attack included).
+    // Without its pins the stock target list keeps its native rings.
     const uint32_t row = static_cast<uint32_t>(ROW_TRIGGER);
     if (pinned(r, TRIGGER_PINS) && patch::set_handler(row, trigger_call) && patch::set_site_armed(row, true)) {
         mask |= 2u;
@@ -508,7 +503,7 @@ void step(uint64_t now_ms)
                                                       static_cast<uint8_t>(s + 1), e.member);
         rec.seats[s] = {a.caster, target, a.action, static_cast<uint8_t>(colour < 7 ? colour : 0), 0};
     }
-    // Order: by when each seat aimed (ties by seat number).
+    // By aim time, ties by seat number.
     for (uint32_t s = 0; s < SEATS; ++s) {
         uint8_t order = 0;
         for (uint32_t o = 0; o < SEATS; ++o) {
@@ -589,7 +584,6 @@ status_view status()
     return v;
 }
 
-// ---- host tests -------------------------------------------------------------------------------------------------------------
 void test_reset()
 {
     zero_bytes(const_cast<counters*>(&g_counters), sizeof(counters));
@@ -620,4 +614,4 @@ uint32_t test_release(uint64_t ui, uint32_t target) { return release_target(ui, 
 void test_set_aims(const seat_aim* aims) { g_test_aims = aims; }
 int32_t test_row() { return ROW_TRIGGER; }
 
-}  // namespace ilc::hud::rings
+}

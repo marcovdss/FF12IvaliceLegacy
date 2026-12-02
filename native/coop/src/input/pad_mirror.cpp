@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: per-seat pad mirror (see pad_mirror.h).
 #include "input/pad_mirror.h"
 
 #include <string.h>
@@ -24,7 +23,7 @@ void write(uint32_t s, const pad_view& v)
     __atomic_store_n(&e.ver, odd + 1u, __ATOMIC_RELEASE);
 }
 
-}  // namespace
+}
 
 void record(const ilc_seat_input_frame* frames, const ilc_seat_action_frame* actions)
 {
@@ -82,4 +81,4 @@ void test_write(uint32_t seat, const pad_view& v)
     }
 }
 
-}  // namespace ilc::pads
+}

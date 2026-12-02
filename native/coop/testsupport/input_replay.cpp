@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module, host tests only: scripted device world, recorder and transcript replay.
 #include "input_replay.h"
 
 #include <stdlib.h>
@@ -9,7 +8,6 @@ namespace {
 
 world_state g_world;
 
-// ---- scripted world ------------------------------------------------------------------------------------------
 constexpr uint32_t WORLD_HANDLES = 64;
 struct world_handle {
     uint64_t id;
@@ -29,7 +27,7 @@ world_sdl_device* by_instance(int32_t instance_id)
     return nullptr;
 }
 
-// Enumeration as SDL would report it now: devices that are attached and not omitted, in list order.
+// Attached and not omitted, in list order.
 int32_t enumerated(int32_t index)
 {
     int32_t seen = 0;
@@ -164,7 +162,6 @@ public:
 world_xinput_api g_world_xinput;
 world_sdl_api g_world_sdl;
 
-// ---- transcript ------------------------------------------------------------------------------------------------
 enum rec_kind : uint8_t {
     REC_XI_GET = 1, REC_PUMP, REC_COUNT, REC_INFO, REC_OPEN, REC_HINFO, REC_ATTACHED, REC_READ, REC_CLOSE,
 };
@@ -175,7 +172,7 @@ struct rec {
     uint16_t reserved;
     int32_t index;    // slot, enumeration index, or count result
     uint64_t handle;  // handle argument or open() result
-    uint32_t value;   // XInput rc
+    uint32_t value;
     uint32_t reserved2;
     union {
         xinput_reading xr;
@@ -310,7 +307,7 @@ uint32_t g_tx_size = 0;
 uint32_t g_tx_pos = 0;
 uint32_t g_tx_mismatches = 0;
 
-// The next record if it has this kind and these arguments; otherwise a mismatch (and nothing is consumed).
+// Otherwise a mismatch, and nothing is consumed.
 const rec* next(rec_kind kind, int32_t index, uint64_t handle, bool check_index, bool check_handle)
 {
     if (g_tx_pos + sizeof(rec) > g_tx_size) {
@@ -394,7 +391,7 @@ public:
 transcript_xinput_api g_tx_xinput;
 transcript_sdl_api g_tx_sdl;
 
-}  // namespace
+}
 
 world_state& world()
 {
@@ -488,4 +485,4 @@ uint32_t transcript_remaining()
     return (g_tx_size - g_tx_pos) / static_cast<uint32_t>(sizeof(rec));
 }
 
-}  // namespace ilc::input::test
+}

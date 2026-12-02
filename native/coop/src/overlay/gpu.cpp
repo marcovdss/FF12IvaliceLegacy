@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op overlay: the D3D11 side (see gpu.h). Render thread only (the OV-01 handler), inside the guard.
+// D3D11 side (see gpu.h). Render thread only (the OV-01 handler), inside the guard.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -15,7 +15,7 @@
 namespace ilc::overlay::gpu {
 namespace {
 
-// The renderer's D3D objects (the creation call's out-parameters, 0x625a64: OV-V3).
+// The creation call's out-parameters (0x625a64, OV-V3).
 constexpr uint32_t RENDERER_DEVICE = 0x108;
 constexpr uint32_t RENDERER_CONTEXT = 0x110;
 constexpr uint32_t RENDERER_SWAP = 0x118;
@@ -92,7 +92,7 @@ void release_all()
     g_res.icons_failed = 0;
 }
 
-// A creation failure is final for that device: g_res.device keeps it, so frame() does not try again every frame.
+// Final for that device: g_res.device keeps it so frame() does not retry every frame.
 bool fail(uint32_t object, HRESULT hr)
 {
     ID3D11Device* const d = g_res.device;
@@ -105,7 +105,7 @@ bool fail(uint32_t object, HRESULT hr)
     return false;
 }
 
-// The active theme's atlas as an immutable R8 texture and its view (both or neither).
+// Immutable R8 texture and view, both or neither.
 HRESULT make_atlas(ID3D11Device* d, ID3D11Texture2D** tex, ID3D11ShaderResourceView** srv)
 {
     *tex = nullptr;
@@ -140,9 +140,8 @@ HRESULT make_atlas(ID3D11Device* d, ID3D11Texture2D** tex, ID3D11ShaderResourceV
     return S_OK;
 }
 
-// A theme switch (theme::take_pending moved the generation on): the new atlas texture replaces the old one. A texture
-// that cannot be created is reported to the theme module (the co-op thread falls back to the default) and that
-// generation is not tried again; the frame draws nothing meanwhile.
+// A failed texture is reported to the theme module (which falls back to the default) and that generation is not
+// retried; nothing draws meanwhile.
 bool refresh_atlas(ID3D11Device* d)
 {
     const uint32_t gen = theme::atlas_generation();
@@ -169,8 +168,7 @@ bool refresh_atlas(ID3D11Device* d)
 
 uint32_t g_want_icons = 0;   // render thread: the set this frame draws with (want_icons)
 
-// The status icon set's texture: made when the wanted set is not the one held (both or neither). A set whose texture
-// cannot be made is reported once (the co-op thread drops it from the chain) and draws nothing meanwhile.
+// Both or neither. A failed set is reported once (the co-op thread drops it from the chain) and draws nothing.
 void refresh_icons(ID3D11Device* d)
 {
     const uint32_t id = g_want_icons;
@@ -309,7 +307,7 @@ bool create(ID3D11Device* d)
     return true;
 }
 
-// ---- the state guard ---------------------------------------------------------------------------------------------------
+// ---- the state guard ----
 struct saved_state {
     uint32_t valid;
     ID3D11DeviceContext* context;
@@ -345,7 +343,7 @@ struct saved_state {
 };
 saved_state g_saved = {};
 
-// The slots the guard saves and the ones the draw binds (host tests: every bound slot is saved).
+// Host tests check that every bound slot is saved.
 constexpr const char* SAVED[] = {"IA.layout", "IA.topology", "IA.vb0", "VS", "PS", "GS", "HS", "DS", "PS.srv0",
                                  "PS.srv1", "PS.sampler0", "RS.state", "RS.viewports", "RS.scissors", "OM.blend", "OM.depth",
                                  "OM.targets"};
@@ -408,7 +406,7 @@ void restore()
     c->RSSetScissorRects(s.scissor_n, s.scissor_n != 0 ? s.scissors : nullptr);
     c->OMSetBlendState(s.blend, s.blend_factor, s.sample_mask);
     c->OMSetDepthStencilState(s.depth, s.stencil_ref);
-    // Render targets back as they were, the UAVs left alone (KEEP): the draw never touched them.
+    // UAVs are left alone (KEEP): the draw never touches them.
     UINT n = 0;
     for (UINT k = 0; k < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++k) {
         if (s.rtv[k] != nullptr) {
@@ -417,7 +415,6 @@ void restore()
     }
     c->OMSetRenderTargetsAndUnorderedAccessViews(n, n != 0 ? s.rtv : nullptr, s.dsv, 0,
                                                  D3D11_KEEP_UNORDERED_ACCESS_VIEWS, nullptr, nullptr);
-    // The references the Get calls took.
     drop(s.layout);
     drop(s.vb);
     drop(s.vs);
@@ -497,7 +494,7 @@ bool field(uint64_t renderer, uint32_t offset, T** out)
     return true;
 }
 
-// The swap chain's device is the renderer's device, and the context is that device's immediate context.
+// The swap chain's device must be the renderer's, and the context its immediate context.
 bool pair_ok(ID3D11Device* d, ID3D11DeviceContext* c, IDXGISwapChain* sc)
 {
     const uint64_t dv = reinterpret_cast<uint64_t>(d);
@@ -539,8 +536,7 @@ bool icons_ready(uint32_t set_id)
 
 bool prepare_atlas()
 {
-    // The active theme's decoded atlas: theme::attach made it at the boot; host tests (and an attach that ran before
-    // the boot's theme step) get the built-in default here. Never on the render thread.
+    // Host tests, or an attach before the boot's theme step, get the built-in default here. Never on the render thread.
     if (theme::atlas_bytes() == nullptr) {
         theme::attach(nullptr);
     }
@@ -633,6 +629,75 @@ int32_t frame(uint64_t renderer, const batch& b, frame_info* info)
     return DRAWN;
 }
 
+int32_t draw_into(uint64_t renderer, uint64_t resource, uint32_t w, uint32_t h, uint32_t clear, const batch& b,
+                  target_info* info)
+{
+    *info = target_info{};
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* context = nullptr;
+    if (renderer == 0 || resource == 0 || !field(renderer, RENDERER_DEVICE, &device) ||
+        !field(renderer, RENDERER_CONTEXT, &context)) {
+        return NO_RENDERER;
+    }
+    if (g_res.device != device || g_res.ready == 0 || g_res.failed != 0) {
+        return CREATE_FAILED;
+    }
+    ID3D11Texture2D* tex = nullptr;
+    IUnknown* unknown = reinterpret_cast<IUnknown*>(resource);
+    if (FAILED(unknown->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&tex))) || tex == nullptr) {
+        return TARGET_QUERY;
+    }
+    D3D11_TEXTURE2D_DESC td = {};
+    tex->GetDesc(&td);
+    info->w = td.Width;
+    info->h = td.Height;
+    info->format = td.Format;
+    info->samples = td.SampleDesc.Count;
+    info->bind = td.BindFlags;
+    ID3D11Device* owner = nullptr;
+    tex->GetDevice(&owner);
+    const bool same = owner == device;
+    drop(owner);
+    if (!same) {
+        tex->Release();
+        return TARGET_DEVICE;
+    }
+    if (td.Width != w || td.Height != h || td.Width < MIN_W || td.Height < MIN_H || td.SampleDesc.Count != 1 ||
+        td.ArraySize != 1 || td.MipLevels < 1 || (td.BindFlags & D3D11_BIND_RENDER_TARGET) == 0 || !format_ok(td.Format)) {
+        tex->Release();
+        return TARGET_DESC;
+    }
+    ID3D11RenderTargetView* rtv = nullptr;
+    if (FAILED(device->CreateRenderTargetView(tex, nullptr, &rtv)) || rtv == nullptr) {
+        tex->Release();
+        return RTV_FAILED;
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (FAILED(context->Map(g_res.vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)) || mapped.pData == nullptr) {
+        rtv->Release();
+        tex->Release();
+        return MAP_FAILED;
+    }
+    const space s = make_space(td.Width, td.Height);
+    vertex* v = static_cast<vertex*>(mapped.pData);
+    uint32_t quads = 0;
+    for (uint32_t k = 0; k < b.count() && k < QUAD_CAP; ++k) {
+        expand(b.at(k), s, v + 6 * quads);
+        ++quads;
+    }
+    context->Unmap(g_res.vb, 0);
+    save(context);
+    const FLOAT colour[4] = {static_cast<FLOAT>(clear & 0xFFu) / 255.0f, static_cast<FLOAT>(clear >> 8 & 0xFFu) / 255.0f,
+                             static_cast<FLOAT>(clear >> 16 & 0xFFu) / 255.0f, static_cast<FLOAT>(clear >> 24) / 255.0f};
+    context->ClearRenderTargetView(rtv, colour);
+    bind(context, rtv, td.Width, td.Height);
+    context->Draw(quads * 6, 0);
+    restore();
+    rtv->Release();
+    tex->Release();
+    return DRAWN;
+}
+
 void restore_after_fault()
 {
     restore();
@@ -675,6 +740,9 @@ const char* result_name(int32_t r)
     case BAD_BACK_BUFFER: return "back buffer too small or unsupported format";
     case RTV_FAILED: return "render target view failed";
     case MAP_FAILED: return "vertex buffer map failed";
+    case TARGET_QUERY: return "not a 2D texture";
+    case TARGET_DESC: return "texture size, samples, bind flags or format do not fit";
+    case TARGET_DEVICE: return "texture of another device";
     default: return "unknown";
     }
 }

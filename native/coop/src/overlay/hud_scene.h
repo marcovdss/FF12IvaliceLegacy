@@ -1,31 +1,10 @@
-// Ivalice Legacy co-op overlay: the HUD elements around the seat windows, composed into the quad batch (pure).
-//
-// The HUD layout (mockup v2), authored
-// at 1920x1080 (the mockup's 1366x768 times 1.406). Outlined text straight on the world, thin bars, no panels. Every
-// face, size, colour and mark comes from the active theme (theme.h, marks.h); the geometry below is the engine's.
-//
-//  * party_list (bottom-right; replaces the native panel, hidden by its draw bit: hide.h): per row a seat diamond
-//    with its numeral and a thin seat-colour edge (a gambit ally: no diamond), a gold G while gambits are on, the
-//    name, HP big and max small, MP, the HP gauge with the damage ghost, Player 1's controlled row on the vanilla blue
-//    band, the action line (the action only: "Attack", "Cure"; never its target, the target lines show that;
-//    "Choosing..." while that seat's menu is open; the action gauge), status tokens with seconds left, low HP glowing
-//    red, and the weapon-state word
-//    (Guard, Cadence, Flow) while live. Rows are bottom-anchored: 1..4 rows end on PARTY_BOTTOM.
-//  * target_info (top-left; replaces the native window, hidden by its draw bit): an edge in the seat colour of the
-//    last player who targeted, "Target Info" and the Libra / Anti-Libra badge, level and name (red when 10+ above the
-//    party) with the King / Crowned / Mark tag, the HP bar with its ghost, HP numbers and percentage (Libra), Weak /
-//    Half / Null (Libra), statuses with seconds (immune ones greyed and struck), the Legacy states line (always),
-//    drops with Hunter's Insight knowledge and STEAL. Never a charge gauge (the removed cast bar).
-//  * battle_log (top-right; replaces the native log: its text skipped at HD-01, its second window hidden): "Battle
-//    Log" with the chain ("Chain 12 - Lv 2") on the right, then the lines newest at the bottom, each with a glowing
-//    dot (seat colour, silver gambit ally, copper foe, green reward) and the seat numeral, the line in runs coloured as
-//    number_colors.lua colours numbers (dealt white, taken red, HP healed green), tags (CRIT, WEAK, ..., the proc tag
-//    from the script channel) in gold. Faster fading than the old layer (style::LOG_LIFE_MS).
-// (The top-centre Wait line, "Wait" and the holders' diamonds, was removed: it only held screen space. The Wait rule
-// itself is unchanged: wait/wait.h.)
-//
-// Geometry: the constants below. The party list starts at PARTY_X, right of the seat slots (P4's window ends at 1172:
-// scene.h), so the slots and the list never meet in either party size (host tests: HudLayoutTest). Target Info and
+// HUD elements around the seat windows, composed into the quad batch (pure). Authored at 1920x1080; every face, size,
+// colour and mark comes from the active theme (theme.h, marks.h), the geometry below is the engine's.
+//   * party_list (bottom-right; replaces the native panel, hidden by its draw bit: hide.h). Rows are bottom-anchored:
+//     1..4 rows end on PARTY_BOTTOM.
+//   * target_info (top-left; replaces the native window, hidden by its draw bit).
+//   * battle_log (top-right; replaces the native log: its text skipped at HD-01, its second window hidden).
+// The party list starts right of the seat slots (P4's window ends at 1172: scene.h), so they never meet. Target Info and
 // the log drop BOSS_DY while the native boss gauge shows.
 #pragma once
 
@@ -47,7 +26,7 @@ namespace ilc::overlay::hud_scene {
 constexpr float PARTY_X = 1290.0f;         // the list's left edge (the seat diamond)
 constexpr float PARTY_W = 604.0f;          // to x 1894
 constexpr float PARTY_BOTTOM = 1066.0f;    // the last row's bottom
-constexpr float PARTY_PITCH = 59.0f;       // row to row
+constexpr float PARTY_PITCH = 59.0f;
 constexpr float PARTY_ROW_H = 56.0f;
 // Offsets inside a row (from PARTY_X and the row's top).
 constexpr float ROW_EDGE_X = 25.0f;
@@ -87,6 +66,7 @@ constexpr float LOG_TEXT_DX = 20.0f;        // dot -> numeral / text
 
 constexpr float BOSS_DY = 54.0f;            // the native boss gauge shows: Target Info and the log move down
 constexpr uint64_t LOG_LIFE_MS = 4000;      // the overlay's faster log fade (the view's own setting wins)
+constexpr uint64_t SLIDE_MS = 180;          // a new log line fades in and pushes the others up over this
 
 // ---- per-element budgets (quads; QUAD_CAP holds them all plus the seat windows and the test card) ---------------------
 constexpr uint32_t BUDGET_PARTY = 900;
@@ -116,12 +96,14 @@ struct input {
     uint8_t reserved[5];
     uint64_t ti_since;                           // when Target Info's target last changed (its name's carousel)
     const icons::set* icon_set;                  // the status icon set drawn (its texture bound), or null: tokens
+    uint32_t picker_handle;                      // the stock leader picker's cursored member: its row takes the band
+    uint32_t reserved2;
 };
 
 struct output {
-    uint32_t drawn;                // bit per element drawn this frame
+    uint32_t drawn;
     uint32_t refused;              // bit per element left out (its budget or the batch ran out: rolled back)
-    uint32_t quads[EL_COUNT];      // quads each element used
+    uint32_t quads[EL_COUNT];
 };
 
 // Each element: draws into the batch, rolled back whole if it would pass its budget or the batch refuses a quad.
@@ -135,11 +117,12 @@ output compose(batch& b, const input& in);
 // ---- pure helpers (tested directly) ----------------------------------------------------------------------------------
 // Row k of n (bottom-anchored) and its top.
 float party_row_top(uint32_t index, uint32_t rows);
+// The party row whose actor handle is `handle` (the stock leader picker's cursor), -1 none.
+int32_t picker_row(const hud::hud_snapshot* snap, uint32_t handle);
 // The seat of a party row (snapshot hud_unit::seat, 1..4) holds an open co-op menu in the view.
 bool seat_choosing(const hud::menus_draw::menu_view* menus, uint8_t seat);
 // The seat colour of seat 1..4 as rgba (the rows record's resolved colour; a default when unknown).
 uint32_t seat_rgba(const hud::party_rows::rows_record* rows, uint8_t seat);
-// The battle log line's dot colour.
 uint32_t dot_rgba(const hud::battle_log::view& v, uint8_t dot);
 // A log tone as rgba (seat tones read the view's seat colours).
 uint32_t tone_rgba(const hud::battle_log::view& v, uint8_t tone);
@@ -153,5 +136,14 @@ uint32_t effective_max(uint32_t hp_max, uint32_t status);
 bool drop_rare(const hud::target_info::drop_line& d);
 // "6210 / 9800  63%" etc.: digits into a buffer, returns the length.
 uint32_t format_u(uint32_t v, char* out, uint32_t cap);
+
+// ---- shared with the main menu scene (diorama_scene.h) --------------------------------------------------------------------
+text_style hud_text(uint32_t core);    // the row style with the outline gap
+text_style hud_label(uint32_t core);   // the title-face label style
+// A status icon (the Status icons set, the theme's icon, or the token) and its seconds (-1: none); the width used.
+float status_mark(batch& b, const icons::set* set, uint8_t theme_icons, float x, float y, uint32_t id, int32_t seconds,
+                  float size);
+// Thousands grouped with a thin gap; align 0 left, 1 right, 2 centre. The width used.
+float grouped_number(batch& b, float x, float y, float em, uint32_t v, const text_style& st, uint32_t align);
 
 }  // namespace ilc::overlay::hud_scene

@@ -1,5 +1,3 @@
-// Ivalice Legacy co-op module: the movement subsystem's co-op-thread step and its game-thread operation (see
-// movement.h). The detour handlers are in hooks.cpp.
 #include "movement/movement.h"
 
 #include <math.h>
@@ -18,7 +16,7 @@ namespace ilc::movement {
 namespace detail {
 patch::record_slot<steer_record> g_slot;
 counters g_counters;
-}  // namespace detail
+}
 
 namespace {
 
@@ -26,7 +24,6 @@ using detail::g_counters;
 using detail::g_slot;
 namespace sf = session::facts;
 
-// Co-op thread state.
 uintptr_t g_image_base = 0;
 planner_state g_planner;
 plan_outputs g_last;
@@ -36,9 +33,9 @@ input_source_fn g_test_input = nullptr;
 bool g_started = false;
 uint32_t g_input_epoch = 0;     // the session epoch the edge cursor was last read in
 
-// The flee request: (epoch << 32) | seats, one atomic word for the input detours.
+// (epoch << 32) | seats, one atomic word for the input detours.
 volatile uint64_t g_flee = 0;
-volatile int32_t g_test_flee_live = -1;  // host tests: force the MOVEMENT-live answer (-1 = patch layer)
+volatile int32_t g_test_flee_live = -1;  // host tests: -1 = patch layer
 
 void bump(volatile uint64_t& counter, uint64_t by = 1)
 {
@@ -56,9 +53,7 @@ void publish_flee(uint32_t epoch, uint32_t seats)
     __atomic_store_n(&g_flee, (static_cast<uint64_t>(epoch) << 32) | seats, __ATOMIC_RELEASE);
 }
 
-// ---- inputs ------------------------------------------------------------------------------------------------------
-// Edges are reseeded (no press replayed) when the cursor overran its history or the session epoch moved: presses
-// mashed during a load or a cutscene must not act once play resumes.
+// Edges reseed after a cursor overrun or epoch change, so presses during a load or cutscene never act.
 void gather_input(plan_inputs& in)
 {
     const bool new_epoch = in.session.head.epoch != g_input_epoch;
@@ -100,7 +95,6 @@ bool read_f32(session::game_reader& r, uintptr_t address, float* out)
     return r.read(address, out, sizeof(float));
 }
 
-// Heading from the actor toward the target of its execution motion (the target is found by its handle).
 bool target_heading(session::game_reader& r, uintptr_t actor, float* out)
 {
     uint32_t handle = 0;
@@ -148,7 +142,7 @@ void gather_actor(session::game_reader& r, const session::seat_entry& e, actor_f
     }
     out->root = root;
     out->armed = (stance & facts::ACTOR_STANCE_ARMED) != 0 ? 1 : 0;
-    // An execution motion counts only for a living actor (a fallen body keeps stale flags).
+    // A fallen body keeps stale execution flags.
     out->execution = ((flags & facts::ACTOR_EXECUTION_BIT) != 0 && (e.flags & session::SEATF_ALIVE) != 0) ? 1 : 0;
     if (out->execution) {
         out->has_target = target_heading(r, e.actor, &out->target_heading) ? 1 : 0;
@@ -164,7 +158,6 @@ void gather_actor(session::game_reader& r, const session::seat_entry& e, actor_f
     out->ok = 1;
 }
 
-// ---- follow requests -----------------------------------------------------------------------------------------
 void drain_follow_effects(uint32_t epoch)
 {
     session::pending_effect fx[EFFECT_BATCH];
@@ -175,7 +168,7 @@ void drain_follow_effects(uint32_t epoch)
         }
         const session::owner_token& t = fx[i].fx.token;
         if (fx[i].epoch != epoch || epoch == 0) {
-            bump(g_counters.follow_stale);  // planned for an older world: the session plans again if needed
+            bump(g_counters.follow_stale);  // planned for an older world
             continue;
         }
         const uint64_t args[gtq::ARG_COUNT] = {t.actor, t.phys,
@@ -211,7 +204,6 @@ bool probe_u8(uintptr_t address, uint8_t* out)
     return address != 0 && read_game(out, reinterpret_cast<const void*>(address), sizeof(*out));
 }
 
-// The actor the handle names in the actor manager, and its physics object.
 int32_t resolve_follower(uintptr_t actor, uintptr_t phys, uint32_t handle)
 {
     const uintptr_t base = __atomic_load_n(&g_image_base, __ATOMIC_ACQUIRE);
@@ -238,7 +230,7 @@ int32_t resolve_follower(uintptr_t actor, uintptr_t phys, uint32_t handle)
     return live_phys == phys ? 0 : FOLLOW_STALE_PHYSICS;
 }
 
-// Idle, untargeted (live and shadow), attached to a native follower list, with the follow descriptor.
+// Idle, untargeted (live and shadow), on a native follower list, with the follow descriptor.
 int32_t follower_ready(uintptr_t actor)
 {
     const uintptr_t base = __atomic_load_n(&g_image_base, __ATOMIC_ACQUIRE);
@@ -270,17 +262,15 @@ int32_t follower_ready(uintptr_t actor)
     return 0;
 }
 
-}  // namespace
+}
 
-// ---- the game-thread operation -------------------------------------------------------------------------------
 int32_t op_follow(const gtq::job& j)
 {
     const uintptr_t actor = static_cast<uintptr_t>(j.arg[0]);
     const uintptr_t phys = static_cast<uintptr_t>(j.arg[1]);
     const uint32_t handle = static_cast<uint32_t>(j.arg[2]);
     int32_t result = FOLLOW_BAD_ARGS;
-    // A world-requiring operation: an epoch match alone does not prove the world is valid (the session record
-    // copy is fine here: the UI-tick drain runs at a call-type site).
+    // An epoch match alone does not prove the world valid; the drain runs at a call-type site, so the copy is safe.
     session::session_record rec;
     const bool world = session::read(&rec) && rec.head.epoch == j.epoch && (rec.head.flags & session::GATE_WORLD) != 0;
     if (!world) {
@@ -302,7 +292,7 @@ int32_t op_follow(const gtq::job& j)
             } else if (action != sf::ACTION_IDLE || shadow != sf::ACTION_IDLE) {
                 result = FOLLOW_ACTION_CHANGED;
             } else {
-                // Both stores on the game thread, the live action first, then the setter's shadow.
+                // Live action first, then the setter's shadow.
                 const uint16_t follow = sf::ACTION_FOLLOW;
                 if (store_game(reinterpret_cast<void*>(actor + sf::ACTOR_ACTION), &follow, sizeof(follow)) &&
                     store_game(reinterpret_cast<void*>(actor + facts::ACTOR_ACTION_SHADOW), &follow,
@@ -318,7 +308,6 @@ int32_t op_follow(const gtq::job& j)
     return result;
 }
 
-// ---- co-op thread -------------------------------------------------------------------------------------------
 void start(uintptr_t image_base, uint64_t now_ms)
 {
     (void)now_ms;
@@ -347,7 +336,7 @@ void step(uint64_t now_ms)
         return;
     }
     gather_input(in);
-    // A guest whose interaction (a request in flight, its dialog, menu or shop) holds its character stands still.
+    // A guest held by an interaction stands still.
     const uint32_t held = interaction::hold_seats(in.session.head.epoch);
     for (uint32_t s = 1; s < ACTIVE_SEATS; ++s) {
         in.input[s].hold = (held & (1u << s)) != 0 ? 1 : in.input[s].hold;
@@ -369,7 +358,7 @@ void step(uint64_t now_ms)
     }
     plan(g_planner, in, g_last);
     g_slot.publish(g_last.record);
-    // The flee word is a movement-subsystem output: nothing while MOVEMENT may not act.
+    // Nothing while MOVEMENT may not act.
     publish_flee(g_last.record.head.epoch, flee_live() ? g_last.flee_seats : 0u);
     bump(g_counters.published);
     drain_follow_effects(in.session.head.epoch);
@@ -442,4 +431,4 @@ void test_set_image_base(uintptr_t image_base)
     __atomic_store_n(&g_image_base, image_base, __ATOMIC_RELEASE);
 }
 
-}  // namespace ilc::movement
+}

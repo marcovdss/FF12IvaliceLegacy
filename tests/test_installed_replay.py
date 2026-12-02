@@ -1,16 +1,3 @@
-"""Re-run the existing rule suites against the INSTALLED script files instead of the repository prototypes.
-
-The suites below read prototypes/<name>.lua (and prototypes/forge_*_<n>.lua) through Path.read_text. While one of these
-replay classes runs, those reads are served from the game folder (IVALICE_LEGACY_GAME): the installed
-x64/scripts/IvaliceLegacy/<name>.lua and config/TheInsurgentsForgeConfig/functions/<n>.lua. The installed
-proficiency_runtime.lua is the composed file, so a suite that exercises the Montblanc topic is left out.
-
-KNOWN lists a test whose failure on the installed files is understood (the repository is ahead of the installed
-release); it must fail there, and the day the release installs the fix it turns into an unexpected success and the
-entry has to go.
-
-Skips without IVALICE_LEGACY_GAME (see deployed_scripts.py).
-"""
 import functools
 import pathlib
 import re
@@ -43,13 +30,8 @@ PROTOTYPES = (ROOT / 'prototypes').as_posix() + '/'
 PACKAGE = (ROOT / 'package/x64/scripts').as_posix() + '/'
 _real_read_text = pathlib.Path.read_text
 
-# Installed behaviour that differs from the repository in the current repository: test id -> why.
-# Verified against the deployed game folder on 2026-11-18, after installing Proficiency 0.5.11 (the Hellfire I
-# revert and the "right after" memory fix): every replayed suite passes against the installed scripts, including
-# mp_economy (the deployed file already carries the 0.3.0 economy; its hash differs from the working tree only in
-# layout). The KNOWN list is empty again; entries go back the day a staged change ships ahead of the install.
 WHY = {}
-KNOWN = {}  # each entry is an expected failure against the INSTALLED scripts; delete it when the release that fixes it is installed
+KNOWN = {}
 
 
 def installed_read_text(self, *args, **kwargs):
@@ -86,8 +68,6 @@ def replay(module, name):
     for test in list(vars(new)) + [n for n in dir(base) if n.startswith('test_')]:
         key = f'{new.__name__}.{test}'
         if key in KNOWN:
-            # wrap a fresh function: expectedFailure flags the function object itself, and flagging the base class's
-            # own test would turn its (passing) repository run into an unexpected success
             original = getattr(base, test)
             setattr(new, test, unittest.expectedFailure(functools.wraps(original)(
                 lambda self, _original=original: _original(self))))

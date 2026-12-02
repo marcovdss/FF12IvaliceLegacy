@@ -1,21 +1,5 @@
-// Ivalice Legacy co-op module: detection of an installed Ivalice Together.
-//
-// Together is a different co-op mod that patches the same game code. The two must never run in one process, and
-// Together does not know about this module, so the check is entirely ours: the boot refuses to arm while any
-// blocking marker is present, at FF12Hinit and again on the init thread just before the hook transaction.
-//
-// Markers (one bit each, reported in the Status record):
-//  * files, relative to the game's x64 folder: the loader module, the helper runtime, the configurator;
-//  * a loaded module with the loader module's name;
-//  * the per-process mutexes of its loader module and of its runtime supervisor;
-//  * a 64 KiB-aligned allocation in the low 2 GiB that starts with one of its three region magics, or that holds
-//    its install marker at +0x60.
-// Residue that cannot patch anything on its own (its settings folder, its Lua menu add-on) is reported but does not
-// block. A check that cannot decide (a file or mutex query failing with anything but "not found") counts as present
-// and sets UNCERTAIN: uncertainty never authorizes arming.
-//
-// Read-only: nothing is created, opened for writing, or kept open. The region scan reads 8-byte headers through the
-// fault-safe probe.
+// Ivalice Together patches the same game code and must never share the process. An undecided check counts as present.
+// Read-only: nothing is created or kept open.
 #pragma once
 
 #include <stdint.h>
@@ -54,12 +38,11 @@ struct marker {
     const char* text;   // ASCII
 };
 
-// The table (for host tests: they build each marker from it instead of spelling the names).
+// Host tests build each marker from the table.
 uint32_t marker_count();
 const marker* marker_at(uint32_t index);
 
-// Runs every check. x64_dir: the game's x64 folder (no trailing separator); pid: the process the mutex names use.
-// Returns together_marker bits.
+// x64_dir without trailing separator; pid: the process the mutex names use. Returns together_marker bits.
 uint32_t detect_together(const wchar_t* x64_dir, uint32_t pid);
 
-}  // namespace ilc::boot
+}

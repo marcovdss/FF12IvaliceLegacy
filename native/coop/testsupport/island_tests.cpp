@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the call-island exports (ILCT_Island*).
+// Host tests only: call islands.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -32,7 +32,7 @@ void after_mark(ctx* c, uint32_t)
     c->rax ^= FAKE_RESULT;
 }
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -43,9 +43,9 @@ struct ilct_island_info {
     uint64_t entry;
     uint64_t slow;
     uint64_t callee;     // 0 unless prepared
-    uint64_t slot;       // what the entry jumps to now
-    uint64_t common;     // the shared body (for the unwind test)
-    uint64_t slot_address;  // &ilc_call_slot[k]: emulators force the gate by writing it (with the gate byte)
+    uint64_t slot;
+    uint64_t common;     // for the unwind test
+    uint64_t slot_address;  // emulators force the gate by writing it
 };
 
 extern void* volatile ilc_call_slot[];
@@ -87,8 +87,8 @@ uint64_t ILCT_IslandRegion(void)
     return island::stats().region;
 }
 
-// mode: 0 none, 1 RESUME handler, 2 CALL_AROUND + no-op after, 3 CALL_AROUND + after that flips rax by the marker,
-// 4 CALL_AROUND without an after-handler.
+// 0 none, 1 RESUME, 2 CALL_AROUND + no-op after, 3 CALL_AROUND + after that flips rax by the marker,
+// 4 CALL_AROUND without after.
 int32_t ILCT_IslandSetHandler(uint32_t row, int32_t mode)
 {
     if (!is_call_row(row)) {

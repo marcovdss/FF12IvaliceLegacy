@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: input service core. See input_core.h for the rules.
 #include "input/input_core.h"
 
 #include <string.h>
@@ -9,10 +8,9 @@
 namespace ilc::input {
 namespace {
 
-// XInput button bit for each pad control code 1..14 (A, B, X, Y, LB, RB, BACK, START, L3, R3, D-pad U/D/L/R).
+// Pad control codes 1..14: A, B, X, Y, LB, RB, BACK, START, L3, R3, D-pad U/D/L/R.
 constexpr uint16_t XINPUT_BIT[14] = {0x1000, 0x2000, 0x4000, 0x8000, 0x0100, 0x0200, 0x0020,
                                      0x0010, 0x0040, 0x0080, 0x0001, 0x0002, 0x0004, 0x0008};
-// SDL button for each pad control code 1..14, same order.
 constexpr uint8_t SDL_BUTTON_FOR[14] = {SDLB_A,         SDLB_B,          SDLB_X,         SDLB_Y,
                                         SDLB_LEFTSHOULDER, SDLB_RIGHTSHOULDER, SDLB_BACK, SDLB_START,
                                         SDLB_LEFTSTICK, SDLB_RIGHTSTICK, SDLB_DPAD_UP,   SDLB_DPAD_DOWN,
@@ -49,7 +47,7 @@ inline int16_t to_s16(float v)
     return static_cast<int16_t>(round_half_away(clamp(v, -1.0f, 1.0f) * 32767.0f));
 }
 
-// ---- union-find over XInput slots (0..3) and SDL entries (4..19) -------------------------------------------
+// Union-find over XInput slots (0..3) and SDL entries (4..19).
 constexpr uint32_t NODES = XINPUT_SLOTS + SDL_TRACKED_MAX;
 
 struct groups {
@@ -96,7 +94,7 @@ uint32_t new_connection(core& c)
     return c.generation_counter;
 }
 
-// "XInput#n" (SDL's path for its own XInput devices) -> n, else -1.
+// SDL names its own XInput devices "XInput#n".
 int8_t xinput_path_slot(const char* path)
 {
     static const char prefix[] = "XInput#";
@@ -112,7 +110,6 @@ int8_t xinput_path_slot(const char* path)
     return static_cast<int8_t>(d - '0');
 }
 
-// ---- ordinals ------------------------------------------------------------------------------------------------
 bool ordinal_taken(const core& c, const uint8_t guid[16], uint16_t ordinal)
 {
     for (const reservation& r : c.reservations) {
@@ -130,7 +127,7 @@ reservation* free_reservation(core& c)
             return &r;
         }
     }
-    // Full: forget the oldest disconnected uid (a pad not seen for the longest time).
+    // Full: forget the disconnected uid not seen for the longest time.
     reservation* oldest = nullptr;
     for (reservation& r : c.reservations) {
         if (!r.connected && (oldest == nullptr || r.stamp < oldest->stamp)) {
@@ -188,7 +185,6 @@ void release_ordinal(core& c, const ilc_device_identity& id)
     }
 }
 
-// ---- XInput ----------------------------------------------------------------------------------------------------
 void xinput_tick(core& c, uint64_t now, xinput_api* api)
 {
     for (uint32_t s = 0; s < XINPUT_SLOTS; ++s) {
@@ -234,7 +230,6 @@ void xinput_tick(core& c, uint64_t now, xinput_api* api)
     }
 }
 
-// ---- SDL -------------------------------------------------------------------------------------------------------
 int32_t find_instance(const core& c, int32_t instance_id)
 {
     for (uint32_t i = 0; i < SDL_TRACKED_MAX; ++i) {
@@ -351,7 +346,7 @@ void sdl_tick(core& c, uint64_t now, sdl_api* api)
     c.sdl_failing = 0;
     c.sdl_bridged = 0;
     if (c.sdl_failed_closed) {
-        // The gap was exposed: each pad is a new connection, so held controls get absorbed.
+        // After an exposed gap every pad is a new connection, so held controls get absorbed.
         for (sdl_entry& e : c.sdl) {
             if (e.used) {
                 e.generation = new_connection(c);
@@ -366,7 +361,7 @@ void sdl_tick(core& c, uint64_t now, sdl_api* api)
         sdl_device_info info;
         memset(&info, 0, sizeof(info));
         if (!api->device_info(i, &info)) {
-            ++c.counters.sdl_unreadable_devices;  // a broken (often virtual) device: skip it, keep the rest
+            ++c.counters.sdl_unreadable_devices;  // a broken (often virtual) device: skip it
             continue;
         }
         if (!info.is_controller) {
@@ -394,10 +389,10 @@ void sdl_tick(core& c, uint64_t now, sdl_api* api)
             add_backoff(c, info.instance_id, now);
             continue;
         }
-        // Enumeration can reorder between the query and the open: key by what was actually opened.
+        // Enumeration can reorder between the query and the open: key by what was opened.
         known = find_instance(c, opened.instance_id);
         if (known >= 0) {
-            api->close(handle);  // a second reference to a pad we already hold
+            api->close(handle);  // a second reference to a pad already held
             seen[known] = 1;
             continue;
         }
@@ -450,7 +445,6 @@ bool sdl_live(const core& c, uint32_t index)
     return c.sdl[index].used && !c.sdl_failed_closed;
 }
 
-// ---- groups and seat resolution ----------------------------------------------------------------------------
 void build_groups(core& c, groups& g)
 {
     g.init();
@@ -472,7 +466,7 @@ void build_groups(core& c, groups& g)
     }
 }
 
-// Live SDL entries in connection order (oldest generation first), so "any alias" picks are stable.
+// Oldest generation first, so "any alias" picks are stable.
 uint32_t sdl_order(const core& c, uint8_t order[SDL_TRACKED_MAX])
 {
     uint32_t n = 0;
@@ -490,7 +484,7 @@ uint32_t sdl_order(const core& c, uint8_t order[SDL_TRACKED_MAX])
 }
 
 struct source {
-    uint8_t kind;  // ilc_frame_source
+    uint8_t kind;
     uint8_t xinput_slot;
     uint8_t sdl_index;
     uint8_t via_alias;
@@ -635,9 +629,8 @@ void build_frame(core& c, uint32_t seat, const source& src, uint64_t now)
     f = next;
 }
 
-}  // namespace
+}
 
-// ---- public helpers --------------------------------------------------------------------------------------------
 void config_from_settings(const ilc_settings& settings, config* out)
 {
     memset(out, 0, sizeof(*out));
@@ -827,8 +820,7 @@ bool identity_matches(const ilc_device_identity& configured, const ilc_device_id
     return configured.ordinal == live.ordinal;
 }
 
-// Two configured identities name the same device under the bridge's own rule (validate.cpp): GUID, uid, ordinal
-// and uid flag all equal; the name is display only.
+// Same rule as validate.cpp: GUID, uid, ordinal and uid flag equal; the name is display only.
 bool identity_equal(const ilc_device_identity& a, const ilc_device_identity& b)
 {
     return memcmp(a.guid, b.guid, 16) == 0 && memcmp(a.uid, b.uid, 16) == 0 && a.ordinal == b.ordinal &&
@@ -987,7 +979,7 @@ uint32_t core_inventory(const core& c, ilc_device_entry* entries, uint32_t max)
         e.entry_id = c.xi[s].generation;
         e.kind = ILC_DEVICE_XINPUT;
         e.xinput_slot = s;
-        // Name it after an SDL member of the same pad: a configured alias first, then SDL's own XInput device.
+        // A configured alias first, then SDL's own XInput device.
         int32_t named = -1;
         for (uint32_t i = 0; i < n && named < 0; ++i) {
             if (c.group[sdl_node(order[i])] != group) {
@@ -1025,4 +1017,4 @@ uint32_t core_inventory(const core& c, ilc_device_entry* entries, uint32_t max)
     return count;
 }
 
-}  // namespace ilc::input
+}

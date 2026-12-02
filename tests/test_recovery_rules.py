@@ -1,5 +1,3 @@
-"""Recovery rules (2026-11-10 play feedback, audit points A-E): per-hit MP cap, shared Green Mage drain, no MP from items
-outside item stages, no returns on combo follow-ups, and the per-foe charge push-back budget."""
 from pathlib import Path
 import unittest
 
@@ -80,7 +78,7 @@ class RecoveryDecideTest(unittest.TestCase):
           -- White Mage III: spells return overflow MP, items do not
           assert(mp(P.decide('heal', S(0, {overflow=400, target=200}), 4)) == 20)
           assert(mp(P.decide('heal', S(0, {overflow=400, target=200, item=true}), 4)) == 0)
-          -- Foresight II (overflow MP, Stage II since 0.1.25) is spells only; Provision I (item stage) still gives MP for items
+          -- Foresight II (overflow MP, Stage II) is spells only; Provision I (item stage) still gives MP for items
           P.reset()
           local seer = line('Foresight')
           assert(mp(P.decide('heal', S(seer, {overflow=400, target=200, healAmount=900}), 6)) == 20)

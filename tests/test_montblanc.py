@@ -1,4 +1,3 @@
-"""Native menu extension: append-only data, choices and guarded source pins."""
 import hashlib
 import json
 from pathlib import Path
@@ -16,7 +15,7 @@ class MontblancTests(unittest.TestCase):
         self.spec = json.loads((ROOT/'patches/montblanc.json').read_text())
 
     def test_pages_are_compact_and_encodable(self):
-        self.assertEqual(self.spec['pages'], [])           # 0.2.0: the pages are spoken by the Lua topic
+        self.assertEqual(self.spec['pages'], [])           # the pages are spoken by the Lua topic
         self.assertEqual(len(self.spec['topicPages']), 3)
         for page in self.spec['topicPages']:
             self.assertTrue(encode_body(page))

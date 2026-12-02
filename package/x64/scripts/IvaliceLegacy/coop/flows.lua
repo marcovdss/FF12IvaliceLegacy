@@ -1,17 +1,7 @@
--- Ivalice Legacy co-op: the player flows behind the Mod Menu rows (controller pairing, the guarded change of Player 1's
--- pad, the swap offer, binding capture, parking, character picks, the co-op on/off action).
---
--- Rules this module keeps:
---   * it never touches the Mod Menu (no setValue/setActive/setStatus/setVisible, no modmenu at all): the page redraws from
---     the answers below on its own timer, so a callback can never edit the row it runs from;
---   * a flow is a request to native (a COMMAND with a request id), a window for the player, and the native event that
---     answers it. Settings are changed only through the store, which pushes and saves them;
---   * pairing and capture proofs happen in native and never edit settings: this module commits the result after one more
---     check (the pad is still listed, is connected, and is not Player 1's or another guest's);
---   * every native event that does not carry our current request id is ignored (a stale answer changes nothing).
+-- Co-op player flows behind the Mod Menu rows. Never touches the Mod Menu; native events without the current request id are ignored.
 local M = {}
 
-M.GUARD_MS = 24000              -- how long we wait for a pairing or capture answer (native gives up at 20 s)
+M.GUARD_MS = 24000              -- pairing/capture answer timeout; native gives up at 20 s
 M.CONFIRM_MS = 14000            -- after PROVISIONAL: native waits 10 s for the confirming press, then up to 5 s to commit
 M.SLOW_POLL_MS = 1000           -- seats and controller list are read about once a second
 M.MAX_BINDINGS = 4
@@ -22,7 +12,7 @@ local function title(s)
 end
 M.title = title
 
--- How an action is named for the player (the schema names read badly: "Toggle control", "Walk run").
+-- Player-facing action names (the schema names read badly: "Toggle control", "Walk run").
 local ACTION_LABELS = {TOGGLE_CONTROL = 'Join/leave key', WALK_RUN = 'Walk/run', TARGET_PREV = 'Previous target',
                        TARGET_NEXT = 'Next target'}
 function M.action_label(action) return ACTION_LABELS[action] or title(action) end
@@ -67,7 +57,6 @@ function M.create(deps)
 
   local function seatLabel(i) return 'Player ' .. i end
 
-  ---- text -------------------------------------------------------------------------------------------------------------
   function F.binding_text(list)
     if not list or #list == 0 then return 'Unbound' end
     local parts = {}
@@ -87,7 +76,6 @@ function M.create(deps)
     return 'The co-op module refused it (' .. tostring(err) .. ').'
   end
 
-  ---- native requests ----------------------------------------------------------------------------------------------------
   -- Returns the request id, or nil and the error name.
   local function send(name, seat, a0, a1)
     local rid = newRequest()
@@ -121,7 +109,6 @@ function M.create(deps)
     return F.seats
   end
 
-  ---- how a seat's controller and state read on the page -----------------------------------------------------------------
   local function stateDevice(seat) return store.state.seats[seat].device end
 
   -- Does this listed pad stand for that stored device? Directly, or through a learned XInput<->SDL alias.
@@ -169,8 +156,7 @@ function M.create(deps)
     return text
   end
 
-  -- Why a joined guest may be silent, from what the settings hold (no native data): nil when nothing is wrong. Only a
-  -- guest who takes part (not parked) is checked.
+  -- Why a joined, unparked guest may be silent, from the settings alone; nil when nothing is wrong.
   function F.seat_issue(seat)
     if math.type(seat) ~= 'integer' or seat < 2 or seat > ACTIVE then return nil end
     local st = store.state
@@ -221,7 +207,6 @@ function M.create(deps)
     return n
   end
 
-  ---- the one running operation (pairing or capture) ---------------------------------------------------------------------
   function F.has_pending() return F.pending ~= nil end
 
   local function closePanel(p)
@@ -281,7 +266,6 @@ function M.create(deps)
     finish(reason)
   end
 
-  ---- commit a proven pad -------------------------------------------------------------------------------------------------
   local function findEntry(devs, id)
     for _, e in ipairs(devs.entries) do if e.id == id then return e end end
   end
@@ -301,7 +285,6 @@ function M.create(deps)
     end, bridge)
   end
 
-  ---- swap offer ---------------------------------------------------------------------------------------------------
   local function doSwap(seat, other, entry)
     local before = F.device_text(seat):gsub(' %(.*%)$', '')       -- what the picker held: the other seat gets it
     local ok, why = store.change(function(st)
@@ -322,7 +305,6 @@ function M.create(deps)
           {'Swap', 'Keep as it is'}, function(i) if i == 0 then doSwap(seat, other, entry) end end)
   end
 
-  ---- pairing -------------------------------------------------------------------------------------------------------------
   local function startPairing(seat, entry, devs)
     local rid, err = send('PAIRING_START', seat, devs.session, entry.id)
     if not rid then D.notify(errText(err)) return end
@@ -345,7 +327,6 @@ function M.create(deps)
       startPairing(seat, entry, devs)
       return
     end
-    -- Player 1
     if entry.owner == 1 then
       startPairing(1, entry, devs)                       -- identify only: native never moves Player 1's pad here
       return
@@ -361,7 +342,6 @@ function M.create(deps)
           {'Start', 'Cancel'}, function(i) if i == 0 then startPairing(1, entry, devs) end end)
   end
 
-  -- Opens the controller list for a seat (the row's press).
   function F.open_pairing(seat)
     if F.pending then D.notify('Finish or cancel the current controller step first.') return end
     if not bridge.is_ready() then D.notify('The co-op module is not running.') return end
@@ -476,7 +456,6 @@ function M.create(deps)
     finish(PAIR_NOTES[out] or ('Controller step ended (' .. tostring(out) .. ').'))
   end
 
-  ---- binding capture ------------------------------------------------------------------------------------------------------
   local CAPTURE_NOTES = {
     TIMEOUT = 'No button or key was pressed in time. Nothing was changed.',
     NO_INPUT = 'That input cannot be used here. Keys work only for the keyboard seat.',
@@ -504,9 +483,8 @@ function M.create(deps)
     openPanel(p)
   end
 
-  -- The join/leave keys and the co-op on/off key are hotkeys read for every seat, so one key (or the right mouse button)
-  -- on two of them would fire both. Pad buttons belong to one pad and cannot clash. Returns who already holds the
-  -- binding: {kill = true} or {seat = n}, or nil. `skip` leaves out the list being edited ({kill = true} or {seat = n}).
+  -- Join/leave and on/off keys are read for every seat, so one key on two of them fires both; pad buttons cannot clash.
+  -- Returns the holder ({kill = true} or {seat = n}) or nil. `skip` leaves out the list being edited.
   local function sameBinding(a, b) return a.kind == b.kind and a.code == b.code end
   function F.hotkey_holder(st, b, skip)
     if b.kind ~= 'KEY' and b.kind ~= 'MOUSE' then return nil end
@@ -559,8 +537,8 @@ function M.create(deps)
                          seatLabel(ks), actionLabel(action):lower())
   end
 
-  -- The first keyboard or mouse binding of `bindings` (one seat's map, its own join/leave key left out) that is also a
-  -- hotkey held elsewhere: another seat's join/leave key or an on/off key. Returns binding, action name, holder.
+  -- The first keyboard/mouse binding of `bindings` (its own join/leave key left out) held elsewhere as a hotkey.
+  -- Returns binding, action name, holder.
   local function seatHotkeyClash(st, seat, bindings)
     for _, a in ipairs(actionOrder) do
       if a.name ~= 'TOGGLE_CONTROL' then
@@ -573,8 +551,7 @@ function M.create(deps)
     return nil
   end
 
-  -- Why a seat may not take the keyboard: one of its keys is an on/off key or another player's join/leave key. nil
-  -- when it may.
+  -- Why a seat may not take the keyboard (a key is an on/off or another player's join/leave key), or nil.
   function F.keyboard_seat_conflict(st, seat)
     if math.type(seat) ~= 'integer' or seat < 1 or seat > ACTIVE then return nil end
     local b, action, h = seatHotkeyClash(st, seat, st.seats[seat].bindings)
@@ -583,15 +560,8 @@ function M.create(deps)
                          F.binding_text({b}), actionLabel(action):lower(), holderName(h))
   end
 
-  -- The module's own refusal of a record, in words for the player. Lua's refusals come first; this covers what only
-  -- the module can see (a key twice in the on/off list, a clash it checks itself).
-  -- The module reports a clash at a field and a location (store.lastRejectField / lastRejectLocation, read right after
-  -- the refusal; the text alone is the fallback; the location packs the seat (or the kill switch) above the binding index):
-  --   on/off key (kill_switch)         the same key twice in the list, a player's join/leave key, or a key or mouse button
-  --                                    of the keyboard player
-  --   a guest seat's bindings          that seat's join/leave key equals another seat's join/leave key, or a key or mouse
-  --                                    button of the keyboard player
-  --   Player 1's bindings (location 0) the same binding twice in one action
+  -- The module's refusal of a record, in words; covers what only the module checks. The clash location comes from
+  -- store.lastRejectField / lastRejectLocation (seat or kill switch << 8 | binding index); the text is the fallback.
   function F.explain_refusal(why)
     local text = tostring(why or '')
     if not text:find('CONFLICT', 1, true) then return text end
@@ -661,7 +631,6 @@ function M.create(deps)
     D.notify('Settings are read-only this session, so controls cannot be changed.')
   end
 
-  -- Opens the capture question for one action of one seat.
   function F.open_capture(seat, action)
     if F.pending then D.notify('Finish or cancel the current controller step first.') return end
     if not bridge.is_ready() then D.notify('The co-op module is not running.') return end
@@ -675,7 +644,6 @@ function M.create(deps)
     end)
   end
 
-  -- The co-op on/off key (a few slots, keyboard and right mouse button only).
   function F.open_kill_capture()
     if F.pending then D.notify('Finish or cancel the current controller step first.') return end
     if not bridge.is_ready() then D.notify('The co-op module is not running.') return end
@@ -690,9 +658,8 @@ function M.create(deps)
           end)
   end
 
-  -- Put `new` into a list at the asked slot: replace that slot, or add at the end (the last slot when full). Any other
-  -- copy of `new` in the list is dropped, so a binding is never held twice (and setting a slot to what it already
-  -- holds changes nothing).
+  -- Put `new` at the asked slot (replace, or add at the end; the last slot when full). Other copies of `new` in the
+  -- list are dropped, so a binding is never held twice.
   local function place(list, slot, new)
     local at
     if slot < #list then at = slot + 1
@@ -785,8 +752,7 @@ function M.create(deps)
     end
   end
 
-  ---- parking (all guests, or one seat) ---------------------------------------------------------------------------------
-  -- seat nil = all guests. The setting is the record; the command only makes it take hold before the push is applied.
+  -- seat nil = all guests. The command only makes the setting take hold before the push is applied.
   function F.set_parked(seat, parked)
     local ok, why = store.change(function(st)
       for i = 2, ACTIVE do
@@ -797,7 +763,6 @@ function M.create(deps)
     return ok, why
   end
 
-  ---- character picks (every seat) ---------------------------------------------------------------------
   -- Choosing a character another seat holds swaps the two seats; a guest can never take Player 1's character.
   function F.set_character(seat, name)
     local moves = {}
@@ -835,7 +800,6 @@ function M.create(deps)
     return F.set_character(seat, name)
   end
 
-  ---- co-op on/off now (the menu action) -----------------------------------------------------------------------------------
   function F.set_killed(flag)
     if not bridge.is_ready() then D.notify('The co-op module is not running.') return false end
     local rid, err = send('KILL_SWITCH', 0, flag and 1 or 0)
@@ -844,12 +808,11 @@ function M.create(deps)
     return true
   end
 
-  ---- developer rows (Diagnostics) ----------------------------------------------------------------------------------------
   M.STALL_MS = 3000
   M.STALL_WAIT_MS = 15000        -- how long a requested stall is waited for before it is forgotten
 
-  -- Writes the module's counters to the log: a header line (module time, module state, generation), then one line per
-  -- field, name=value, in schema order. Returns true and the number of values, or false.
+  -- Logs the module's counters: a header (module time, state, generation), then name=value per field in schema order.
+  -- Returns true and the number of values, or false.
   function F.dump_counters()
     if not bridge.is_ready() then D.notify('The co-op module is not running.') return false end
     local r, err = bridge.get_counters()
@@ -915,7 +878,6 @@ function M.create(deps)
     return true
   end
 
-  ---- events and the clock -------------------------------------------------------------------------------------------------------
   function F.on_events(list)
     for _, raw in ipairs(list or {}) do
       local ok, err = pcall(function()
@@ -930,7 +892,6 @@ function M.create(deps)
         elseif kind == 'COMMAND_REJECTED' then
           local p = F.pending
           if onStallRejected(ev) then
-            -- handled
           elseif p and ev.generation == p.rid then
             finish('The co-op module refused that step (' .. tostring(bridge.describe_error(ev.code)) .. ').')
           else

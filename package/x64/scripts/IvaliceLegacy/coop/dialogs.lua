@@ -1,8 +1,5 @@
--- Ivalice Legacy co-op: the native message windows the page uses (notices, questions, the pairing panel).
---
--- Everything goes through the loader's `dialog` service and is guarded: when the service is missing or refuses, the text
--- is logged and the flow carries on without a window. External text (controller names) is cleaned first, because the
--- game's message markup treats braces, brackets and backslashes as tags.
+-- Native message windows for the co-op page, through the loader's `dialog` service; without it the text is logged.
+-- External text is cleaned first: the game's message markup treats braces, brackets and backslashes as tags.
 local M = {}
 
 M.SCREEN = {x = 960, y = 540, align = 4}          -- the middle of the 1920x1080 virtual canvas
@@ -59,15 +56,14 @@ function M.create(deps)
     return handle, why
   end
 
-  -- A notice with one OK choice.
   function D.notify(text)
     log('dialog: ' .. tostring(text))
     show({body = text, choice = {'OK'}, cursor = 0, cancel = 0, closeOnCancel = true, x = M.SCREEN.x,
           y = M.SCREEN.y, align = M.SCREEN.align, dim = true, lockInterface = true})
   end
 
-  -- A question. choices: labels; the last one is the cancel choice. onPick(index) gets the 0-based index of the choice
-  -- the player took, or nil when the window was dismissed some other way. Returns true when a window was requested.
+  -- choices: labels, the last one cancels. onPick gets the 0-based index, or nil when dismissed otherwise.
+  -- Returns true when a window was requested.
   function D.ask(body, choices, onPick)
     log('dialog: ' .. tostring(body))
     local handle = show({body = body, choice = choices, cursor = 0, cancel = #choices - 1,
@@ -78,9 +74,8 @@ function M.create(deps)
     return handle ~= nil
   end
 
-  -- An information panel that stays beside the Mod Menu and never takes the controller: it is not dismissed by a
-  -- Confirm press (a Confirm on Player 1's own pad is part of the pairing proof). The page's "Cancel" row ends it.
-  -- Returns {setText(text), close(), alive()} or nil.
+  -- A panel beside the Mod Menu that a Confirm press does not dismiss (Confirm on Player 1's pad is part of the pairing
+  -- proof). Returns {setText(text), close(), alive()} or nil.
   function D.panel(body, lines)
     log('dialog: ' .. tostring(body))
     local handle = show({body = body, lines = lines or 3, x = M.PANEL.x, y = M.PANEL.y,

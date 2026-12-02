@@ -1,17 +1,3 @@
-"""Input service of the co-op module, through the real code (no game run, nothing deployed).
-
-Two builds are used:
-* the shipped DLL (native/coop/build.py): static checks only (imports, strings, exports, assertion call sites);
-* the host-test DLL (build.py's build_test_dll): the same sources plus testsupport/, with ILCT_* exports that
-  drive the input service tick by tick on a scripted device world, record every device call, and replay a
-  recording. GET_DEVICES is read through the real ILC_Bridge of that DLL.
-
-The tables below restate the module's input rules (device reading, identities and aliases, hold absorption;
-see src/input/input_core.h) as pass/fail rows. Times are in milliseconds of the service
-clock; one service tick is one step.
-
-ILC_REQUIRE_NATIVE=1 makes a missing toolchain a failure instead of a skip.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -30,7 +16,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 from coop_native_support import (CANARY, COMPILER, COOP, SCHEMA, Bridge, built_dll, coop_build, manifest,
-                                 native_test)
+                                 native_test, scratch_dir)
 
 S = SCHEMA
 OP = S.enums['op']
@@ -105,7 +91,7 @@ _copies = iter(range(1, 1 << 30))
 def _test_dll_path() -> Path:
     if 'path' not in _test_dll:
         built_dll()  # same toolchain check and SDL2 cache as the shipped build
-        temp = Path(tempfile.mkdtemp(prefix='ilc-input-test-'))
+        temp = scratch_dir('ilc-input-test-')
         _test_dll['path'] = coop_build.build_test_dll(COMPILER.resolve(), temp)
     return _test_dll['path']
 
@@ -118,7 +104,6 @@ def fresh_test_dll() -> ctypes.WinDLL:
 
 
 class Service:
-    """The test DLL: scripted world, manual ticks, frames, settings, GET_DEVICES."""
 
     def __init__(self, dll):
         self.dll = dll
@@ -217,7 +202,6 @@ class Service:
         return record
 
     def apply(self, record: bytearray):
-        """SET_SETTINGS (validated by the bridge), the safe point, then the service reads the applied record."""
         status, _ = self.bridge.call(OP['SET_SETTINGS'], bytes(record))
         if status < 0:
             raise AssertionError(f'settings rejected: {status}')
@@ -296,9 +280,6 @@ class ServiceCase(unittest.TestCase):
                 self.assertEqual(frame[key], want, f'{label}: {key}')
 
 
-# =====================================================================================================
-# A. Normalisation: radial deadzone 0.24 with rescale, full diagonals, triggers
-# =====================================================================================================
 @native_test
 class NormalisationTest(ServiceCase):
     def deadzone(self, x, y, dz=0.24):
@@ -335,7 +316,6 @@ class NormalisationTest(ServiceCase):
                     self.assertAlmostEqual(math.atan2(oy, ox), math.atan2(y, x), places=4)
 
     def test_diagonals_keep_full_magnitude(self):
-        # FF12 walks below about 0.87; a full diagonal must stay a run (native walk/run plateaus 0.40/0.55/0.92).
         for lx, ly in ((32767, 32767), (23170, 23170), (-23170, 23170), (-32768, -32768), (26000, -20000)):
             with self.subTest(lx=lx, ly=ly):
                 st, sticks = self.strengths(lx=lx, ly=ly)
@@ -348,7 +328,7 @@ class NormalisationTest(ServiceCase):
         rows = [({'lx': 32767}, {'LS_RIGHT': 1.0}), ({'lx': -32768}, {'LS_LEFT': 1.0}),
                 ({'ly': 32767}, {'LS_UP': 1.0}), ({'ly': -32768}, {'LS_DOWN': 1.0}),
                 ({'rx': 32767}, {'RS_RIGHT': 1.0}), ({'ry': -32768}, {'RS_DOWN': 1.0}),
-                ({'lx': 5000, 'ly': 5000}, {})]          # |v| 0.216 < 0.24: nothing
+                ({'lx': 5000, 'ly': 5000}, {})]
         for pad, want in rows:
             with self.subTest(pad=pad):
                 st, _ = self.strengths(**pad)
@@ -389,9 +369,6 @@ class NormalisationTest(ServiceCase):
                     self.assertEqual(sum(values.values()), 0)
 
 
-# =====================================================================================================
-# G. SDL -> XINPUT_GAMEPAD packing is complete
-# =====================================================================================================
 @native_test
 class PackingTest(ServiceCase):
     def pack(self, reading):
@@ -423,9 +400,6 @@ class PackingTest(ServiceCase):
         self.assertEqual(packed.lx, 3000)
 
 
-# =====================================================================================================
-# B. XInput: bounded grace from the first failure, recovery, absent re-probe
-# =====================================================================================================
 @native_test
 class XInputGraceTest(ServiceCase):
     def setUp(self):
@@ -490,9 +464,6 @@ class XInputGraceTest(ServiceCase):
         self.assertGreaterEqual(polls, 4 * 4)
 
 
-# =====================================================================================================
-# C. SDL backend robustness
-# =====================================================================================================
 @native_test
 class SdlBackendTest(ServiceCase):
     def setUp(self):
@@ -617,9 +588,6 @@ class SdlBackendTest(ServiceCase):
         self.assertTrue(self.s.frame(2).flags & F_BRIDGED)
 
 
-# =====================================================================================================
-# D. Identities: GUID, uid, ordinal; names
-# =====================================================================================================
 @native_test
 class IdentityTest(ServiceCase):
     def test_sha256_against_hashlib(self):
@@ -748,9 +716,6 @@ class IdentityTest(ServiceCase):
         self.s.apply(r)
 
 
-# =====================================================================================================
-# E. Aliases and the seat's live source
-# =====================================================================================================
 @native_test
 class AliasResolutionTest(ServiceCase):
     PHYS = ('HID#ds4-phys', DS4, 'Wireless Pad Four')      # physical pad (HIDAPI)
@@ -880,9 +845,6 @@ class AliasResolutionTest(ServiceCase):
         self.assertNotIn(0, [e['entry_id'] for e in entries])
 
 
-# =====================================================================================================
-# F. Hold absorption on every discontinuity
-# =====================================================================================================
 @native_test
 class HoldAbsorptionTest(ServiceCase):
     def setUp(self):
@@ -929,7 +891,6 @@ class HoldAbsorptionTest(ServiceCase):
                                label)
 
     def until(self, start, end, source):
-        """Step from start (8 ms ticks) and return P2's first frame fed by `source`."""
         t = start
         while t <= end:
             self.s.step(t)
@@ -1022,9 +983,6 @@ class HoldAbsorptionTest(ServiceCase):
         self.assertRow(self.s.frame(2), {'pressed': ['A'], 'absorbed': 0})
 
 
-# =====================================================================================================
-# H. GET_DEVICES through the bridge, fed by the service
-# =====================================================================================================
 @native_test
 class DevicesOpTest(ServiceCase):
     def test_not_ready_until_started_and_after_stop(self):
@@ -1065,9 +1023,6 @@ class DevicesOpTest(ServiceCase):
         self.assertEqual(status, 32 + 16 * 148)
 
 
-# =====================================================================================================
-# I. Record and replay: a recorded run replays to the same frames, call for call
-# =====================================================================================================
 @native_test
 class RecordReplayTest(ServiceCase):
     def scripted_run(self, record: bool) -> list[bytes]:
@@ -1146,9 +1101,6 @@ class RecordReplayTest(ServiceCase):
         return r
 
 
-# =====================================================================================================
-# J. The live service on this machine (no game): System32 XInput, SDL, thread start/stop
-# =====================================================================================================
 @native_test
 class LiveServiceTest(ServiceCase):
     def test_start_publish_stop(self):
@@ -1210,9 +1162,6 @@ class LiveServiceTest(ServiceCase):
         self.assertEqual(self.s.dll.ILCT_StopLive(3000), 1)
 
 
-# =====================================================================================================
-# K. Static checks on the shipped DLL and the SDL2 pin
-# =====================================================================================================
 @native_test
 class StaticShippedTest(unittest.TestCase):
     @classmethod
@@ -1278,7 +1227,6 @@ class StaticShippedTest(unittest.TestCase):
                          {d: sorted(f) for d, f in self.allow['imports'].items()})
 
     def test_no_code_calls_sdl_report_assertion(self):
-        """SDL_ASSERT_LEVEL 0: nothing reaches SDL's assertion handler (and so its process-exit path)."""
         map_text = (self.dll_path.parent / 'ivalice-legacy-coop.map').read_text(encoding='utf-8', errors='replace')
         m = re.search(r'^\s+0x([0-9a-f]+)\s+SDL_ReportAssertion\s*$', map_text, flags=re.M)
         if m is None:

@@ -1,17 +1,7 @@
-// Ivalice Legacy co-op module, host tests only: image-twin drills and the game-thread tick exports.
-//
-//  * Parked threads: real threads of the test process, created suspended and never run while parked; a test sets
-//    each one's RIP to an address inside a hook window of the image twin. The patch layer's quiescence probe and
-//    MinHook's freeze then see threads sitting in displaced bytes exactly as they would in the game. Released by
-//    restoring the thread's original start context, so it starts normally and exits.
-//  * Allocation counters: this DLL's own import table entries for the heap, VirtualAlloc/Free, the CRT allocator,
-//    SuspendThread/ResumeThread and OpenThread/CloseHandle are pointed at counting wrappers. Everything linked into
-//    the DLL (MinHook, the patch layer) calls through them, so the drills count every allocation, every leak and
-//    every allocation made while any thread is suspended. The drills' own suspend/resume calls go through
-//    GetProcAddress pointers and are never counted.
-//  * Quiesce plan: a table of "at this probe phase and attempt, move parked thread i to RIP x", run by the patch
-//    layer's test hook between probes.
-//  * Game-thread queue, tick and record exports, with test operations and handlers.
+// Host tests only. Parked threads: suspended real threads whose RIP is set inside a hook window of the image twin, so the
+// quiescence probe and MinHook's freeze see them in displaced bytes; released by restoring the start context.
+// Allocation counters: this DLL's imports (heap, VirtualAlloc/Free, CRT, Suspend/ResumeThread, OpenThread/CloseHandle)
+// point at counting wrappers; the drills' own suspend/resume go through GetProcAddress and are not counted.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -29,13 +19,12 @@ extern "C" uint64_t ilc_patch_dispatch(ilc::patch::ctx* c);  // patch_engine.cpp
 
 namespace {
 
-// ---- parked threads ------------------------------------------------------------------------------------------
 constexpr uint32_t PARK_MAX = 128;
 
 struct parked {
     HANDLE thread;
     DWORD id;
-    alignas(16) CONTEXT start;  // the context it was created with (full), restored on release
+    alignas(16) CONTEXT start;  // restored on release
 };
 parked g_parked[PARK_MAX];
 uint32_t g_parked_count = 0;
@@ -55,13 +44,12 @@ bool context_of(HANDLE thread, CONTEXT* out, DWORD flags)
     return GetThreadContext(thread, out) != FALSE;
 }
 
-// ---- allocation counters -------------------------------------------------------------------------------------
 struct alloc_counters {
     volatile int64_t heap_alloc, heap_free, heap_realloc, heap_create, heap_destroy;
     volatile int64_t heap_live_foreign;      // live blocks on heaps this DLL did not create
     volatile int64_t virtual_alloc, virtual_free;
-    volatile int64_t crt_alloc, crt_free;    // malloc/calloc/realloc/free
-    volatile int64_t allocs_while_suspended; // any of the above allocations while a suspension is outstanding
+    volatile int64_t crt_alloc, crt_free;
+    volatile int64_t allocs_while_suspended; // allocations while a suspension is outstanding
     volatile int64_t suspend_now, suspend_max, suspends, resumes;
     volatile int64_t thread_opens, handle_closes;
     volatile int64_t installed;              // import slots redirected
@@ -280,8 +268,7 @@ struct redirect {
     void** real;
 };
 
-// Points this DLL's import slot for each named function at its wrapper; stores the original. Returns how many
-// slots were redirected.
+// Returns how many slots were redirected.
 int32_t redirect_imports(const redirect* list, uint32_t count)
 {
     HMODULE self = nullptr;
@@ -321,7 +308,7 @@ int32_t redirect_imports(const redirect* list, uint32_t count)
     return done;
 }
 
-// ---- quiesce plan --------------------------------------------------------------------------------------------
+// At this probe phase and attempt, move parked thread i to RIP x.
 struct plan_step {
     uint32_t phase, attempt, index;
     uint64_t rip;
@@ -364,7 +351,6 @@ void plan_hook(uint32_t phase, uint32_t attempt)
     }
 }
 
-// ---- game-thread test operations -----------------------------------------------------------------------------
 constexpr uint32_t LOG_MAX = 65536;
 struct op_log {
     volatile uint32_t count;
@@ -396,7 +382,7 @@ int32_t op_bad_result(const gtq::job&)
     return 0;
 }
 
-// Changes the world while the drain runs: the next job must see the new epoch.
+// The next job must see the new epoch.
 int32_t op_bump_epoch(const gtq::job& j)
 {
     op_record(j);
@@ -404,7 +390,7 @@ int32_t op_bump_epoch(const gtq::job& j)
     return 1;
 }
 
-// Re-enters the tick (as a game call that reaches UT-01 again would).
+// As a game call that reaches UT-01 again would.
 int32_t op_reenter(const gtq::job& j)
 {
     op_record(j);
@@ -415,10 +401,9 @@ int32_t op_reenter(const gtq::job& j)
     return 1;
 }
 
-// ---- fail-open template under test ---------------------------------------------------------------------------
 struct test_record {
     record_head head;
-    uint64_t rax;     // the handler puts this in RAX
+    uint64_t rax;
 };
 record_slot<test_record> g_test_slot;
 
@@ -430,7 +415,7 @@ int32_t test_body(ctx* c, const test_record& r)
 
 constexpr handler_fn TEST_FAIL_OPEN = fail_open<test_record, g_test_slot, test_body>;
 
-// A handler that must never run (dry-arm drills): it would wreck the state and resume somewhere bogus.
+// Must never run (dry-arm drills).
 int32_t clobber_handler(ctx* c, uint32_t)
 {
     c->rax ^= 0x5A5A5A5A5A5A5A5Aull;
@@ -445,11 +430,10 @@ uint64_t fixed_clock()
     return g_fixed_now;
 }
 
-}  // namespace
+}
 
 extern "C" {
 
-// ---- parked threads ------------------------------------------------------------------------------------------
 int32_t ILCT_ParkCreate(uint32_t count)
 {
     if (g_raw_resume == nullptr) {
@@ -491,7 +475,6 @@ uint32_t ILCT_ParkThreadId(uint32_t index)
     return index < g_parked_count ? g_parked[index].id : 0;
 }
 
-// Restores every parked thread's start context, lets it run (it returns at once) and waits for it.
 int32_t ILCT_ParkReleaseAll(void)
 {
     int32_t released = 0;
@@ -511,7 +494,6 @@ int32_t ILCT_ParkReleaseAll(void)
     return released;
 }
 
-// ---- counters ------------------------------------------------------------------------------------------------
 int32_t ILCT_CountersInstall(void)
 {
     static const redirect list[] = {
@@ -553,7 +535,6 @@ void ILCT_CountersReset(void)
     g_c.suspend_now = suspended;
 }
 
-// ---- quiesce plan --------------------------------------------------------------------------------------------
 int32_t ILCT_QuiescePlanAdd(uint32_t phase, uint32_t attempt, uint32_t index, uint64_t rip)
 {
     if (g_plan_count == PLAN_MAX) {
@@ -591,7 +572,6 @@ void ILCT_QuiescePlanClear(void)
     }
 }
 
-// ---- patch-layer extras --------------------------------------------------------------------------------------
 void ILCT_PatchSetMode(uint32_t mode)
 {
     set_mode(mode);
@@ -622,7 +602,7 @@ void ILCT_PatchSeqPoke(uint32_t seq)
     test_seq_poke(seq);
 }
 
-// Installs a fixed module clock (both the dispatcher and the queue read it) and sets its value.
+// Both the dispatcher and the queue read it.
 void ILCT_SetFixedClock(uint64_t now)
 {
     g_fixed_now = now;
@@ -635,13 +615,12 @@ int32_t ILCT_LivenessSample(liveness_view* out)
     return out->fresh ? 1 : 0;
 }
 
-// Holds (1) or releases (0) the patch layer's lock on the calling thread (deferral tests).
+// Deferral tests.
 void ILCT_PatchHoldLock(int32_t hold)
 {
     test_hold_lock(hold != 0);
 }
 
-// ---- game-thread queue ---------------------------------------------------------------------------------------
 enum : uint16_t { OP_RECORD = 1, OP_REFUSE = 2, OP_MOVEMENT = 3, OP_BUMP_EPOCH = 4, OP_REENTER = 5, OP_BAD_RESULT = 6 };
 
 int32_t ILCT_GtqSetupTestOps(uint32_t bump_to_epoch)
@@ -735,13 +714,12 @@ uint32_t ILCT_LogTicket(uint32_t k)
     return k < LOG_MAX ? g_log.ticket[k] : 0;
 }
 
-// ---- tick ----------------------------------------------------------------------------------------------------
 int32_t ILCT_TickAttach(void)
 {
     return tick::attach() ? 1 : 0;
 }
 
-// Runs the UT-01 handler directly (as the dispatcher would, with this epoch) on the calling thread.
+// As the dispatcher would, on the calling thread.
 int32_t ILCT_TickRun(uint32_t epoch)
 {
     ctx c;
@@ -765,7 +743,6 @@ int32_t ILCT_TickRow(void)
     return tick::ut01_row();
 }
 
-// ---- fail-open template --------------------------------------------------------------------------------------
 void ILCT_RecordPublish(uint32_t epoch, uint64_t generation, uint64_t rax)
 {
     test_record r;
@@ -791,9 +768,7 @@ int32_t ILCT_RecordSetHandler(uint32_t row)
     return set_handler(row, TEST_FAIL_OPEN) ? 1 : 0;
 }
 
-// Runs a MinHook row's slow path (what its stub calls) on the calling thread, with zeroed registers. Returns 1 if it
-// chose the trampoline (stock), 0 if the handler resumed elsewhere, -1 for a call row (they have their own path).
-// Only for rows whose handler is safe to run on the host (the test handler above, or none).
+// Zeroed registers. 1 = trampoline (stock), 0 = resumed elsewhere, -1 = call row. Only for host-safe handlers.
 int32_t ILCT_PatchDispatchRow(uint32_t row)
 {
     if (row >= SITE_COUNT || is_call_row(row)) {
@@ -806,7 +781,7 @@ int32_t ILCT_PatchDispatchRow(uint32_t row)
     return next == reinterpret_cast<uint64_t>(trampoline(row)) ? 1 : 0;
 }
 
-// Calls the fail-open handler directly for `row` with `epoch`; returns the handler result, RAX in *rax.
+// Returns the handler result, RAX in *rax.
 int32_t ILCT_RecordInvoke(uint32_t row, uint32_t epoch, uint64_t* rax)
 {
     ctx c;
@@ -823,10 +798,8 @@ uint32_t ILCT_RecordSeq(void)
     return g_test_slot.seq;
 }
 
-// A reader preempted between its first sequence load and its copy, while the writer withdraws and republishes.
-// Steps exactly as record_slot::read does, with the writer's calls placed in the gap. out[0] = whether that reader
-// would accept its copy, out[1] = its first seq, out[2] = the seq it sees after, out[3] = the rax it copied,
-// out[4] = what a fresh read() returns afterwards (rax, or 0 if refused).
+// A reader preempted between its first sequence load and its copy while the writer withdraws and republishes.
+// out: [0] accepted, [1] first seq, [2] seq after, [3] copied rax, [4] a fresh read's rax (0 if refused).
 void ILCT_RecordAbaDrill(uint64_t* out)
 {
     test_record a;
@@ -835,12 +808,11 @@ void ILCT_RecordAbaDrill(uint64_t* out)
     a.rax = 0xAAAA;
     g_test_slot.publish(a);
     const uint32_t first = __atomic_load_n(&g_test_slot.seq, __ATOMIC_ACQUIRE);
-    // --- preempted here: the writer withdraws, then publishes a different record ---
+    // Preempted here.
     g_test_slot.withdraw();
     test_record b = a;
     b.rax = 0xBBBB;
     g_test_slot.publish(b);
-    // --- resumed ---
     const uint32_t ok = g_test_slot.valid;
     test_record copy;
     memcpy(&copy, const_cast<const test_record*>(&g_test_slot.value), sizeof(copy));
@@ -854,8 +826,7 @@ void ILCT_RecordAbaDrill(uint64_t* out)
     out[4] = g_test_slot.read(fresh) ? fresh.rax : 0;
 }
 
-// Stress: one writer publishes records whose 32 words all hold the same counter (and withdraws every third time);
-// readers call the real read() and count accepted copies whose words disagree (torn).
+// Stress: every word holds the same counter; readers count accepted copies whose words disagree.
 struct big_record {
     record_head head;
     uint64_t word[32];

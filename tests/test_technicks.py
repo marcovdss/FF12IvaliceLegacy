@@ -1,4 +1,3 @@
-"""Technick pass 0.1.0: every Technick accounted for, and the three party-only improvements behave as stated."""
 import json
 from pathlib import Path
 import unittest

@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op overlay: the built-in theme list (see theme_builtin.h).
+// Built-in theme list (see theme_builtin.h).
 #include "overlay/theme_builtin.h"
 
 namespace ilc::overlay::builtin {

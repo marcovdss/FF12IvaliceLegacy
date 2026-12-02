@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the co-op switch exports (ILCT_Ctl*) and a scripted keyboard.
+// Host tests only: the co-op switches and a scripted keyboard.
 #include <string.h>
 
 #include "control/control.h"
@@ -24,11 +24,11 @@ public:
 
 scripted_keys g_keys;
 
-}  // namespace
+}
 
 extern "C" {
 
-// Resets the module and makes it read the scripted keyboard (all keys up, focused).
+// All keys up, focused.
 void ILCT_CtlReset(void)
 {
     control::test_reset();
@@ -68,7 +68,7 @@ void ILCT_CtlKill(int32_t off)
     control::post_kill(off != 0);
 }
 
-// The on/off key capture word as the switches see it (< 0 = the input service's own), and the bridge's notice.
+// < 0 = the input service's own word.
 void ILCT_CtlCaptureWord(int64_t word)
 {
     control::test_capture_word(word);

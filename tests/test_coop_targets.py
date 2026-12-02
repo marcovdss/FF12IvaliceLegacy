@@ -1,18 +1,3 @@
-"""Host tests for a guest's target candidates and cursor (native/coop/src/targets). No game run, nothing deployed.
-
-* the candidate filter table: Foes are unit types 1, 4 and 7 (the unit type decides, not the aggression flag or the
-  handle's generation), Neutrals type 3; inactive, hidden, untargetable (extended block), dead or handle-less actors
-  never; 24 units on the ground (X/Z), boundary included; nearest first; the game's own copy letters, else A, B, ...
-  among actors sharing a name; the party always listed as its own group;
-* the party rules: KO and Stone against the action's rule bits, revivals only on KO members;
-* the reserve: only party members outside the formation, from the native default and menu layouts when they agree
-  (an Esper in the party ignored), none while they disagree; a reserve target submits a party id and no handle;
-* the cursor: a remedy opens on the first member carrying what it cures, anything else on the issuer; the cursor
-  follows the issuer through a reorder and keeps any other candidate by identity; LB/RB cycle the groups that have
-  selectable candidates (one press reaches the reserve without foes, two with them);
-* the live picker on synthetic game memory: the issuer's position, the party in HUD order, the reserve, the world
-  actors from the actor manager, and the live-actor check the indicator uses.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -321,7 +306,6 @@ class ModelCase(TargetCase):
 
 @native_test
 class RemedyPriorityTest(ModelCase):
-    """Items and magicks that cure a status start the party page on a member who has it (restated cases)."""
 
     def party_page(self, action, party):
         self.open_target(action, 1 << TG_PARTY)

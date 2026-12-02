@@ -1,18 +1,9 @@
--- Hybrid Proficiency: one Clan line per job pair (66), three stages of four levels, like the base jobs.
--- A character with two jobs uses its pair's line instead of either parent's (the Clan stage carries over).
--- Every stage is data: the event it listens to, a condition the engine can observe, and effects that grow by level.
--- The in-game text is generated from the same data, so the description always says what the rule does.
---
+-- Hybrid Proficiency: one Clan line per job pair (66), three stages of four levels; in-game text is generated from the data.
 -- Stage  = {event, condition list (all must hold) or nil, trigger phrase, 's'|'p' (verb number), effects}
 -- Effect = {op, ..., f = first level (default 1)}; a value may be a number or a table of four (levels 1-4).
--- Events: hit (weapon hit on a foe), magick (damage spell on a foe), heal (heal on an ally, items included),
---         guard (a foe's attack on you was parried, blocked or dodged), counter (you counterattack),
---         struck (a foe's hit damaged you; a multi-hit attack is one blow, so its per-action rewards come once),
---         ally (an ally dropped to critical HP), status (an ailment you landed with
---         an attack or a spell, the same set on both routes), cast (a status spell you cast landed: castFoe on a foe,
---         castAlly on an ally, cast on either).
--- Effect flags: f = first level; fresh = true (self, ally and party grants) applies only to a unit that does not hold the status.
--- On guard, counter, struck and ally events the foe is the attacker and every foe condition reads its statuses.
+-- Events: hit, magick, heal (items included), guard (parried, blocked or dodged), counter, struck (a multi-hit attack is
+-- one blow), ally (an ally dropped to critical HP), status, cast/castFoe/castAlly.
+-- fresh = true applies only to a unit that does not hold the status. On guard, counter, struck and ally the foe is the attacker.
 local H = {}
 
 local h, t, x = 0.5, 0.75, 1  -- status durations: half, 3/4, full
@@ -130,10 +121,6 @@ H.LINES = {
      {'pushOther', 10, f = 2}, {'party', 'bravery', h, f = 3}}}},
   -- 14 Hell Knight (Lancer + Mystic)
   {line = 'Hellfire',
-   -- 0.5.10 (Marco, 2026-11-18, play): stage I is back on counters only. The 2026-11-17 "or a physical hit you
-   -- take" heal paid 5-8% of max HP on every blow taken (a 100-damage blow healed 300), so the sustain needed no
-   -- answer. Counters stay the trigger; the pole's Counterflow, its Counter Boost pair and the flow stacks are the
-   -- player's levers on how often it pays.
    {'counter', nil, 'Each counter', 's', {{'strip', {'protect', 'haste'}}, {'hp', {5, 5, 5, 8}},
      {'foe', 'immobilize', h, f = 2}, {'strip', {'bravery', 'faith'}, f = 3}}},
    {'hit', {'immobilized'}, 'Hits on an Immobilized foe', 'p', {{'drain', {5, 5, 5, 8}}, {'strip', {'shell'}, f = 2},
@@ -208,8 +195,12 @@ H.LINES = {
   -- 23 Ki Gunner (Gunner + Mystic)
   {line = 'Hex Round',
    {'counter', {'staggered'}, 'Each counter on a Staggered foe', 's', {{'dmgNext', {15, 15, 15, 25}}, {'quick', 10, f = 2}}},
-   {'hit', {'about'}, 'Hits on a foe about to act', 'p', {{'hp', {5, 5, 5, 8}}, {'mp', 3, f = 2},
-     {'cure', 1, f = 3}}},
+   {'hit', {'about'}, 'Hits on a foe about to act', 'p', {{'hp', {5, 5, 5, 8}, perWindow = true}, {'mp', 3, f = 2},
+     {'cure', 1, f = 3}},
+    text = {[1] = 'Hits on a foe about to act heal you for 5% of max HP, once per wind-up',
+            [2] = 'Hits on a foe about to act restore 3% of max MP, and heal you for 5% of max HP once per wind-up',
+            [3] = 'Hits on a foe about to act restore 3% of max MP and cure one of your ailments, and heal you for 5% of max HP once per wind-up',
+            [4] = 'Hits on a foe about to act restore 3% of max MP and cure one of your ailments, and heal you for 8% of max HP once per wind-up'}},
    {'counter', nil, 'Each counter', 's', {{'foe', 'immobilize', {h, h, h, t}}, {'hp', 5, f = 2},
      {'dmgNext', 25, f = 3}}}},
   -- 24 Sharpshooter (Gunner + Time Mage)
@@ -551,7 +542,6 @@ H.LINES = {
 }
 
 
--- ---------- pairs ----------
 -- Index of the unordered job pair (a ~= b, both 0-11) in patches/hybrid_names.json order: (0,1), (0,2) ... (10,11).
 function H.pairIndex(a, b)
   if type(a) ~= 'number' or type(b) ~= 'number' or a == b or a < 0 or b < 0 or a > 11 or b > 11
@@ -568,18 +558,15 @@ end
 H.PARENTS = {}
 for a = 0, 10 do for b = a + 1, 11 do H.PARENTS[H.id(a, b)] = {a, b} end end
 
--- ---------- values ----------
 local function at(v, L) if type(v) == 'table' then return v[L] end return v end
 local function active(fx, L) return L >= (fx.f or 1) end
 
--- ---------- text ----------
 local NAMES = {protect = 'Protect', shell = 'Shell', haste = 'Haste', bravery = 'Bravery', faith = 'Faith',
   regen = 'Regen', float = 'Float', bubble = 'Bubble', invisible = 'Invisible', berserk = 'Berserk', lure = 'Lure',
   libra = 'Libra', reflect = 'Reflect', stop = 'Stop', blind = 'Blind', poison = 'Poison', silence = 'Silence',
   sap = 'Sap', oil = 'Oil', disable = 'Disable', immobilize = 'Immobilize', slow = 'Slow', disease = 'Disease',
   sleep = 'Sleep'}
--- A status duration in words. `short` drops the word "duration" for a second or later status in one sentence
--- ("Regen at 3/4 duration and Protect at half").
+-- `short` drops the word "duration" for a second or later status in one sentence.
 local function scaleText(v, short)
   local tail = short and '' or ' duration'
   if v == 0.5 then return ' at half' .. tail elseif v == 0.75 then return ' at 3/4' .. tail
@@ -600,10 +587,9 @@ local function conj(phrase, number)
   return (VERB[first] or first) .. rest
 end
 local NUM = {'one', 'two', 'three'}
--- Events without a formula of their own: the foe is the attacker, and statuses go out through Forge helpers.
 local REACTION = {guard = true, counter = true, struck = true, ally = true}
 local FOE_EVENTS = {hit = true, magick = true, status = true, castFoe = true}
--- A stage's event may be one name or a list of names (it then listens to each; its text is built for the first).
+-- A list of event names listens to each; its text is built for the first.
 local function hears(spec, ev)
   if type(spec) == 'table' then
     for _, e in ipairs(spec) do if e == ev then return true end end
@@ -620,7 +606,6 @@ local function groupPhrase(op, ev, items)
   for i, it in ipairs(items) do if it.scale ~= items[1].scale then same = false end end
   for i, it in ipairs(items) do names[#names + 1] = NAMES[it.id] .. (same and '' or scaleText(it.scale, i > 1)) end
   local tail = same and scaleText(items[1].scale) or ''
-  -- fresh grants (only to a unit that lacks the status) say so, once for the group or per status
   local allFresh = true
   for _, it in ipairs(items) do if not it.fresh then allFresh = false end end
   if allFresh then tail = tail .. ' if not already active'
@@ -645,7 +630,7 @@ local function phrase(fx, ev, L)
   elseif op == 'allyHeal' then return 'heal the most hurt ally for ' .. v .. '% of the damage'
   elseif op == 'drain' then return 'leech ' .. v .. '% of the damage'
   elseif op == 'mp' then return 'restore ' .. v .. '% of max MP'
-  elseif op == 'hp' then return 'heal you for ' .. v .. '% of max HP'
+  elseif op == 'hp' then return 'heal you for ' .. v .. '% of max HP' .. (fx.perWindow and ' once per wind-up' or '')
   elseif op == 'overflowMp' then return 'return ' .. v .. '% of the overflow as MP'
   elseif op == 'allyMp' then
     return ev == 'heal' and ('add ' .. v .. '% of the heal to their MP')
@@ -692,11 +677,11 @@ local function phrase(fx, ev, L)
   error('no phrase for ' .. tostring(op))
 end
 
--- The help line holds about 80 characters: the first shares it with the stage header ("Kage III 4/4: ").
+-- The help line holds about 80 characters; the first shares it with the stage header ("Kage III 4/4: ").
 H.ROW = 80
 H.EXTRA_LIMIT = 78
 function H.firstLimit(line) return H.ROW - (#line + #' III 4/4: ') end
--- Break one sentence into at most two lines, at a ', ' or before ' and ': the first fits beside the header.
+-- Break one sentence into at most two lines, at a ', ' or before ' and '.
 function H.wrap(text, first, keep)
   first, keep = first or 60, keep or 0
   if #text <= first then return text end
@@ -711,7 +696,6 @@ function H.wrap(text, first, keep)
     end
   end
   if best then return best end
-  -- No clause boundary fits: break at the last space that does.
   for pos = #text, 1, -1 do
     if pos > keep and text:sub(pos, pos) == ' ' and pos - 1 <= first and #text - pos <= H.EXTRA_LIMIT then
       return text:sub(1, pos - 1) .. '\n' .. text:sub(pos + 1)
@@ -728,15 +712,14 @@ local function itemStage(stage)
 end
 H.HEAL_MP, H.itemStage = HEAL_MP, itemStage
 
--- Struck and ally-critical stages hear physical hits only (hook 165): their wording says so. Only the three stock
--- phrases are rewritten; a trigger that already says "physical hit" is left alone. A rewrite that leaves the stage text too long
--- for the help window falls back to the stock phrase (H.unspoken lists those stages, so the line data can be reworded).
+-- Struck and ally-critical stages hear physical hits only (hook 165); a rewrite too long for the help window keeps the
+-- stock phrase (listed in H.unspoken).
 local WORDING = {
   struck = {{'^Being struck', 'Taking a physical hit'}, {'^Dropping to critical HP', 'Dropping to critical HP from a physical hit'}},
   ally = {{'^An ally dropping to critical HP', 'A physical hit dropping an ally to critical HP'}}}
 function H.trigger(stage)
   local text = stage[3]
-  if text:find('physical hit', 1, true) then return text end   -- already says it
+  if text:find('physical hit', 1, true) then return text end
   for _, rule in ipairs(WORDING[firstEvent(stage[1])] or {}) do
     local out, n = text:gsub(rule[1], rule[2], 1)
     if n > 0 then return out end
@@ -744,7 +727,7 @@ function H.trigger(stage)
   return text
 end
 
--- Wording tightened only when a stage text does not fit: each step is true to the same effect, just shorter.
+-- Each tightening step keeps the same meaning, just shorter.
 local COMPACT = {
   {' at half duration', ''},
   {' at half', ''},
@@ -757,7 +740,6 @@ local COMPACT = {
   {'spread(s?) an ailment to another foe', function(es) return (es == 's' and 'passes' or 'pass') .. ' an ailment on' end}}
 
 -- A stage may carry its own text for a level (stage.text[L]) when its effects cannot be worded short enough.
--- (0.1.45: the 'ailing' stages that said "a foe with an ailment" now say "a foe ailing or Broken": Broken counts as one ailment.)
 function H.stageText(stage, L, first, stock)
   local own = stage.text and stage.text[L]
   if own then return H.wrap(own, first, #stage[3]) end
@@ -790,7 +772,6 @@ function H.stageText(stage, L, first, stock)
     end
     phrases[#phrases + 1] = conj(text, number)
   end
-  -- Name a recipient once; later mentions become pronouns ("heal the most hurt ally ... and give them Shell").
   local text = trigger .. ' ' .. list(phrases)
   local function once(name, object, possessive)
     local at1 = text:find(name, 1, true)
@@ -802,9 +783,7 @@ function H.stageText(stage, L, first, stock)
   end
   once('the most hurt ally', 'them', 'their')
   once('the foe', 'it', 'its')
-  -- A trigger that never names the foe ("Your hits", "A kill while Hasted") leaves the first "its" or "it" without an
-  -- owner: name the foe there. Heal and guard-style events keep their own pronouns.
-  -- The same for a heal whose trigger never names the healed ally ("Healing past full HP gives them Haste").
+  -- A trigger that never names the foe leaves the first "its" or "it" without an owner: name the foe there.
   if ev == 'heal' and not trigger:find('ally', 1, true) then
     local a1, b1 = text:find('%f[%w]them%f[%W]', #trigger + 1)
     local a2, b2 = text:find('%f[%w]their%f[%W]', #trigger + 1)
@@ -818,7 +797,6 @@ function H.stageText(stage, L, first, stock)
     elseif a2 then text = text:sub(1, a2 - 1) .. 'the foe' .. text:sub(b2 + 1) end
   end
   local wrapped = H.wrap(text, first, #trigger)
-  -- Too long for the help window: tighten the wording step by step before giving anything else up.
   for _, step in ipairs(COMPACT) do
     if wrapped ~= nil then break end
     if not step.foe or trigger:find('foe', 1, true) then
@@ -829,8 +807,7 @@ function H.stageText(stage, L, first, stock)
   if wrapped == nil and not stock and trigger ~= stage[3] then H.fellBack = true; return H.stageText(stage, L, first, true) end
   return wrapped
 end
--- Struck and ally stages whose text could not carry the "physical hit" wording at some level (they show the stock
--- phrase there): a list of {line name, stage number}. The line data should be reworded to fit.
+-- Struck and ally stages that show the stock phrase at some level: {line name, stage number}.
 function H.unspoken()
   local out = {}
   for _, line in ipairs(H.LINES) do
@@ -848,15 +825,13 @@ function H.unspoken()
   return out
 end
 
--- ---------- rules ----------
 -- Per-character memory lives in the base module's slot (cleared with it on load and map change).
--- "About to act" firing counter (decision 22): how often the condition holds when a stage that reads it listens, kept
--- for the session and written to the hook log (H.log, set by the runtime) at the 1st check and every 10th after.
+-- The "about to act" firing counter is logged at the 1st check and every 10th after.
 H.about = {checked = 0, fired = 0, hit = {0, 0}, magick = {0, 0}}
 H.ABOUT_LOG_EVERY = 10
 H.log = function() end
 H.ACTION_WINDOW = 1000000   -- one foe action's hits: each within this of the one before (the runtime sets its own window)
-H.DRAIN_HEAL_PCT = 10   -- drainToHeal without an argument: heal 10% of the damage [U]
+H.DRAIN_HEAL_PCT = 10  -- drainToHeal without an argument: heal 10% of the damage
 function H.countAbout(ev, fired)
   local st = H.about
   st.checked = st.checked + 1
@@ -876,14 +851,10 @@ local function stageHas(stage, name)
 end
 H.stageHas = stageHas
 
--- "Right after" memory (0.5.11). m.last (+ m.lastAt) keeps the plain kinds and the next event of any kind
--- overwrites it, so "your first hit after a heal" is still the FIRST hit; afterHit, afterHeal and afterMagick
--- read it. m.reaction keeps a guard or counter reaction on its own: the counter's own swing is a hit, and it
--- used to erase the reaction before the spell arrived, so Omniscience III and Runeguard III never paid once
--- counters paid only on real swings (0.1.34). The reaction is consumed by the first stage that pays on it, and
--- every entry expires after H.REACTION_WINDOW: a heal from a minute ago no longer arms "first hit after a
--- heal". Without a clock on the arm or on this event, the entry arms as it always did.
-H.REACTION_WINDOW = 10000000   -- 10 s: the mod's usual memory window (Cadence, guard fatigue, Broken)
+-- m.last keeps the plain kinds and is overwritten by the next event; m.reaction keeps a guard or counter reaction apart,
+-- because the counter's own swing is a hit. The reaction is consumed by the first stage that pays on it; every entry
+-- expires after H.REACTION_WINDOW. Without a clock the entry arms as before.
+H.REACTION_WINDOW = 10000000  -- 10 s, as Cadence, guard fatigue and Broken
 local function withinWindow(s, at)
   if type(at) ~= 'number' or type(s.now) ~= 'number' then return true end
   return s.now >= at and s.now - at <= H.REACTION_WINDOW
@@ -895,7 +866,7 @@ local function reactionArmed(kind, s, m)
 end
 
 local function cond(name, s, m, ev)
-  -- On guard, counter, struck and ally events the foe is the attacker: foe conditions read its statuses (B-1).
+  -- On guard, counter, struck and ally events the foe is the attacker: foe conditions read its statuses.
   local reaction = REACTION[ev]
   local ts = reaction and (s.attackerStatus or {}) or (s.targetStatus or {})
   local cs = s.casterStatus or {}
@@ -907,7 +878,7 @@ local function cond(name, s, m, ev)
   elseif name == 'ailing' or name == 'ailing2' or name == 'ailing3' then
     local n = 0
     for _, a in ipairs(H.M.HINDERED) do if ts[a] then n = n + 1 end end
-    -- 0.1.44 (decision 3): Broken counts as one ailment for 'a foe with an ailment'; two or three real ones are still two or three
+    -- Broken counts as one ailment
     if name == 'ailing' and ts.broken then return true end
     return n >= (name == 'ailing' and 1 or (name == 'ailing2' and 2 or 3))
   elseif name == 'slowed' then return ts.slow == true
@@ -929,12 +900,12 @@ local function cond(name, s, m, ev)
     if reaction then maxMp, mp = s.attackerMaxMp, s.attackerMp end
     return type(maxMp) == 'number' and maxMp > 0 and mp == 0
   elseif name == 'lowMp' then
-    -- 0.1.44 (decision 12): a quarter of the foe's MP pool or less; no pool at all, or an unknown one, never counts
+    -- a quarter of the foe's MP pool or less; no pool, or an unknown one, never counts
     local maxMp, mp = s.targetMaxMp, s.targetMp
     if reaction then maxMp, mp = s.attackerMaxMp, s.attackerMp end
     return type(maxMp) == 'number' and maxMp > 0 and type(mp) == 'number' and mp * 4 <= maxMp
   elseif name == 'staggered' then
-    -- 0.1.44 (decision 2): the foe's push budget for its current turn is spent (the runtime reads the budget)
+    -- the foe's push budget for its current turn is spent
     if reaction then return s.attackerStaggered == true end
     return s.staggered == true
   elseif name == 'foeFaith' then return ts.faith == true
@@ -945,10 +916,10 @@ local function cond(name, s, m, ev)
     return c ~= nil and type(c.current) == 'number' and type(c.required) == 'number' and c.required > 0
       and c.current < c.required and c.current * 4 >= c.required * 3
   elseif name == 'hasted' then return cs.haste == true
-  elseif name == 'brave' then return cs.bravery == true          -- 0.1.44 (decision 4)
-  elseif name == 'faithful' then return cs.faith == true         -- 0.1.44 (decision 5)
+  elseif name == 'brave' then return cs.bravery == true
+  elseif name == 'faithful' then return cs.faith == true
   elseif name == 'lured' then return cs.lure == true
-  -- 0.1.45: Faith OR the old trigger (Runeguard II: Lure; Imbue II: the blade imbued), not both
+  -- Faith or the old trigger, not both
   elseif name == 'lureOrFaith' then return cs.lure == true or cs.faith == true
   elseif name == 'imbuedOrFaith' then return (m.imbue or 0) > 0 or cs.faith == true
   elseif name == 'floating' then return cs.float == true
@@ -992,7 +963,7 @@ local function cond(name, s, m, ev)
     end
     if name == 'slowCast' then return slow elseif name == 'hasteCast' then return haste end
     return slow or haste
-  -- Distance between you and the target, as Ultima's Seitengrat reads it: 15 world units or more counts as far.
+  -- 15 world units or more counts as far, as Ultima's Seitengrat reads it.
   elseif name == 'far' then return type(s.distance) == 'number' and s.distance >= H.FAR
   elseif name == 'near' then return type(s.distance) == 'number' and s.distance < H.FAR end
   error('no condition ' .. tostring(name))
@@ -1016,7 +987,6 @@ end
 local function statusOf(s, address)
   for _, p in ipairs(s.party or {}) do if p.address == address then return p.status end end
 end
--- An ailment of `p` that `foe` lacks and can take, or nil.
 local function movableAilment(s, p, foeStatus, foe)
   for _, n in ipairs(H.M.AILMENTS) do
     if p.status[n] and not foeStatus[n] and s.canLand(foe, H.M.STATUS[n]) then return n end
@@ -1030,8 +1000,21 @@ local function lowMpAlly(s)
   return best
 end
 
--- Apply one effect. `formula` = the event has its own formula (hit, magick, status: the target is a foe; heal: the
--- target is the healed ally). Otherwise statuses go out through helpers ('others').
+-- The table is replaced, not edited: a lethal re-pass restores m from a shallow copy.
+local function windowPaid(s, m)
+  local id = s.foeWindow
+  if id == nil then return false end
+  local foe = s.target or 0
+  if m.windows and m.windows[foe] == id then return true end
+  if not s.comboFollow then
+    local copy = {}
+    for k, v in pairs(m.windows or {}) do copy[k] = v end
+    copy[foe] = id
+    m.windows = copy
+  end
+  return false
+end
+-- `formula` = the event has its own formula (hit, magick, status: target is a foe; heal: the healed ally). Otherwise helpers.
 local function apply(fx, ev, s, m, a, L, add, push, other)
   local S = H.M.STATUS
   local op, v = fx[1], at(fx[2], L)
@@ -1108,7 +1091,9 @@ local function apply(fx, ev, s, m, a, L, add, push, other)
   elseif op == 'mp' then
     if (s.casterMaxMp or 0) > 0 then other(a, {op = 'mp', unit = s.self, amount = math.max(1, s.casterMaxMp * v // 100)}) end
   elseif op == 'hp' then
-    if (s.selfMaxHp or 0) > 0 then other(a, {op = 'hp', unit = s.self, amount = math.max(1, s.selfMaxHp * v // 100)}) end
+    if (s.selfMaxHp or 0) > 0 and not (fx.perWindow and windowPaid(s, m)) then
+      other(a, {op = 'hp', unit = s.self, amount = math.max(1, s.selfMaxHp * v // 100)})
+    end
   elseif op == 'overflowMp' then
     if (s.overflow or 0) > 0 then other(a, {op = 'mp', unit = s.self, amount = math.max(1, s.overflow * v // 100)}) end
   elseif op == 'allyMp' then
@@ -1267,8 +1252,7 @@ local function apply(fx, ev, s, m, a, L, add, push, other)
     local unit = allyUnit()
     if unit then other(a, {op = 'quick', unit = unit, fraction = v / 100}) end
   elseif op == 'hpOverflowRegen' then
-    -- fx[2] = Regen duration scale. The heal that can overflow is the stage's own `hp` effect (s.stageHpPct, set by
-    -- the rule); a stage without one overflows only at full HP.
+    -- fx[2] = Regen duration scale. The heal that can overflow is the stage's own `hp` effect (s.stageHpPct).
     if (s.selfMaxHp or 0) > 0 then
       local heal = math.max(1, s.selfMaxHp * (s.stageHpPct or 0) // 100)
       local current = s.casterHp or (s.selfMaxHp * (s.casterHpPct or 100) // 100)
@@ -1280,8 +1264,7 @@ local function apply(fx, ev, s, m, a, L, add, push, other)
     local maxHp = p and (p.maxHp or s.selfMaxHp) or 0
     if p and maxHp > 0 then other(a, {op = 'hp', unit = p.address, amount = math.max(1, maxHp * v // 100)}) end
   elseif op == 'drainFoe' then
-    -- Leech: the same share of your max, taken as MP from the attacker's pool. An attacker known to have no MP left
-    -- heals you for that share of your max HP instead. An unknown pool pays nothing.
+    -- An attacker with no MP left heals you for that share of your max HP instead. An unknown pool pays nothing.
     if foe and s.attackerMp == 0 and type(s.attackerMaxMp) == 'number' and s.attackerMaxMp > 0 then
       if (s.selfMaxHp or 0) > 0 then other(a, {op = 'hp', unit = s.self, amount = math.max(1, s.selfMaxHp * v // 100)}) end
     elseif foe and (s.casterMaxMp or 0) > 0 then
@@ -1299,7 +1282,6 @@ local PER_CAST = {self = true, mp = true, hp = true, quick = true, party = true,
   drainNear = true, dmgNext = true, otherAlly = true, stripOther = true, cureOther = true, partyHealPct = true,
   drainFoe = true}
 
--- Events a spell can raise once per target: per-cast effects come only from its first target.
 local SPELL_EVENT = {magick = true, cast = true, heal = true, status = true}
 
 -- Conditions an aim (evasion setup) can test: no hit outcome is known yet.
@@ -1310,8 +1292,7 @@ local function makeRule(line, parents)
   local rule = {}
   local function run(ev, s, a, helpers)
     local m = helpers.slot(s.actorId)
-    -- A counter roll arrives as a guard event with outcome 'counter'; when it rode on a parry or block, s.guardOutcome
-    -- says which, and the line's guard stages hear it too (Counter gear no longer removes guard triggers).
+    -- A counter roll arrives as a guard event with outcome 'counter'; s.guardOutcome says which avoid it rode on.
     local counterRoll = ev == 'guard' and s.outcome == 'counter'
     local rolledGuard = counterRoll and (s.guardOutcome == 'parry' or s.guardOutcome == 'block')
     for k = 1, 3 do
@@ -1339,7 +1320,6 @@ local function makeRule(line, parents)
         if #full == 0 then listens = false else savedLanded, s.landed = s.landed, full end
       end
       if L >= 1 and listens then
-        -- the firing counter for "about to act" (once per event, whichever stage reads it)
         if (ev == 'hit' or ev == 'magick') and not s.aboutCounted and stageHas(stage, 'about') then
           s.aboutCounted = true
           H.countAbout(ev, cond('about', s, m, ev))
@@ -1347,9 +1327,7 @@ local function makeRule(line, parents)
         local ok = true
         for _, c in ipairs(stage[2] or {}) do if not cond(c, s, m, ev) then ok = false; break end end
         local itemHeal = ev == 'heal' and s.item and not itemStage(stage)
-        -- One foe action (a multi-hit attack) is one blow for a struck or counter stage: the first hit of the action on which
-        -- the stage's conditions held pays its per-action rewards, and the later hits of that action pay the strips and
-        -- other per-hit effects only. A hit on which the conditions failed pays nothing and holds nothing back.
+        -- A multi-hit foe action is one blow: its first hit where the conditions held pays per-action rewards, later hits only per-hit effects.
         local latched = s.paid ~= nil and (evName == 'struck' or evName == 'counter')
         local held = latched and s.paid[k] == true
         if ok then
@@ -1391,17 +1369,13 @@ local function makeRule(line, parents)
     if used or ev == 'hit' or ev == 'magick' or ev == 'heal' then
       rule[ev] = function(s, a, helpers)
         local m = helpers.slot(s.actorId)
-        -- A foe's multi-hit attack reaches the struck and counter hooks once per hit. Which hits belong to one foe action:
-        -- the runtime's action id (s.actionId, the record of hook 240's foe action, which tells two actions of one foe apart
-        -- by their charge), else, with a clock and an action id only, the same foe and action within the action window of
-        -- the hit before. With neither, every hit counts as its own blow, as before. m.paid holds the stages that already
-        -- paid in the current action; run() fills it and reads it.
+        -- Hits of one foe action share the runtime's s.actionId, else the same foe and action within the action window.
+        -- m.paid holds the stages that already paid in the current action.
         s.paid = nil
         if (ev == 'struck' or ev == 'guard') and s.attacker ~= nil then
           local same
           if s.actionId ~= nil then
-            -- an id seen again after the action window (measured from the hit before) is a new action: no id holds
-            -- rewards back without an expiry
+            -- an id seen again after the action window is a new action
             same = m.actId == s.actionId and m.actFoe == s.attacker and s.now ~= nil and m.actAt ~= nil
               and s.now >= m.actAt and s.now - m.actAt <= H.ACTION_WINDOW
           elseif s.now ~= nil and s.action ~= nil then
@@ -1414,12 +1388,10 @@ local function makeRule(line, parents)
             s.paid = m.paid
           end
         end
-        -- Memory every hybrid keeps: chains on one foe, the first hit on each foe, the action before this one.
         if ev == 'hit' and s.foe then
           if m.boost then a.damage = (a.damage or 1) * (1 + m.boost / 100); m.boost = nil end
           if m.target == s.targetId then m.count = (m.count or 0) + 1 else m.target, m.count = s.targetId, 1 end
         elseif ev == 'cast' then
-          -- One spell reaching several targets is one cast (the runtime's cast id; the time window is the fallback).
           if s.castId ~= nil then
             s.repeatTarget = m.spellCast == s.castId and m.spellAction == s.action
           else
@@ -1428,11 +1400,11 @@ local function makeRule(line, parents)
           end
           if not s.repeatTarget then m.spellAt, m.spellCast, m.spellAction = s.now, s.castId, s.action end
         elseif ev == 'status' and s.castId ~= nil then
-          -- A damage spell's status rider landing on several foes is one cast (Forge 182 runs per target).
+          -- Forge 182 runs per target.
           s.repeatTarget = m.statusCast == s.castId and m.statusAction == s.action
           if not s.repeatTarget then m.statusCast, m.statusAction = s.castId, s.action end
         elseif ev == 'heal' and s.castId ~= nil then
-          -- A healing spell on the whole party is one cast: its per-cast effects come once (items have no cast id).
+          -- items have no cast id
           s.repeatTarget = m.healCast == s.castId and m.healAction == s.action
           if not s.repeatTarget then m.healCast, m.healAction = s.castId, s.action end
         elseif ev == 'magick' and s.element then
@@ -1451,8 +1423,7 @@ local function makeRule(line, parents)
             s.sameElement, s.newElement, s.repeatTarget = m.prevSame, m.prevNew, true
           end
         end
-        -- Heal/damage switches (alternate3): a spell of the other kind than the one before is a switch; every third
-        -- switch is flagged. A cast's later targets repeat the flag of its first. Healing items do not count.
+        -- A spell of the other kind than the one before is a switch; every third switch is flagged. Healing items do not count.
         if ev == 'magick' or (ev == 'heal' and not s.item) then
           if s.repeatTarget then s.switch3 = m.switch3
           else
@@ -1472,16 +1443,13 @@ local function makeRule(line, parents)
             first[s.targetId] = true
             m.first = first
           end
-          -- Audit 2026-11-16: battle identifiers are reused inside a map, so a killed foe must not leave its "already hit"
-          -- mark or its hit chain to the next foe that takes the same identifier (firstHit, chain2/chain3).
+          -- Battle identifiers are reused inside a map, so a killed foe's firstHit and chain marks must not pass to the next.
           if s.kill and s.targetId ~= nil then
             m.first[s.targetId] = nil
             m.target, m.count = nil, 0
           end
           if (m.imbue or 0) > 0 then m.imbue = m.imbue - 1 end
-          -- The counter's own swing (hook 165 tags it s.counterSwing) leaves the reaction it answers armed; the
-          -- stage that just paid on the swing consumed it above, so Sword Saint II still pays once. Any other
-          -- event breaks the chain exactly as the old overwrite did.
+          -- The counter's own swing leaves the reaction it answers armed; any other event breaks the chain.
           if not (s.counterSwing and (m.last == 'counter' or m.last == 'guard')) then
             m.last, m.lastAt, m.reaction = 'hit', s.now, nil
           end
@@ -1503,8 +1471,7 @@ local function makeRule(line, parents)
       end
     end
   end
-  -- A Chemist parent keeps Contagion's measure: a buff the measure lands on one ally can spread to a second (the
-  -- measure's buff event, which only the base Chemist line used to hear). Chance and duration follow the line's stage I.
+  -- A Chemist parent keeps Contagion's measure spread; chance and duration follow the line's stage I.
   local chemist = 11
   if parents and (parents[1] == chemist or parents[2] == chemist) then
     rule.buff = function(s, a, helpers)

@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: town visibility rules (see filter.h).
 #include "towns/filter.h"
 
 #include <string.h>
@@ -25,12 +24,12 @@ bool in_slots(const uint16_t slots[SLOTS], uint16_t member)
     return false;
 }
 
-}  // namespace
+}
 
 uint64_t controlled_members(const session::session_record& r)
 {
     uint64_t out = 0;
-    // P1 is always in session: their character keeps its body even while a swap with a guest settles.
+    // P1's character keeps its body even while a swap with a guest settles.
     const session::seat_entry& p1 = r.seat[0];
     if ((p1.flags & session::SEATF_IN_SESSION) != 0) {
         out |= bit(p1.member);
@@ -80,7 +79,7 @@ int32_t filter_slots(uint64_t allowed, uint8_t leader, uint16_t current[SLOTS], 
 
 uint32_t need_of(uint64_t allowed, uint8_t leader, const uint16_t current[SLOTS], const uint16_t roster[SLOTS])
 {
-    // A rebuild builds current from the roster; the filter then needs the leader there, or it writes nothing.
+    // A rebuild builds current from the roster; the filter then needs the leader there.
     if (leader == facts::NO_LEADER || !in_slots(roster, leader)) {
         return 0;
     }
@@ -170,4 +169,4 @@ void planner_result(planner_state& s, int32_t result)
     }
 }
 
-}  // namespace ilc::towns
+}

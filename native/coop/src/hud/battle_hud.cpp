@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the Battle HUD settings and report (see battle_hud.h).
 #include "hud/battle_hud.h"
 
 #include "hud/battle_log.h"
@@ -10,6 +9,7 @@
 #include "hud/party_rows.h"
 #include "hud/relayout.h"
 #include "hud/rings.h"
+#include "hud/target_circle.h"
 #include "hud/target_info.h"
 #include "hud/world_marks.h"
 #include "input/edge_history.h"
@@ -57,7 +57,6 @@ volatile uintptr_t g_base = 0;
 volatile uint32_t g_test_bytes_set = 0;
 uint8_t g_test_bytes[5] = {};
 
-// Co-op thread only.
 edges::edge_cursor g_cursor = {};
 uint64_t g_report_ms = 0;
 bool g_reported_once = false;
@@ -72,7 +71,7 @@ bool on(uint32_t mask, uint32_t bit)
     return (mask & bit) != 0;
 }
 
-// One NOP form at p (n bytes left): its length, 0 when none fits.
+// 0 when none fits in n bytes.
 uint32_t nop_length(const uint8_t* p, uint32_t n)
 {
     if (n >= 1 && p[0] == 0x90) {
@@ -121,7 +120,7 @@ void refresh_report()
     bump(g_counters.reports);
 }
 
-}  // namespace
+}
 
 uint32_t effective_elements(const ilc_settings& s)
 {
@@ -157,7 +156,7 @@ uint8_t report_from(uint8_t call, bool row_hooked, uint32_t layout_state, uint32
     if (call != CALL_UNREADABLE && !(row_hooked && call == CALL_OTHER)) {
         r |= ILC_HUD_REPORT_FRAME_HOOK_OFF;
     } else if (!drawing) {
-        r |= ILC_HUD_REPORT_RENDER_OFF;   // hooked (or unreadable), but nothing of ours is drawn
+        r |= ILC_HUD_REPORT_RENDER_OFF;   // hooked or unreadable, but nothing of ours is drawn
     }
     if (layout_state == relayout::LAYOUT_FOREIGN) {
         r |= ILC_HUD_REPORT_PARTY_LAYOUT_FOREIGN;
@@ -179,15 +178,16 @@ void configure_from_settings(const ilc_settings& s)
 {
     const uint32_t e = effective_elements(s);
     const bool hud_on = s.hud_enabled != 0;
-    // 0.1.57 interim (driver.h): the co-op layer, and everything that replaces a native HUD piece, only as an
-    // experiment (Developer options and the HUD test draw on).
-    // The old co-op layer (the replay through the game's HUD renderer) stays off: our own overlay draws the guests'
-    // menus, and the Diagnostics test switch (hud_test_draw) now shows the overlay's test card (overlay.h).
+    // The replay layer stays off: the overlay draws the guests' menus, and hud_test_draw shows its test card.
     (void)s.hud_test_draw;
     driver::set_layer_enabled(false);
     native::set_enabled(hud_on);
+    // CIRCLES_OFF: the game's circles give way to the target circle. native::wanted() needs the replay layer, which stays
+    // off, so the list is never hidden.
+    const bool circle = on(e, ILC_HUD_CIRCLES_OFF);
+    target_circle::set_enabled(circle);
     native::set_parts((on(e, ILC_HUD_PARTY_SHRINK) ? native::PART_SHRINK : 0u) |
-                      (on(e, ILC_HUD_CIRCLES_OFF) ? native::PART_CIRCLES : 0u));
+                      (circle && !target_circle::active() ? native::PART_CIRCLES : 0u));
     party_rows::set_enabled(hud_on);
     party_rows::set_parts((on(e, ILC_HUD_SEAT_EDGE) ? party_rows::PART_EDGE : 0u) |
                           (on(e, ILC_HUD_LOW_HP_GLOW) ? party_rows::PART_GLOW : 0u) |
@@ -204,7 +204,7 @@ void configure_from_settings(const ilc_settings& s)
     b.compact_lines = s.log_lines_compact;
     b.expanded_lines = s.log_lines_expanded;
     b.fade_s = s.log_fade_s;
-    battle_log::configure(b);   // clamps; `expanded` (the button's state) is kept
+    battle_log::configure(b);   // clamps; `expanded` is kept
     world_marks::set_lines_enabled(on(e, ILC_HUD_SEAT_LINES));
     world_marks::set_diamonds_enabled(on(e, ILC_HUD_SEAT_DIAMONDS));
     rings::set_enabled(on(e, ILC_HUD_AOE_RING));
@@ -214,7 +214,7 @@ void configure_from_settings(const ilc_settings& s)
 
 void step(uint64_t now_ms)
 {
-    // Identify: each seat's press since the last beat (the cursor's first use only seeds it).
+    // The cursor's first use only seeds it.
     const bool diamonds = on(__atomic_load_n(&g_elements, __ATOMIC_ACQUIRE), ILC_HUD_SEAT_DIAMONDS);
     for (uint32_t seat = 1; seat <= ILC_SEATS; ++seat) {
         edges::edge_delta d;
@@ -294,4 +294,4 @@ uint32_t test_identify_pending()
     return world_marks::test_identify_pending();
 }
 
-}  // namespace ilc::hud::battle_hud
+}

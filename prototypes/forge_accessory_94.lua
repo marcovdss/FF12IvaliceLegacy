@@ -1,8 +1,5 @@
--- Forge config/functions/94.lua (weather and terrain): Ivalice Legacy 0.1.41.
--- Barbariccia Ring (4438), Stormcaller: a party wearer's own magick keeps the weather and terrain bonuses (x1.2) and
--- skips the penalties (x0.5). Forge 94 ignores weather and terrain for any Weatherproof caster or target; for a wearer
--- casting on a target that is not Weatherproof, the bonuses are applied after it (accessory_effects.lua). As a target,
--- the wearer stays Weatherproof as before. Anything unreadable leaves Forge's own result.
+-- Forge 94 (weather and terrain): Barbariccia Ring (4438). Forge 94 ignores weather and terrain for any Weatherproof
+-- caster or target, so a wearer's bonuses (x1.2) are applied after it, without the penalties (x0.5).
 local N = 94
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/' .. N .. '.lua', 't', _ENV))()
 local R = rawget(_G, 'IvaliceLegacyProficiency')

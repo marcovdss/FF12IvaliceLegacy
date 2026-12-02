@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: chests to the combat log, no pause (see treasure_log.h).
 #include "interaction/treasure_log.h"
 
 #include "control/control.h"
@@ -51,11 +50,11 @@ static_assert(ROW_TL03 >= 0 && patch::SITES[ROW_TL03].policy == ILC_SITE_POLICY_
               "TL-03 (the notice's sound call) is never written: Together's sound 0x27 is queued our own way (step)");
 
 volatile uint32_t g_attached = 0;
-volatile uint32_t g_hooked = 0;   // bit 0 TL-01, bit 1 TL-02 (as the install left them)
-volatile uint32_t g_tried = 0;    // attach ran (it does not when the interaction rows failed to attach)
+volatile uint32_t g_hooked = 0;   // bit 0 TL-01, bit 1 TL-02
+volatile uint32_t g_tried = 0;    // not when the interaction rows failed to attach
 constexpr uint32_t SOUNDS_PENDING_MAX = 2;
-uint32_t g_sound_epoch = 0;      // co-op thread: the epoch the pending sounds belong to
-volatile uint32_t g_sound_due = 0;// chests TL-02 took whose sound is not queued yet (game thread adds, co-op takes)
+uint32_t g_sound_epoch = 0;      // co-op thread
+volatile uint32_t g_sound_due = 0;// game thread adds, co-op thread takes
 uint32_t g_logged = 0;
 counters g_counters = {};
 
@@ -71,7 +70,7 @@ bool live()
     return __atomic_load_n(&g_attached, __ATOMIC_ACQUIRE) != 0 && patch::subsystem_live(ILC_SITE_SUBSYS_MOVEMENT);
 }
 
-}  // namespace
+}
 
 record_image record_for(uint64_t actor, uint64_t chest, uint64_t data)
 {
@@ -84,8 +83,7 @@ record_image record_for(uint64_t actor, uint64_t chest, uint64_t data)
     return r;
 }
 
-// TL-01, mid-function (MinHook): the notice the grant is filling gets the combat-log presentation. It writes only the
-// field of the object its interrupted code is writing (rsi), so it needs no world record; no C runtime call.
+// Writes only the field of the object the interrupted code is writing (rsi).
 int32_t tl01(patch::ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -104,8 +102,7 @@ int32_t tl01(patch::ctx* c, uint32_t epoch)
     return patch::RESUME;
 }
 
-// TL-02, call row (the begin call; registers at the callee's entry): the record as 0x328640 writes it, pending 0, and
-// the call skipped (its result is not used by the caller).
+// Call row at the callee's entry: writes the record as 0x328640 would, pending 0, and skips the call (result unused).
 int32_t tl02(patch::ctx* c, uint32_t epoch)
 {
     const uint32_t row = static_cast<uint32_t>(ROW_TL02);
@@ -126,7 +123,7 @@ int32_t tl02(patch::ctx* c, uint32_t epoch)
     uint32_t pending = 1;
     if (!load_game(&pending, reinterpret_cast<const void*>(va(RECORD + RECORD_PENDING)), sizeof(pending)) ||
         pending != 0) {
-        bump(g_counters.stock_in_flight);   // a stock open is in flight (or unreadable): it finishes as stock
+        bump(g_counters.stock_in_flight);   // a stock open is in flight or unreadable
         patch::note_declined(row);
         return patch::RUN_ORIGINAL;
     }
@@ -137,8 +134,7 @@ int32_t tl02(patch::ctx* c, uint32_t epoch)
         return patch::RUN_ORIGINAL;
     }
     bump(g_counters.no_pause_opens);
-    // Together's chest sound, queued by the co-op thread: at most SOUNDS_PENDING_MAX waiting (a burst of
-    // chests never becomes a long tail of sounds).
+    // Capped so a burst of chests never becomes a long tail of sounds.
     uint32_t due = __atomic_load_n(&g_sound_due, __ATOMIC_ACQUIRE);
     while (due < SOUNDS_PENDING_MAX &&
            !__atomic_compare_exchange_n(&g_sound_due, &due, due + 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -157,7 +153,7 @@ bool attach()
     bool ok = hooked == 3u && patch::set_handler(r1, tl01) && patch::set_handler(r2, tl02) &&
               patch::set_site_armed(r1, true) && patch::set_site_armed(r2, true);
     if (!ok) {
-        patch::set_site_armed(r1, false);   // all or nothing: never a pause-free open with a modal notice or the reverse
+        patch::set_site_armed(r1, false);   // all or nothing
         patch::set_site_armed(r2, false);
     }
     __atomic_store_n(&g_attached, ok ? 1u : 0u, __ATOMIC_RELEASE);
@@ -167,16 +163,13 @@ bool attach()
 void step(uint64_t now_ms)
 {
     (void)now_ms;
-    // Pending chest sounds belong to their epoch and to co-op on: a map change, a load, or co-op off and on
-    // again drops them.
+    // A map change, load, or co-op toggle drops pending chest sounds.
     const uint32_t epoch = session::epoch();
     if ((g_sound_epoch != 0 && epoch != g_sound_epoch) || control::current_state() != control::STATE_ON) {
         __atomic_store_n(&g_sound_due, 0u, __ATOMIC_RELEASE);
     }
     g_sound_epoch = epoch;
-    // The chest sound: one per beat at most (the sound slot holds one), the rest on the next beats. The slot is taken
-    // only when empty: a guest's menu sound (queued by frontend::step earlier in the beat, flushed by submit::step at
-    // its end) is never replaced; the chest sound waits for the next beat instead.
+    // Taken only when empty, so a guest's menu sound queued this beat is never replaced.
     if (__atomic_load_n(&g_sound_due, __ATOMIC_ACQUIRE) != 0) {
         if (submit::play_system(submit::facts::SOUND_CHEST)) {
             __atomic_sub_fetch(&g_sound_due, 1u, __ATOMIC_ACQ_REL);
@@ -244,4 +237,4 @@ uint32_t test_sound_due()
     return __atomic_load_n(&g_sound_due, __ATOMIC_ACQUIRE);
 }
 
-}  // namespace ilc::interaction::treasure_log
+}

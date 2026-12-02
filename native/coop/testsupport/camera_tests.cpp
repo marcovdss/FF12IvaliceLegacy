@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the shared camera exports (ILCT_Cam*).
+// Host tests only: the shared camera.
 #include <string.h>
 
 #include "camera/camera.h"
@@ -21,7 +21,6 @@ uint32_t ILCT_CamSizes(uint32_t* out, uint32_t cap)
     return n;
 }
 
-// ---- the pure maths on caller memory ----
 void ILCT_CamCtlInit(controller* c)
 {
     *c = controller{};
@@ -81,7 +80,6 @@ void ILCT_CamLatchObserve(latch_guard* g, const uint32_t* counters, double boom,
     *out = observe(*g, tuning(), counters, boom, wall != 0, dt);
 }
 
-// ---- the subsystem ----
 void ILCT_CamReset(void)
 {
     camera::test_reset();

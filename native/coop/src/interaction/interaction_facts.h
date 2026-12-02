@@ -1,8 +1,4 @@
-// Ivalice Legacy co-op module: the game facts guest interactions use (FFXII_TZA.exe 1.0.4.0, fixed image base).
-//
-// Globals and code addresses are VAs of the pinned build (the image base is fixed at 0x120000; the co-op thread's
-// reader relocates globals to the image base it was given, so host tests can pass a synthetic image). Offsets
-// inside game objects are plain numbers. These are facts about the game, nothing of ours.
+// FFXII_TZA.exe 1.0.4.0: globals and code are VAs at image base 0x120000.
 #pragma once
 
 #include <stdint.h>
@@ -11,8 +7,8 @@ namespace ilc::interaction::facts {
 
 constexpr uintptr_t IMAGE_VA = 0x120000;               // VA: the fixed image base
 
-// ---- interaction state the field tick rebuilds every frame -------------------------------------------------------
-constexpr uintptr_t SOURCE = 0x2099D78;                // VA: entity the scans measure from (the controlled actor's)
+// Rebuilt by the field tick every frame.
+constexpr uintptr_t SOURCE = 0x2099D78;                // VA: the entity the scans measure from
 constexpr uintptr_t CAN_USE = 0x209A2AA;               // VA: u8, 1 once a scan published a usable target
 constexpr uintptr_t DESCRIPTOR = 0x209A2B0;            // VA: 24 bytes, the one interaction target (below)
 constexpr uint32_t DESCRIPTOR_SIZE = 24;
@@ -22,7 +18,7 @@ constexpr uint32_t D_INDEX = 0x08;                     // i32, entry index insid
 constexpr uint32_t D_STATE = 0x0C;                     // u32, 2 = talk
 constexpr uint32_t D_HANDLE = 0x10;                    // u32
 constexpr uint32_t D_READY = 0x14;                     // four bytes: trigger + three permissions, bit 0 each
-constexpr uintptr_t TRIGGER = DESCRIPTOR + D_READY;    // VA: u8, the confirm trigger byte
+constexpr uintptr_t TRIGGER = DESCRIPTOR + D_READY;    // VA: u8 confirm trigger byte
 constexpr uint32_t READY_BITS = 0x01010101;            // NOTADDR: bit 0 of each of the four ready bytes
 constexpr uint32_t FORCED_DISTANCE_BITS = 0x3F1999AC;  // NOTADDR: f32 0.6, a close candidate
 constexpr uint32_t RESET_DISTANCE_BITS = 0x501502F9;   // NOTADDR: f32 1e10, the scans' "nothing yet"
@@ -30,10 +26,10 @@ constexpr uint32_t MINIMUM_STATE = 2;                  // a target with no bette
 constexpr uint32_t MIMIC_STATE = 10;                   // a sleeping mimic is woken with this state
 constexpr uint32_t TALK_STATE = 2;
 
-// The scan publication table the prompt reads: 8 slots, written by the publisher 0x3DF760.
+// Written by the publisher 0x3DF760; the prompt reads it.
 constexpr uint32_t PUBLISH_SLOTS = 8;
 
-// ---- registries (five object/actor tables) -----------------------------------------------------------------------
+// Five object/actor tables.
 constexpr uintptr_t REGISTRY_BASE = 0x2098E10;         // VA: registry 0 (the actor manager is its +8)
 constexpr uint32_t REGISTRY_STRIDE = 0x288;
 constexpr uint32_t REGISTRIES = 5;
@@ -44,13 +40,13 @@ constexpr uint32_t REG_LIMIT = 0x20;                   // i32: indices below thi
 constexpr uint32_t TABLE_COUNT = 0x00;
 constexpr uint32_t TABLE_ENTRIES = 0x08;
 
-// Handles: index in bits 0..15, registry in 16..19, generation in 20..30.
+// Index in bits 0..15, registry in 16..19, generation in 20..30.
 constexpr uint32_t HANDLE_INDEX_MASK = 0xFFFF;
 constexpr uint32_t HANDLE_REGISTRY_SHIFT = 16;
 constexpr uint32_t HANDLE_GENERATION_SHIFT = 20;
 constexpr uint32_t HANDLE_GENERATION_MASK = 0x7FF;
 
-// Registry entry (an actor's manager entry, an NPC, a door, a chest, a crystal).
+// Registry entry: actor manager entry, NPC, door, chest or crystal.
 constexpr uint32_t E_TALK = 0x0B;                      // u8; 0x08 while in conversation (set at talk start only)
 constexpr uint8_t E_TALK_ACTIVE = 0x08;
 constexpr uint32_t E_RANGE = 0x0C;                     // u8; bit 1 = in range of the scan source this frame
@@ -62,7 +58,7 @@ constexpr uint32_t E_FLAGS = 0x1C;                     // u32 interaction flags
 constexpr uint32_t E_FLAG_TALK = 0x004;
 constexpr uint32_t E_FLAG_OTHER = 0x400;
 constexpr uint32_t E_FLAG_AUX = 0x2000;
-constexpr uint32_t E_ACTOR = 0x30;                     // pointer: the actor (actor manager entries)
+constexpr uint32_t E_ACTOR = 0x30;                     // actor manager entries
 constexpr uint32_t E_SCRIPT = 0x40;                    // pointer the consumer reads for a non-type-1 target
 constexpr uint32_t E_SCRIPT_TABLE = 0x48;              // pointer the script request reads
 constexpr uint32_t E_SCRIPT_CONTEXT = 0x60;            // u8; 0xFF = no script context (the request is refused)
@@ -75,7 +71,6 @@ constexpr uint8_t MIMIC_UNIT_TYPE = 4;
 constexpr uint32_t ACTOR_EXTENDED = 0x6A0;             // pointer; bit 5 of its first byte = a mimic asleep
 constexpr uint8_t MIMIC_ASLEEP = 0x20;
 
-// Actor (for the press rules).
 constexpr uint32_t ACTOR_FLAGS = 0x00;                 // u64
 constexpr uint64_t ACTOR_WEAPON_HANDLING = 1ull << 24; // NOTADDR: drawing or sheathing a weapon
 constexpr uint64_t ACTOR_EXECUTION = 1ull << 46;       // NOTADDR: an execution motion plays
@@ -86,7 +81,7 @@ constexpr uint32_t ACTION_NONE = 0xFFFF;
 constexpr uint32_t ACTION_IDLE = 0x4021;
 constexpr uint32_t ACTION_FOLLOW = 0x4124;             // a party member walking with the party (session/game_facts.h)
 
-// ---- world state the window and the hold read --------------------------------------------------------------------
+// Read by the window and the hold.
 constexpr uintptr_t CONTROLLED_HANDLE = 0x22C7FE0;     // VA: u32 handle of the actor the game controls
 constexpr uintptr_t PENDING_AREA = 0x1EED064;          // VA: i32, -1 = no area change pending
 constexpr uintptr_t LOCK_MASK = 0x22CB720;             // VA: u32; bit 12 = area transition in progress
@@ -102,7 +97,7 @@ constexpr uintptr_t FRONTEND_ACTIVE = 0x2092734;       // VA: u32, 1 while a fro
 constexpr uint32_t FRONTEND_SHOP = 10;
 constexpr uintptr_t MENU_QUEUED = 0x215F1A0;           // VA: u8, 1 while a menu request waits for the field tick
 
-// ---- game functions (VA), all on the game thread at a call boundary ----------------------------------------------
+// Game functions: game thread, at a call boundary.
 constexpr uintptr_t FN_RESOLVE = 0x3588B0;             // entry* (u32 handle): generation-checked, 0 if gone
 constexpr uintptr_t FN_GENERIC_SCAN = 0x25C170;        // void (i32 registry): doors, chests, crystals
 constexpr uintptr_t FN_EXACT_SCAN = 0x25B820;          // void (i32 registry): NPC talk candidates
@@ -112,7 +107,7 @@ constexpr uintptr_t FN_GATE = 0x26DFB0;                // int (i32 mode): the co
 constexpr uintptr_t FN_AUXILIARY = 0x263990;           // void* (entry*): sub-object for targets with E_FLAG_AUX
 constexpr uintptr_t FN_GATEWAY = 0x25B600;             // void (): trigger volume pass for the controlled handle
 
-// ---- continuation addresses (VA) inside the hooked functions -----------------------------------------------------
+// Continuation addresses inside the hooked functions.
 constexpr uintptr_t PUBLISHER_RET = 0x3DF78F;          // the publisher's own `ret`
 constexpr uintptr_t SOURCE_AFTER = 0x25C89F;           // after `mov rax,[source]` in the object update
 constexpr uintptr_t PROXIMITY_AFTER = 0x25C283;        // after `mov rsi,[source]` in the actor update
@@ -133,4 +128,4 @@ constexpr uintptr_t NPC_ACCEPT_OUT_OF_RANGE = 0x25BC8A;// the distance bias, the
 constexpr uintptr_t NPC_CLEANUP_SKIP = 0x25BE0B;       // past the proximity cleanup
 constexpr uint32_t PUBLISHER_TEXT_ARG = 0x28;          // [rsp+0x28] at the publisher's entry: the fifth argument
 
-}  // namespace ilc::interaction::facts
+}

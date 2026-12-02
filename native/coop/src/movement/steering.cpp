@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the steering maths (see steering.h).
 #include "movement/steering.h"
 
 #include <math.h>
@@ -12,7 +11,7 @@ double wrap(double radians)
 
 double stick_share(double strength)
 {
-    if (!(strength > STICK_WALK_START)) {  // NaN reads as "no input"
+    if (!(strength > STICK_WALK_START)) {  // NaN reads as no input
         return 0.0;
     }
     if (strength >= STICK_RUN_START) {
@@ -71,7 +70,7 @@ basis basis_from_view(const float view[16], const basis& previous, camera_filter
             return previous;
         }
     }
-    // The three rotation rows: unit length and mutually orthogonal, or this is not a camera we can read.
+    // Rows must be unit length and mutually orthogonal, or this is not a readable camera.
     const float* row[3] = {view, view + 4, view + 8};
     for (uint32_t i = 0; i < 3; ++i) {
         const double n = static_cast<double>(row[i][0]) * row[i][0] + static_cast<double>(row[i][1]) * row[i][1] +
@@ -101,7 +100,6 @@ basis basis_from_view(const float view[16], const basis& previous, camera_filter
         *accepted = true;
         return next;
     }
-    // A jump: believe it once it has held (within the step) for CAMERA_CONFIRM samples in a row.
     if (filter.pending_count != 0 && fabs(wrap(heading - filter.pending_heading)) <= CAMERA_YAW_MAX_STEP) {
         ++filter.pending_count;
     } else {
@@ -116,4 +114,4 @@ basis basis_from_view(const float view[16], const basis& previous, camera_filter
     return previous;
 }
 
-}  // namespace ilc::movement
+}

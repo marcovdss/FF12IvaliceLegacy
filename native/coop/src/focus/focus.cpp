@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: "Keep running in background" (see focus.h).
 #include "focus/focus.h"
 
 #include <windows.h>
@@ -11,14 +10,13 @@
 namespace ilc::focus {
 namespace {
 
-// ---- game facts (FFXII_TZA.exe 1.0.4.0; VAs at the pinned image base, see sites.inc) ----------------------------
+// FFXII_TZA.exe 1.0.4.0 VAs (sites.inc).
 constexpr uint64_t PINNED_BASE = 0x120000;
 constexpr uint64_t VT_STATE_WINDOW = 0x1CB3F50;      // VA: VTS::Phyre::ScreenStateWindow vtable
 constexpr uint64_t VT_STATE_BORDERLESS = 0x1CB4000;  // VA: VTS::Phyre::ScreenStateBorderless vtable
-constexpr uint32_t STATE_ACTIVE = 0x18;              // u8: the state's active byte (Window/Borderless)
+constexpr uint32_t STATE_ACTIVE = 0x18;              // u8: the state's active byte
 constexpr uint64_t WINDOW_HANDLE = 0x2EA5248;        // VA: the game window's HWND (written at WM_CREATE)
-constexpr uint64_t XI_FOCUSED_PATH = 0x7A223C;       // VA: the XInput update's focused path (the jne not taken: the
-                                                     // focus flag 0x2EA5213 = 1, then the real packet interpreted)
+constexpr uint64_t XI_FOCUSED_PATH = 0x7A223C;       // VA: XInput focused path: focus flag 0x2EA5213 = 1, then the real packet interpreted
 constexpr uint64_t DI_PAD_FINALIZE = 0x7A1C9F;       // VA: mov rcx,rbx; call the shared finalizer (pad update)
 constexpr uint32_t DI_PAD_BLOCK = 0x414;             // the device platform block, through +0x44E
 constexpr uint32_t DI_PAD_BLOCK_SIZE = 0x3B;
@@ -63,8 +61,7 @@ constexpr bool core_patch(int32_t row)
 static_assert(core_patch(ROW_FP01) && core_patch(ROW_FP03) && core_patch(ROW_FP04) && core_patch(ROW_IN06),
               "the background rows are CORE detours: they act on the player's setting alone");
 
-// Off until the player's saved setting has been read: the CORE rows act from the first armed loop, and the native
-// default (on) must not run the game in the background for a player who saved "Off" (configure_from_settings).
+// Off until the saved setting is read: the CORE rows act from the first armed loop.
 volatile uint32_t g_keep_running = 0;   // co-op thread writes, game threads read
 volatile uint32_t g_neutral_ready = 0;  // attach() decides
 volatile int32_t g_foreground = -1;     // host tests only
@@ -91,19 +88,15 @@ bool hooked(int32_t row)
     return row >= 0 && patch::trampoline(static_cast<uint32_t>(row)) != nullptr;
 }
 
-}  // namespace
+}
 
-// ---- co-op thread ----------------------------------------------------------------------------------------------
 void configure_from_settings(const ilc_settings& s)
 {
-    // Generation 0 is the native defaults record (nothing read from the player's settings yet): it never turns the
-    // setting on. The first record Lua sends (generation >= 1: the saved value, or the schema default for a new store)
-    // decides from then on.
+    // Generation 0 is the native defaults record: it never turns the setting on.
     const bool on = s.header.generation != 0 && s.keep_running != 0;
     __atomic_store_n(&g_keep_running, on ? 1u : 0u, __ATOMIC_RELEASE);
 }
 
-// ---- any thread --------------------------------------------------------------------------------------------------
 bool keep_running()
 {
     return __atomic_load_n(&g_keep_running, __ATOMIC_ACQUIRE) != 0;
@@ -114,8 +107,7 @@ bool neutral_ready()
     return __atomic_load_n(&g_neutral_ready, __ATOMIC_ACQUIRE) != 0;
 }
 
-// The game window has the foreground (the game's own test: GetForegroundWindow == its HWND). Unreadable, or no window
-// yet (HWND 0), = focused, so nothing is changed on a doubt.
+// Unreadable, or no window yet (HWND 0), counts as focused.
 bool window_focused()
 {
     const int32_t forced = __atomic_load_n(&g_foreground, __ATOMIC_RELAXED);
@@ -134,9 +126,7 @@ bool running_unfocused()
     return keep_running() && !window_focused();
 }
 
-// ---- handlers (behind the dispatcher's gate, mode, fault and liveness checks) -------------------------------------
-
-// FP-01, function entry 0x7A4150: rcx = the current screen state, dl = its active byte.
+// FP-01, entry 0x7A4150: rcx = the current screen state, dl = its active byte.
 int32_t fp01(patch::ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -153,11 +143,8 @@ int32_t fp01(patch::ctx* c, uint32_t epoch)
         count(g_counters.passed);  // exclusive fullscreen and its transitions keep the stock pause
         return patch::RUN_ORIGINAL;
     }
-    // dl = 1 always: the application stays active this loop. The state's own byte is held at 1 only while the window
-    // has the focus. Unfocused it stays the game's (the Window update clears it every unfocused frame, the Borderless
-    // focus-loss event cleared it), so the first loop FP-01 does not act on (setting off, stale liveness, a closed
-    // gate) passes 0 and the stock pause starts: the game never runs unfocused with a stale stick. Focused, the byte
-    // must be 1: WA_ACTIVE never sets it back, so turning the setting off after an alt-tab would pause a focused game.
+    // dl = 1 keeps the app active. The state byte is forced to 1 only while focused, so the first loop FP-01 skips
+    // passes 0 and the stock pause starts. WA_ACTIVE never sets it back to 1 after an alt-tab.
     if (window_focused()) {
         const uint8_t one = 1;
         if (!write_game(c->rcx + STATE_ACTIVE, &one, 1)) {
@@ -170,24 +157,20 @@ int32_t fp01(patch::ctx* c, uint32_t epoch)
     return patch::RUN_ORIGINAL;
 }
 
-// IN-06, the XInput focus gate 0x7A2236 (jne, ZF clear = another window has the foreground). XInputGetState has already
-// filled the state on the update's frame. Stock, the unfocused branch (0x7A2410) only clears the focus flag and returns,
-// so the last interpreted pad stays latched. With the setting on, an unfocused update takes the focused path instead
-// (the branch not taken: 0x7A223C sets the focus flag and interprets the real packet), so player 1's pad keeps playing
-// while another window has the foreground (no frozen controllers on alt-tab).
+// IN-06, XInput focus gate 0x7A2236 (jne, ZF clear = another window has the foreground). Stock, 0x7A2410 only clears
+// the focus flag so the last pad stays latched; with the setting on, take 0x7A223C.
 int32_t in06(patch::ctx* c, uint32_t epoch)
 {
     (void)epoch;
     if ((c->rflags & ZERO_FLAG) != 0 || !keep_running()) {
-        return patch::RUN_ORIGINAL;  // focused, or the setting off (the game is paused: stock)
+        return patch::RUN_ORIGINAL;  // focused, or the setting off: stock
     }
     count(g_counters.xinput);
     c->resume = game(XI_FOCUSED_PATH);
     return patch::RESUME;
 }
 
-// FP-03, the DirectInput pad update 0x7A1AAA (cmp eax, DIERR_INPUTLOST after a failed Poll and an Acquire); rbx = the
-// device object.
+// FP-03, DirectInput pad update 0x7A1AAA (cmp eax, DIERR_INPUTLOST after failed Poll and Acquire); rbx = device.
 int32_t fp03(patch::ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -204,7 +187,7 @@ int32_t fp03(patch::ctx* c, uint32_t epoch)
     return patch::RESUME;
 }
 
-// FP-04, the DirectInput mouse update 0x7A17E9 (right after GetDeviceState failed); rbx = the device object.
+// FP-04, DirectInput mouse update 0x7A17E9 (right after GetDeviceState failed); rbx = device.
 int32_t fp04(patch::ctx* c, uint32_t epoch)
 {
     (void)epoch;
@@ -221,7 +204,6 @@ int32_t fp04(patch::ctx* c, uint32_t epoch)
     return patch::RESUME;
 }
 
-// ---- boot ----------------------------------------------------------------------------------------------------------
 bool attach()
 {
     const struct {
@@ -232,7 +214,7 @@ bool attach()
     for (const auto& h : hooks) {
         ok = patch::set_handler(static_cast<uint32_t>(h.row), h.fn) && ok;
     }
-    // FP-01 never acts without the XInput neutral state (a held stick would keep driving P1 in the background).
+    // A held stick would keep driving P1 in the background.
     __atomic_store_n(&g_neutral_ready, ok && hooked(ROW_IN06) ? 1u : 0u, __ATOMIC_RELEASE);
     for (const auto& h : hooks) {
         ok = patch::set_site_armed(static_cast<uint32_t>(h.row), ok) && ok;
@@ -262,7 +244,6 @@ status_view status()
     return v;
 }
 
-// ---- host tests --------------------------------------------------------------------------------------------------
 void test_set_keep_running(bool on)
 {
     __atomic_store_n(&g_keep_running, on ? 1u : 0u, __ATOMIC_RELEASE);
@@ -285,4 +266,4 @@ void test_reset()
     __atomic_store_n(&g_foreground, -1, __ATOMIC_RELAXED);
 }
 
-}  // namespace ilc::focus
+}

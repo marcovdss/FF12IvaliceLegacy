@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op overlay: the HUD feed (see feed.h).
+// HUD feed (see feed.h).
 #include "overlay/feed.h"
 
 #include "control/control.h"
@@ -25,7 +25,7 @@ static_assert(menu::facts::REC_MP == 0x4C, "MP is the record's s16 at +0x4C");
 constexpr uint32_t NK_ACTION = 1;   // menus_draw::live_name kinds (menus_draw_view.cpp name_kind)
 constexpr uint32_t NK_MEMBER = 2;
 
-// The party-HUD record filler's reads (static study 2026-11-16, rows PH-V1..PH-V4): MP max and the action charge.
+// The party-HUD record filler's reads (rows PH-V1..PH-V4).
 constexpr uint32_t REC_MP_MAX = 0x28;          // s16 battle record +0x28 (PH-V1)
 constexpr uint32_t ACTOR_ACTION_LIVE = 0x708;  // u64: non-zero while an action is set (the filler's test)
 constexpr uint32_t ACTOR_ACTION_ID = 0x714;    // u16 (PH-V3/PH-V4)
@@ -173,7 +173,7 @@ bool build(const hud::hud_snapshot& snap, uint64_t now, record* out)
         if (pins && record != 0 && r.u16(record + REC_MP_MAX, reinterpret_cast<uint16_t*>(&mp_max)) && mp_max > 0) {
             o.mp_max = mp_max;
         }
-        // The action gauge, as the native row fills it (states 1-2 empty, 3-8 charge / need, 9+ full).
+        // As the native row fills it: states 1-2 empty, 3-8 charge / need, 9+ full.
         if (pins && (u.flags & hud::UNIT_ACTOR) != 0) {
             const uintptr_t actor = targets::live_actor(r, u.handle, false);
             uint64_t set = 0;

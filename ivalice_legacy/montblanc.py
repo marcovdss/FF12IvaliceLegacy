@@ -1,13 +1,6 @@
-"""Append a native Montblanc help branch without relocating existing VM data.
-
-The original conversation code remains byte-exact in a new code region. Its
-relative function targets survive; only its main menu dispatch label changes.
-
-With spec['signal'] (0.2.0) the new choice hands the conversation to Lua: the branch writes 1 to a script variable
-of class 4 (a byte at 0x02099DF0 + offset; the mechanism Clan Centurio Equipment Progression's own Montblanc script
-uses for its startTalk byte, offset 0x99) and leaves. The Proficiency runtime polls that byte in the Clan hall and
-runs the topic menu through the loader's dialog plugin. The variable table is copied to the end with one more entry.
-"""
+"""Append a native Montblanc help branch without relocating existing VM data."""
+# The original conversation code stays byte-exact in a new code region; only its main menu dispatch label changes.
+# spec['signal'] writes 1 to a class-4 script variable (byte at 0x02099DF0 + offset) that the Proficiency runtime polls.
 import hashlib
 import struct
 

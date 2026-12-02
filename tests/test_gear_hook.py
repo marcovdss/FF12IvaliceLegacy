@@ -1,11 +1,3 @@
-"""Emulates the Proficiency gear-text patch (GEAR_CODE in prototypes/proficiency_runtime.lua) with Keystone + Unicorn.
-
-The game's helpers are replaced by stubs at their real addresses: 0x282EA0 (menu slot -> index) and 0x31C4C0
-(index -> party member). The stack holds the return addresses of the real call chain (handler <- 0x247510 <- help
-opener <- menu). Checks: the suffix is appended for eligible equipment asked for by the Equipment menu only,
-everything else is left alone, the displaced instructions still run, registers the caller relies on are preserved,
-the stack is balanced and the caller record is written.
-"""
 import re
 import struct
 import unittest

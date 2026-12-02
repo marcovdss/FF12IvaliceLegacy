@@ -1,5 +1,4 @@
--- Forge config/functions/170.lua: Proficiency (prototypes/proficiency_runtime.lua). The original always runs first;
--- the shared runtime is loaded once for all Proficiency adapters.
+-- Forge 170: Proficiency. The original always runs first.
 local N = 170
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/' .. N .. '.lua', 't', _ENV))()
 local R = rawget(_G, 'IvaliceLegacyProficiency')

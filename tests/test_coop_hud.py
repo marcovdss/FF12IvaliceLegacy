@@ -1,27 +1,3 @@
-"""Host tests for the co-op HUD canvas and its frame hook (native/coop/src/hud, src/runtime/guard). No game run,
-nothing deployed; the exe is only read (IVALICE_LEGACY_GAME, a copy) for the image twin the patch layer installs on.
-
-* the site rows: HD-01 is an OPTIONAL RENDER call row at the combat-log manager's draw call (its callee is the log
-  draw 0x2bf230), HD-V1..HD-V8 are GATE rows on it pinning that callee and every native draw function the replay
-  calls; the replay's own pins are those rows; every address constant in the sources is tagged;
-* the patch layer: several GATE rows may gate one row (any mismatch skips it, the last look compares what they
-  decide together), and an OPTIONAL row that another mod rewrote (Vision's No Combat Log NOPs this call) is skipped
-  instead of refusing the install;
-* the canvas: encoding for the game's font, the builder's limits, the seqlock publication, the ring estimate, and the
-  worst-case four-seat frame against the budget;
-* the hook, called directly: every reason it stays stock (switch off, RENDER off, not attached, no/torn/stale/other
-  epoch frame, context not the window's or faded out, UI not ready, ring unreadable or over a limit), and the fault
-  path (a fault in the replay is caught, RENDER latched, stock after);
-* the guard: faults in the called code resume at the guard with every non-volatile register restored; one call at a
-  time;
-* unicorn on the hooked twin: (1) the canvas's text gives the native text renderer exactly the record the stock log
-  draw gives it for the same string, position and colour, while the stock line itself is unchanged; (2) a canvas
-  sprite gives the batched sprite draw the texture, UV, size, tint and CLUT the native MRP node draw 0x2435c0 gives
-  for the same node; (3) the bar reaches the selection bar with the seat RGBA; the gate closed, the switch off or the
-  frame over budget is the stock log draw alone;
-* the Diagnostics switch: off by default and until the player's settings say otherwise, in the schema, the Lua store
-  and the Mod Menu.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -167,7 +143,6 @@ def rgba(r, g, b, a=0x80) -> int:
 
 
 class HudWorld:
-    """The patch layer installed on the twin (live, every subsystem armed), the HUD attached to it."""
 
     def __init__(self):
         self.w = gt.world()
@@ -282,8 +257,6 @@ class SiteRowsTest(unittest.TestCase):
             self.assertNotIn(forbidden, text, forbidden)
 
     def test_the_canvas_and_the_replay_never_stamp_the_presenter(self):
-        # The stamp belongs to the frame driver (driver.cpp, test_coop_hud_driver.py): it means the menu layer was
-        # presented, which only the driver knows.
         for path in HUD_SRC.glob('*.[ch]*'):
             if path.stem != 'driver':
                 self.assertNotIn('note_drawn', path.read_text(encoding='utf-8'), path.name)
@@ -547,9 +520,6 @@ class HookCtx(ctypes.Structure):
 @native_test
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
 class HookDecisionTest(unittest.TestCase):
-    """h0 and its after-handler on host memory: a synthetic log manager and draw context, the twin's globals poked.
-    Every case below stops before the first game call (the fault drill faults before it), so nothing of the game's
-    runs in this process."""
 
     @classmethod
     def setUpClass(cls):
@@ -674,8 +644,6 @@ class HookDecisionTest(unittest.TestCase):
         self.assertEqual((b.capacity, b.frame_use), (RING, RING_SAFE + 0x10000))
 
     def test_a_ring_delta_longer_than_a_frame_is_not_charged(self):
-        # The baseline from a call RING_GAP_MS or more ago (the HUD tree did not draw in between) is replaced, not
-        # charged to this frame. Control: the same traffic within one frame's time is refused.
         header = (ROOT / 'native' / 'coop' / 'src' / 'hud' / 'canvas.h').read_text(encoding='utf-8')
         self.assertIn(f'constexpr uint64_t RING_GAP_MS = {RING_GAP_MS};', header)
         for gap, refused in ((RING_GAP_MS + 1, False), (RING_GAP_MS, True), (20, True)):
@@ -700,8 +668,6 @@ class HookDecisionTest(unittest.TestCase):
         self.d.ILCT_HudInjectFault(0)
 
     def sample_at(self, ms: int, cursor: int) -> dict:
-        """One hook call at NOW + ms with the ring cursor at `cursor` (a fresh install each time: an allowed frame's
-        fault drill latched RENDER; the ring baseline is kept)."""
         self.world_up(reset_hud=False)
         self.d.ILCT_SetFixedClock(gt.NOW + ms)
         self.d.ILCT_PatchHeartbeat(gt.EPOCH)
@@ -710,9 +676,6 @@ class HookDecisionTest(unittest.TestCase):
         return self.run_case()[1]
 
     def test_a_slow_steady_frame_rate_is_still_charged(self):
-        # Under 10 fps every call is more than RING_GAP_MS after the last. Calls at a steady cadence up to
-        # RING_SLOW_MS apart (and at most twice the spacing before) are consecutive frames, so their traffic is
-        # charged and the budget still refuses an over-budget frame. Over RING_SLOW_MS it is a gap (not charged).
         header = (ROOT / 'native' / 'coop' / 'src' / 'hud' / 'canvas.h').read_text(encoding='utf-8')
         self.assertIn(f'constexpr uint64_t RING_SLOW_MS = {RING_SLOW_MS};', header)
         for spacing, refused in ((120, True), (250, True), (RING_SLOW_MS, True), (RING_SLOW_MS + 1, False)):
@@ -813,7 +776,6 @@ IDENTITY = struct.pack('<16f', 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
 
 
 def context_block(dx=0.0, dy=0.0, alpha=0x80) -> bytes:
-    """A draw context as the window draw leaves it (0x2d8c00 defaults, a translation, full alpha)."""
     b = bytearray(0xA0)
     b[0:64] = IDENTITY
     struct.pack_into('<ff', b, 48, dx, dy)
@@ -826,8 +788,6 @@ def context_block(dx=0.0, dy=0.0, alpha=0x80) -> bytes:
     return bytes(b)
 
 
-# A synthetic TIM2 picture header with an eXt block in the game format (values ours): five pages,
-# page 3 holds one sheet; frame k of that sheet at u = 4k, v = 7, 52x64, palette 0x21.
 EXT_PAGES = [0, 0, 0, 5, 6]          # A[0..4]: index of each page's sheet list inside A
 SHEET_FIRST = {5: 0, 6: 0}           # A[5] = first frame of page 3 sheet 0; A[6] spare
 
@@ -856,9 +816,6 @@ def frame_table_address(page=3, sheet=0) -> int:
 @unittest.skipUnless(NATIVE and GAME and pe.unicorn is not None and pe.capstone is not None,
                      'requires the pinned MSYS2 g++, IVALICE_LEGACY_GAME, unicorn and capstone')
 class NativeEquivalenceTest(unittest.TestCase):
-    """The frame hook on the hooked twin in unicorn: the stock log draw, then our replay, through the island and the
-    after-handler. The native text renderer (0x2b0280), the batched sprite draw, the batch begin/end and the selection
-    bar are where the run stops and records what reached them; everything before them is the game's own code."""
 
     STOPS = {TEXT_RENDER, TEXT_RENDER_EX, BATCH_BEGIN, BATCH_SPRITE, BATCH_END, SELECTION_BAR, SCISSOR}
 
@@ -1036,7 +993,6 @@ class NativeEquivalenceTest(unittest.TestCase):
 
     # ---- (2) sprite ----
     def native_node_draw(self, cell, tint):
-        """The native MRP node draw 0x2435c0 on one sprite node built as 0x29f4c0 builds it (frame table of the page and sheet, cell in the flags)."""
         emu, uc = self.emu, self.emu.uc
         emu.refresh()
         self.lay_out(uc)
@@ -1153,7 +1109,7 @@ class SwitchTest(unittest.TestCase):
 
     def test_native_reads_it_only_from_the_players_settings(self):
         src = (HUD_SRC / 'canvas.cpp').read_text(encoding='utf-8')
-        self.assertIn('const bool on = false;', src)   # the old test draw stays off: the switch is the overlay's card
+        self.assertIn('const bool on = false;', src)
         self.assertIn('volatile uint32_t g_test_draw = 0;', src)
 
     def test_mod_menu_row(self):

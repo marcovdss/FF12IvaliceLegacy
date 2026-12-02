@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op overlay: what theme.cpp (the module) and theme_read.cpp (the reader) share. Not for other modules.
+// Shared by theme.cpp (the module) and theme_read.cpp (the reader). Not for other modules.
 #pragma once
 
 #include <stdint.h>

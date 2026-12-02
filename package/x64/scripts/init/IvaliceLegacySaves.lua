@@ -1,8 +1,5 @@
--- Ivalice Legacy: patch the native save namespace before game startup proceeds.
--- This file belongs in scripts/init and requires FF12 LUA Loader 2.0.1.
--- No save files, sidecars or executable files are written by this script.
--- init(false) disables this script only; it does not stop the game. A FATAL
--- activation failure therefore requires stopping before loading or saving.
+-- Patches the native save namespace before game startup (scripts/init, FF12 LUA Loader 2.0.1). Writes no files.
+-- init(false) disables only this script, not the game: a FATAL activation failure means stop before loading or saving.
 
 local PREFERRED_BASE = 0x120000
 
@@ -78,8 +75,7 @@ local function rollback(attempted)
     end
     if ours then
       pcall(writeBytes, entry.address, entry.before)
-      -- A writer may report false after making the complete restoration. The
-      -- exact readback, not the return code alone, establishes the final state.
+      -- A writer may report false after a complete restoration: the readback decides the final state.
       local readable, after = pcall(readBytes, entry.address, #entry.before)
       if not readable or not same(after, entry.before) then verified = false end
     else
@@ -99,8 +95,7 @@ function init(baseAddress)
     if memory == nil or type(memory.readArray) ~= "function" or type(memory.writeArray) ~= "function" then
       error("required memory API unavailable", 0)
     end
-    -- Build-time SHA-256 pins the complete executable; these runtime fields
-    -- reject a changed mapping before touching either namespace string.
+    -- The build pins the whole executable by SHA-256; these runtime checks reject a changed mapping before any write.
     expect(baseAddress, ascii("MZ"), "DOS signature")
     expect(baseAddress + 0x3C, {0x80, 0x01, 0, 0}, "PE location")
     expect(baseAddress + 0x180, {0x50, 0x45, 0, 0, 0x64, 0x86}, "PE signature/machine")

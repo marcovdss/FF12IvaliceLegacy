@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: one pass of world reads (see world.h).
 #include "session/world.h"
 
 #include <string.h>
@@ -12,7 +11,7 @@ bool finite_coordinates(const float* v)
 {
     for (int i = 0; i < 3; ++i) {
         const float x = v[i];
-        // NaN fails both comparisons; infinities and absurd magnitudes fail the bound.
+        // NaN fails both comparisons.
         if (!(x > -1.0e8f && x < 1.0e8f)) {
             return false;
         }
@@ -20,7 +19,7 @@ bool finite_coordinates(const float* v)
     return true;
 }
 
-// The modal check never makes the pass fail: an unreadable UI manager just means "no modal".
+// An unreadable UI manager means no modal.
 bool modal_active(game_reader& r)
 {
     uintptr_t manager = 0;
@@ -37,7 +36,7 @@ bool modal_active(game_reader& r)
     return (manager_flags & UI_MODAL_MANAGER_BIT) != 0 && (object_flags & UI_MODAL_OBJECT_BIT) != 0;
 }
 
-// Area metadata: false when the table is absent or the id is out of range; a failed read fails the pass.
+// False when the table is absent or the id out of range; a failed read fails the pass.
 bool area_is_town(game_reader& r, uint32_t location, bool* ok)
 {
     uintptr_t table = 0;
@@ -81,14 +80,13 @@ void clear_world(world_sample* out)
     out->location_ui = LOCATION_NONE;
 }
 
-}  // namespace
+}
 
 void sample_world(game_reader& r, world_sample* out)
 {
     memset(out, 0, sizeof(*out));
     clear_world(out);
 
-    // The command menu read decides whether the pass can go on at all; the modal check never fails it.
     uint32_t command_actor = 0;
     uint32_t command_flag = 0;
     if (!r.u32(r.global(COMMAND_ACTOR), &command_actor) || !r.u32(r.global(COMMAND_FLAG), &command_flag)) {
@@ -153,7 +151,7 @@ void scan_party(game_reader& r, party_actors* out)
         ++out->scanned;
         uintptr_t entry = 0;
         uint8_t slot = 0xFF;
-        // The party slot first: it rules out every non-party actor with one read.
+        // The party slot first rules out every non-party actor with one read.
         if (!r.ptr(manager + ACTOR_ENTRIES + static_cast<uintptr_t>(index) * 8, &entry) || entry == 0 ||
             !r.u8(entry + ENTRY_PARTY_SLOT, &slot) || slot > 3) {
             continue;
@@ -171,7 +169,7 @@ void scan_party(game_reader& r, party_actors* out)
             !r.ptr(actor + ACTOR_BATTLE, &battle)) {
             continue;
         }
-        // The body and its physics object must be the same thing in the same place (a stale pair drifts apart).
+        // A stale actor/physics pair drifts apart.
         if (!finite_coordinates(actor_pos) || !finite_coordinates(phys_pos)) {
             continue;
         }
@@ -258,7 +256,7 @@ tri actor_in_party(game_reader& r, uintptr_t actor)
             return T_UNKNOWN;
         }
         if (handle == 0 || (handle & HANDLE_INDEX_MASK) != index) {
-            continue;  // an alias left behind by a rebuild: this entry does not vouch for the actor
+            continue;  // an alias left behind by a rebuild
         }
         if (slot > 3) {
             return T_NO;
@@ -318,7 +316,7 @@ bool status_of(game_reader& r, uintptr_t actor, uintptr_t* battle_out, uint32_t*
     return battle_status(r, battle, status_out);
 }
 
-}  // namespace
+}
 
 tri actor_alive(game_reader& r, uintptr_t actor)
 {
@@ -370,9 +368,7 @@ tri actor_leads(game_reader& r, uintptr_t actor, bool berserk_steerable)
         return T_UNKNOWN;
     }
     const uint32_t blocking = berserk_steerable ? (ST_NO_COMMAND & ~ST_BERSERK) : ST_NO_COMMAND;
-    // HP, status and the battle record pointer are published separately: an old alive sample next to a new
-    // clear status would be a state that never existed. The status sample is bracketed by HP and the pointer,
-    // both read before and after; any change retries, and an actor that never holds still stays UNKNOWN.
+    // HP, status and the record pointer publish separately: bracket the status by HP and pointer, retry on change.
     for (uint32_t attempt = 0; attempt < STATUS_SAMPLE_TRIES; ++attempt) {
         uintptr_t battle_before = 0;
         uintptr_t battle_after = 0;
@@ -396,4 +392,4 @@ tri actor_leads(game_reader& r, uintptr_t actor, bool berserk_steerable)
     return T_UNKNOWN;
 }
 
-}  // namespace ilc::session
+}

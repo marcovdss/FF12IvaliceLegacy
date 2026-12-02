@@ -1,15 +1,3 @@
-"""Host tests for chests to the combat log without a pause (native/coop/src/interaction/treasure_log.*: TL-01, TL-02).
-No game run, nothing deployed; the exe is only read (IVALICE_LEGACY_GAME, a copy) for the image twin.
-
-* the rows: TL-01 (the notice's 6-byte presentation store) and TL-02 (the treasure begin call) are optional MOVEMENT
-  PATCH rows with the pinned stock bytes, TL-01 hooked whole, TL-02 a call row on 0x269090; TL-03 stays INFO;
-* the patch bytes: TL-01's handler stores 1 where the stock code stores 0x10000 (Together's c7 06 01 00 00 00) and
-  resumes after the store; TL-02 writes the treasure record as 0x328640 would ({1, actor, chest, data}, pending 0),
-  leaves the result word alone and skips the call;
-* fail closed: TL-02 stays stock with a stock open in flight, no actor, an actor whose entity is gone, outside a world
-  or in another epoch; with MOVEMENT disarmed or co-op off (the patch layer's liveness) both rows give the stock modal
-  back; a row another mod rewrote arms neither (all or nothing) and the one-time hook.log line says why.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -242,7 +230,6 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual((mode.value, nxt), (EXIT_TAIL, FN_BEGIN), 'co-op off: the stock begin call')
 
     def test_a_chest_taken_in_log_mode_queues_the_chest_sound(self):
-        """Together's TL-03 wrapper played UI sound 0x27 on every chest: ours queues it for the game thread."""
         d = self.d
         self.assertEqual(self.begin()[0], RESUME)
         self.assertEqual(d.ILCT_TlSoundDue(), 1)
@@ -254,7 +241,6 @@ class HandlerTest(unittest.TestCase):
                          'the second waits while the first holds the sound slot, or is queued')
 
     def test_at_most_two_chest_sounds_wait(self):
-        """A burst of chests queues at most two sounds (never a long tail)."""
         for _ in range(5):
             self.assertEqual(self.begin()[0], RESUME)
         self.assertEqual(self.d.ILCT_TlSoundDue(), 2)
@@ -265,7 +251,6 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(self.d.ILCT_TlSoundDue(), 0, 'only chests taken in log mode')
 
     def test_the_line_names_the_real_reason_when_attach_never_ran(self):
-        """interaction::attach failed, so treasure_log::attach never ran: the line must not blame another mod."""
         d = self.d
         d.ILCT_TlReset()
         d.ILCT_OvLogCapture(1)
@@ -286,7 +271,6 @@ class HandlerTest(unittest.TestCase):
 @native_test
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
 class AllOrNothingTest(unittest.TestCase):
-    """A row another mod rewrote is skipped by the install (OPTIONAL); then neither row is armed and chests stay stock."""
 
     @classmethod
     def setUpClass(cls):

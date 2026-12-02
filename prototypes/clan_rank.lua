@@ -1,6 +1,4 @@
--- Clan rank, marks and points from the game's own data, read without side effects. read() also returns the twelve rows of
--- the rank table, and nextNeeds() names what the next rank asks for (Montblanc's "Where do I stand?").
--- Static facts (FFXII_TZA.exe, no ASLR):
+-- Clan rank, marks and points read without side effects (FFXII_TZA.exe, no ASLR):
 -- - 0x253970 stores save image 0x2164280 + 0x8200 as the Clan block pointer (0x20927C0).
 -- - Clan points: u32 at block+0x3868 (save image 0xBA68).
 -- - Rank 0x315390 walks the .rdata table at 0xD105D0 from rank 12 down: 12 rows of
@@ -55,8 +53,7 @@ function M.read(mem)
   return {rank = rank, marks = marks, points = points, den = den, rows = rows}
 end
 
--- The next rank's row after `rank` (default: the rank read() found): {rank, points, marks, den} from the rows read()
--- returned, or nil at rank 12 or without rows. Pure: it reads no memory and writes nothing.
+-- The next rank's row {rank, points, marks, den}, or nil at rank 12 or without rows. Pure.
 function M.nextNeeds(clan, rank)
   if type(clan) ~= 'table' or type(clan.rows) ~= 'table' then return nil end
   if rank == nil then rank = clan.rank end

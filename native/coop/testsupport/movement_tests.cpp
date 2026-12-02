@@ -1,8 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: exports for the movement subsystem.
-//
-// The steering maths and the planner are pure functions of plain structs, passed through unchanged so the tests
-// can state each rule as a table. The handlers and the follow operation run natively on synthetic memory the test
-// builds (and, in the emulator tests, on the image twin).
+// Host tests only: the movement subsystem.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -30,7 +26,7 @@ bool test_input(uint32_t seat, seat_input* out)
     return true;
 }
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -124,8 +120,7 @@ int32_t ILCT_MoveRow(const char* id)
     return row_of(id);
 }
 
-// Runs a handler on a saved machine state: which = 1..6 (MV-01..MV-06). MV-04 may call the game's facing setter:
-// only states where it must not (the image twin is never executed natively).
+// which 1..6 = MV-01..MV-06. MV-04 may call the game's facing setter: only pass states where it must not.
 int32_t ILCT_MoveInvoke(uint32_t which, patch::ctx* c, uint32_t epoch)
 {
     char id[6] = {'M', 'V', '-', '0', static_cast<char>('0' + which), 0};
@@ -189,7 +184,7 @@ void ILCT_MoveStop(void)
     stop();
 }
 
-// Replaces the live input service for the next steps: mask bit s = seat s has inputs[s].
+// mask bit s = seat s has inputs[s].
 void ILCT_MoveSetInputs(const seat_input* inputs, uint32_t mask)
 {
     memcpy(g_inputs, inputs, sizeof(g_inputs));
@@ -207,7 +202,7 @@ uint32_t ILCT_MoveFlee(uint32_t epoch)
     return flee_seats(epoch);
 }
 
-// -1: the patch layer decides whether MOVEMENT may act (flee word); 0/1 force it.
+// -1: the patch layer decides (flee word); 0/1 force it.
 void ILCT_MoveForceFleeLive(int32_t forced)
 {
     test_force_flee_live(forced);
@@ -224,7 +219,6 @@ int32_t ILCT_MoveBerserkGate(void)
 
 extern "C" {
 
-// Publishes a session record exactly as given (the movement step and the follow operation read it).
 void ILCT_MoveSessionPublish(const session::session_record* r)
 {
     session::slot().publish(*r);

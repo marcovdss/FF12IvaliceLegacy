@@ -1,11 +1,6 @@
-// Ivalice Legacy co-op module: the TW-01 handler (see towns.h).
-//
-// Site 0x326A34 (`mov r14,[rsp+0x38]`, five position-independent bytes) is where every arm of the layout builder's
-// mode switch joins, Companions' "Party In Towns" jump included, right before the bind loop. Register contract
-// there (every path): rdi = party block + 0x5A48, r15 = rdi + 0x12, r13d = 0xFFFF, ebp = 0. The handler is a
-// fail_open Body: it reads the saved registers and the town record copy, reaches game memory only through the
-// fault-safe probe, never calls a game function, changes no register, and always runs the original instruction
-// (MinHook's trampoline continues at 0x326A39). The only writes are the current/HUD slots it blanks.
+// TW-01 at 0x326A34 (`mov r14,[rsp+0x38]`, 5 position-independent bytes): every arm of the builder's mode switch joins
+// here, Companions' jump included. Contract: rdi = party block + 0x5A48, r15 = rdi + 0x12, r13d = 0xFFFF, ebp = 0.
+// Changes no register and always runs the original; the only writes are the slots it blanks.
 #include <string.h>
 
 #include "patch/call_island.h"
@@ -21,7 +16,7 @@ extern patch::record_slot<town_record> g_slot;
 extern counters g_counters;
 extern volatile uintptr_t g_image_base;
 bool town_mode_now(uintptr_t base, uintptr_t* block_out, bool* ok);
-}  // namespace detail
+}
 
 namespace {
 
@@ -66,7 +61,7 @@ int32_t tw01_body(ctx* c, const town_record& r)
         return RUN_ORIGINAL;
     }
     const uint64_t layouts = c->rdi;
-    // Only the layout builder's own state: anything else that lands here is left alone.
+    // Only the layout builder's own state.
     if (c->r15 != layouts + facts::L_CURRENT || (c->r13 & 0xFFFFu) != 0xFFFFu || static_cast<uint32_t>(c->rbp) != 0) {
         bump(detail::g_counters.contract_failed);
         return RUN_ORIGINAL;
@@ -90,7 +85,7 @@ int32_t tw01_body(ctx* c, const town_record& r)
     uint16_t ui[SLOTS];
     __builtin_memcpy(current, raw + facts::L_CURRENT, sizeof(current));
     __builtin_memcpy(ui, raw + facts::L_UI, sizeof(ui));
-    // A member the party change operation just handed to a seat counts as controlled until the record names it.
+    // A member the party change just handed to a seat counts as controlled until the record names it.
     const int32_t hidden = filter_slots(r.allowed | pending_allowed(r.head.epoch), raw[facts::L_LEADER], current, ui);
     if (hidden == FILTER_NO_LEADER) {
         bump(detail::g_counters.no_leader);
@@ -99,7 +94,7 @@ int32_t tw01_body(ctx* c, const town_record& r)
     if (hidden == 0) {
         return RUN_ORIGINAL;
     }
-    // HUD first: if the second write failed, current would still name the member and the bind loop keeps it.
+    // HUD first: if the second write fails, current still names the member and the bind loop keeps it.
     if (copy_to_caller(reinterpret_cast<void*>(layouts + facts::L_UI), ui, sizeof(ui))) {
         (void)copy_to_caller(reinterpret_cast<void*>(layouts + facts::L_CURRENT), current, sizeof(current));
     }
@@ -108,7 +103,7 @@ int32_t tw01_body(ctx* c, const town_record& r)
     return RUN_ORIGINAL;
 }
 
-}  // namespace
+}
 
 int32_t tw01(ctx* c, uint32_t epoch)
 {
@@ -129,4 +124,4 @@ bool attach()
            patch::set_site_armed(static_cast<uint32_t>(TW01), true);
 }
 
-}  // namespace ilc::towns
+}

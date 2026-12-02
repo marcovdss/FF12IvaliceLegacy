@@ -1,5 +1,4 @@
--- Forge config/functions/165.lua: Proficiency (prototypes/proficiency_runtime.lua). The original always runs first;
--- the shared runtime is loaded once for all Proficiency adapters.
+-- Forge 165: Proficiency. The original always runs first.
 local N = 165
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/' .. N .. '.lua', 't', _ENV))()
 local balanceChunk = loadfile('scripts/IvaliceLegacy/combat_balance.lua', 't', _ENV)
@@ -22,8 +21,7 @@ if not R then
   print('Legacy Proficiency: ' .. R.Proficiency.version .. ' ready')
 end
 local wrapped = R.wrap(N, original)
--- Family Spellbreak (prototypes/family_identities.lua): a mace hit burns MP as a share of the damage
--- it finally dealt, so it reads the result after the balance cut and Proficiency's scaling.
+-- Spellbreak reads the final damage, after the balance cut and Proficiency's scaling.
 local Family = rawget(_G, 'IvaliceLegacyFamily')
 if not Family then
   local chunk = loadfile('scripts/IvaliceLegacy/family_identities.lua', 't', _ENV)

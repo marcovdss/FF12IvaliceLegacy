@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: diagnostics (see diag.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -32,34 +31,31 @@ namespace {
 constexpr uint32_t NONE = 0xFFFFFFFFu;
 
 struct state {
-    // calibration (written once by whoever calls calibrate_once first)
+    // Written once by the first calibrate_once caller.
     volatile uint32_t calibrated;
     uint64_t tsc0;
     uint64_t perf0;
-    // threads
     volatile uint32_t init_tid;
     volatile uint32_t init_done_tid;
     volatile uint32_t coop_tid;
-    // install
     volatile uint32_t install_attempts;
     volatile uint32_t quiesce_retries;
     volatile uint32_t threads_probed;
     volatile uint32_t hooked;
     volatile uint32_t gated_off;
     volatile uint32_t info_mismatch;
-    // co-op thread (one writer)
+    // Co-op thread, single writer.
     volatile uint64_t beats;
     volatile uint64_t beat_max;     // performance-counter ticks
     volatile uint64_t gap_last;     // performance-counter ticks
     volatile uint64_t gap_max;
     uint64_t last_begin;
-    // stall
     volatile uint64_t stall_post;   // ms << 32 | request id; 0 = nothing posted
     volatile uint32_t stall_running;
     volatile uint32_t stall_requests;
     volatile uint32_t stalls_done;
     volatile uint32_t stall_last_ms;
-    // bridge (several script threads: compare-and-swap maxima)
+    // Several script threads: compare-and-swap maxima.
     volatile uint64_t bridge_calls;
     volatile uint64_t bridge_max;
     volatile uint64_t poll_calls;
@@ -100,7 +96,7 @@ uint32_t perf_ms(uint64_t ticks)
     return clamp32(static_cast<uint64_t>(static_cast<unsigned __int128>(ticks) * 1000u / frequency()));
 }
 
-// Time-stamp counter ticks -> microseconds, from the calibration span; 0 until it is long enough.
+// 0 until the calibration span is long enough.
 uint32_t tsc_us(uint64_t ticks)
 {
     if (__atomic_load_n(&g.calibrated, __ATOMIC_ACQUIRE) != 1) {
@@ -130,13 +126,12 @@ bool query_op(uint32_t op)
            op == ILC_OP_GET_SETTINGS || op == ILC_OP_GET_COUNTERS;
 }
 
-}  // namespace
+}
 
-// ---- boot -------------------------------------------------------------------------------------------------------
 void calibrate_once()
 {
     uint32_t expected = 0;
-    // 2 = being written; readers wait for 1 (they just report 0 meanwhile).
+    // 2 = being written; readers report 0 meanwhile.
     if (!__atomic_compare_exchange_n(&g.calibrated, &expected, 2u, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
         return;
     }
@@ -170,7 +165,6 @@ void note_install(const patch::report& r, uint32_t attempts)
     g.info_mismatch = r.info_mismatch;
 }
 
-// ---- co-op thread -----------------------------------------------------------------------------------------------
 void loop_begin()
 {
     g.last_begin = perf_now();
@@ -213,11 +207,10 @@ void note_stall_done(uint32_t slept_ms)
     __atomic_store_n(&g.stall_running, 0u, __ATOMIC_RELEASE);
 }
 
-// ---- bridge -------------------------------------------------------------------------------------------------------
 bool post_stall(uint32_t ms, uint32_t request_id)
 {
     uint32_t idle = 0;
-    // stall_running covers the whole span from the post to the end of the sleep (note_stall_done clears it).
+    // Covers the post through the end of the sleep; note_stall_done clears it.
     if (ms == 0 || !__atomic_compare_exchange_n(&g.stall_running, &idle, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
         return false;
     }
@@ -255,7 +248,6 @@ void fill(ilc_counters* o)
     o->init_done_thread_id = g.init_done_tid;
     o->coop_thread_id = g.coop_tid;
 
-    // The patch layer: mode, liveness, subsystems.
     const tick::counters* t = tick::stats();
     o->mode = patch::current_mode();
     o->live_at_ms = low(t->live_at_ms);
@@ -277,7 +269,6 @@ void fill(ilc_counters* o)
     }
     o->subsystems_live = live_bits;
 
-    // The co-op thread.
     o->beats = low(g.beats);
     o->beat_max_us = perf_us(g.beat_max);
     o->beat_gap_last_ms = perf_ms(g.gap_last);
@@ -286,7 +277,6 @@ void fill(ilc_counters* o)
     o->stalls_done = g.stalls_done;
     o->stall_last_ms = g.stall_last_ms;
 
-    // The UI tick.
     o->tick_count = low(t->ticks);
     o->tick_max_us = tsc_us(t->max_ticks);
     o->tick_reentered = low(t->reentered);
@@ -299,13 +289,12 @@ void fill(ilc_counters* o)
     o->tick_jobs_drained = low(t->jobs_drained);
     o->tick_jobs_flushed = low(t->jobs_flushed);
 
-    // The bridge's own timing (its counters proper are filled by the bridge under its lock).
+    // The bridge fills its own counters under its lock.
     o->bridge_calls = low(g.bridge_calls);
     o->bridge_max_us = perf_us(g.bridge_max);
     o->poll_calls = low(g.poll_calls);
     o->poll_max_us = perf_us(g.poll_max);
 
-    // The hook transaction and the detours.
     uint32_t patch_rows = 0;
     uint64_t entered = 0, stock = 0, handled = 0, declined = 0;
     for (uint32_t row = 0; row < patch::SITE_COUNT; ++row) {
@@ -333,7 +322,6 @@ void fill(ilc_counters* o)
     o->detour_handled = low(handled);
     o->detour_declined = low(declined);
 
-    // The game-thread queue.
     const gtq::counters* q = gtq::stats();
     o->jobs_pushed = low(q->pushed);
     o->jobs_push_full = low(q->push_full);
@@ -342,7 +330,6 @@ void fill(ilc_counters* o)
     o->jobs_rejected = low(q->rejected);
     o->jobs_reaped = low(q->reaped);
 
-    // The co-op switches.
     const control::counters* c = control::stats();
     o->coop_switch = control::current_state();
     o->kill_presses = low(c->kill_presses);
@@ -358,7 +345,6 @@ void fill(ilc_counters* o)
     o->capture_capped = low(c->capture_capped);
     o->capture_word = input::kill_capture_word();
 
-    // The session, the party and the towns.
     const session::counters* se = session::stats();
     o->session_epoch_bumps = low(se->epoch_bumps);
     o->session_read_failures = low(se->read_failures);
@@ -376,7 +362,6 @@ void fill(ilc_counters* o)
     o->towns_rebuilds = low(tw->applied);
     o->towns_gave_up = low(tw->gave_up);
 
-    // The HUD: canvas (frame hook), frame driver, presenter, native HUD changes.
     const hud::counters* cv = hud::stats();
     o->canvas_reached = low(cv->reached);
     o->canvas_drawn = low(cv->drawn);
@@ -387,8 +372,7 @@ void fill(ilc_counters* o)
     o->canvas_declined_budget = low(cv->declined_budget);
     o->canvas_ring_gaps = low(cv->ring_gaps);
     o->canvas_faults = low(cv->faults);
-    // A copy of the game thread's budget, read from the script thread without a lock: each field is untorn (aligned),
-    // but the three can come from different frames.
+    // Lock-free copy: each field is untorn but they may come from different frames.
     const hud::budget_view b = hud::budget();
     o->canvas_frame_use = clamp32(b.frame_use);
     o->canvas_peak = clamp32(b.peak);
@@ -406,7 +390,6 @@ void fill(ilc_counters* o)
     o->native_hud_jobs = low(nh->jobs_ran);
     o->native_hud_give_backs = low(nh->give_backs);
 
-    // The Target Info: ours, and the native window's give-back.
     const hud::target_info::counters* ti = hud::target_info::stats();
     o->ti_native_closed = low(ti->native_closed);
     o->ti_native_stock = low(ti->native_stock);
@@ -424,18 +407,16 @@ void fill(ilc_counters* o)
     o->ti_pins = gs.pins;
     o->ti_pin_row = gs.pin_row;
 
-    // The co-op battle menus.
     const frontend::counters* fe = frontend::stats();
     o->menu_opens = low(fe->opens);
     o->menu_party_requests = low(fe->party_requests);
     o->menu_p1_givebacks = low(fe->p1_givebacks);
-    // The co-op thread's state, copied without a lock: each field is untorn, but the two can come from different beats.
+    // Lock-free: each field is untorn but they may come from different beats.
     frontend::state_view fs;
     frontend::read_state(&fs);
     o->menu_owns_p1 = fs.owns_p1;
     o->menu_presenter_live = fs.presenter_live;
 
-    // Input isolation and the background setting.
     const isolation::counters* is = isolation::stats();
     o->iso_background = low(is->background);
     o->iso_masked = low(is->masked);
@@ -468,4 +449,9 @@ void test_reset()
     memset(&g, 0, sizeof(g));
 }
 
-}  // namespace ilc::diag
+uint32_t tsc_to_us(uint64_t ticks)
+{
+    return tsc_us(ticks);
+}
+
+}

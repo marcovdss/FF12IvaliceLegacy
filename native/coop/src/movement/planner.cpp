@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the movement planner (see planner.h).
 #include "movement/planner.h"
 
 #include <math.h>
@@ -19,7 +18,7 @@ bool finite_f(float v)
     return isfinite(v);
 }
 
-}  // namespace
+}
 
 void planner_reset(planner_state& st)
 {
@@ -46,7 +45,7 @@ void plan(planner_state& st, const plan_inputs& in, plan_outputs& out)
     }
     st.last_ms = in.now_ms;
 
-    // The camera basis is refreshed only while somebody may move (a menu camera must not turn the controls).
+    // A menu camera must not turn the controls.
     if (may_move && in.camera_ok) {
         bool accepted = false;
         st.camera = basis_from_view(in.view, st.camera, st.filter, &accepted);
@@ -61,11 +60,11 @@ void plan(planner_state& st, const plan_inputs& in, plan_outputs& out)
         const actor_facts& af = in.actor[s];
 
         const bool manual = (e.flags & session::SEATF_MANUAL) != 0 && (e.flags & session::SEATF_IN_SESSION) != 0;
-        // Walk/run flips on a fresh press while the seat plays, whether or not it can move this tick.
+        // Flips on a fresh press even if the seat cannot move this tick.
         if (logical && manual && si.present && si.walk_toggle) {
             ss.walk = ss.walk ? 0 : 1;
         }
-        // Flee is RT on P1's pad: only in a valid world with the movement gate open, never into a menu.
+        // Only in a valid world with the movement gate open, never into a menu.
         if (logical && flee_gates && manual && si.present && si.flee) {
             out.flee_seats |= 1u << s;
         }
@@ -78,7 +77,7 @@ void plan(planner_state& st, const plan_inputs& in, plan_outputs& out)
             continue;
         }
         if (!af.ok || af.root == 0) {
-            out.waiting |= 1u << k;  // the detours keep stock behaviour for it until the facts are back
+            out.waiting |= 1u << k;  // the detours stay stock for it until the facts are back
             continue;
         }
         const bool same = ss.actor == e.actor && ss.phys == e.phys && ss.actor_generation == e.actor_generation &&
@@ -167,4 +166,4 @@ int32_t slot_of_actor(const steer_record& r, uint64_t actor)
     return -1;
 }
 
-}  // namespace ilc::movement
+}

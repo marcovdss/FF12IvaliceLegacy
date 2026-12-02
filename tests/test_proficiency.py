@@ -1,4 +1,3 @@
-"""No-game contracts for Proficiency 0.2.0 (rules module, runtime and the Forge adapters)."""
 from pathlib import Path
 import unittest
 
@@ -330,7 +329,7 @@ class ProficiencyRulesTest(unittest.TestCase):
           P.reset()
           assert(P.decide('hit', S({job=10}), 1) == nil)
           assert(P.decide('hit', S({job=10, comboFollow=true}), 1).casterAdd[20] == 0.5)
-          -- 0.1.35 (S-2): II-1 is the dodge (evadeParry), II-2 adds the parry and block (weapon, shield rolls).
+          -- II-1 is the dodge (evadeParry), II-2 adds the parry and block (weapon, shield rolls).
           local e1 = P.decide('aim', S({job=10, casterStatus={haste=true}}), 5).evade
           assert(e1.parry and not e1.weapon and not e1.shield)
           local e2 = P.decide('aim', S({job=10, casterStatus={haste=true}}), 6).evade
@@ -448,7 +447,6 @@ class ProficiencyRulesTest(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires Lupa Lua5.5')
 class ProficiencyApplyTest(unittest.TestCase):
-    """What reaches the game: immunities respected, longer statuses kept, timers renewed, charge bonus deferred."""
 
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
@@ -697,7 +695,6 @@ class ProficiencyAdapterTest(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires Lupa Lua5.5')
 class ProficiencyWritTest(unittest.TestCase):
-    """The Writ key item comes first; Proficiency only acts on stages whose Writ is owned."""
 
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
@@ -806,7 +803,7 @@ class ProficiencyWritTest(unittest.TestCase):
         ''')
 
     def test_in_campaign_does_not_wait_for_a_clan_rank(self):
-        # 0.1.23: the MP surcharge asks R.inCampaign(), which is true for any loaded Legacy save or a fresh New Game.
+        # R.inCampaign() is true for any loaded Legacy save or a fresh New Game.
         self.lua.execute('''
           assert(not R.inCampaign())                            -- title screen: nothing loaded
           handlers.onNewGameStart()
@@ -840,7 +837,7 @@ class ProficiencyWritTest(unittest.TestCase):
         """)
 
     def test_rank_claimed_before_the_writ_existed(self):
-        # A campaign: rank 1 claimed by 0.2.0, no Writ in the inventory.
+        # A campaign: rank 1 claimed before Writs existed, no Writ in the inventory.
         self.lua.execute('''
           RANK = 1
           loadCampaign(1)
@@ -873,14 +870,14 @@ class ProficiencyWritTest(unittest.TestCase):
           leaveHall()
           assert(R.claimed() == 0 and not R.active() and #boxes == 0)
           assert(logged('could not be granted; nothing claimed'))
-          -- 0.1.48: a failed claim says the neutral line, never "Nothing new yet"
+          -- a failed claim says the neutral line, never "Nothing new yet"
           local neutral, nothing = false, false
           for _, n in ipairs(notes) do
             if n:find('find your papers', 1, true) then neutral = true end
             if n:find('Nothing new yet', 1, true) then nothing = true end
           end
           assert(neutral and not nothing)
-          -- 0.1.48: a failed claim says the neutral line, never "Nothing new yet"
+          -- a failed claim says the neutral line, never "Nothing new yet"
           local neutral, nothing = false, false
           for _, n in ipairs(notes) do
             if n:find('find your papers', 1, true) then neutral = true end
@@ -1103,7 +1100,7 @@ class ProficiencyWritTest(unittest.TestCase):
         ''')
 
     def test_writs_carried_restore_a_lost_claimed_rank(self):
-        # 0.3.10 and earlier: the rejected side file made the next save write rank 0 beside a save holding Writ I.
+        # A side file rewritten as rank 0 beside a save holding Writ I.
         self.lua.execute('''
           RANK = 1; keys[0x81F0] = true
           handlers.load('C:/saves/LEGCY_000', {schema=1, campaign='LEGCY_003', claimedRank=0})
@@ -1125,7 +1122,7 @@ class ProficiencyWritTest(unittest.TestCase):
           for _, l in ipairs(printed) do if l:find('palace guard idle', 1, true) then count = count + 1 end end
           assert(count == 1)
           local PIT = 0x7000
-          -- the byte is found through Companions' patch (0.1.23 dropped the never-visible pit_ot symbol)
+          -- the byte is found through Companions' patch (the build dropped the never-visible pit_ot symbol)
           local CODE = 0x6000
           local rel = CODE - (0x2838CC + 5)
           for i, b in ipairs({0xE9, rel & 0xFF, (rel >> 8) & 0xFF, (rel >> 16) & 0xFF, (rel >> 24) & 0xFF}) do memory.u8[0x2838CC + i - 1] = b end
@@ -1146,8 +1143,6 @@ class ProficiencyWritTest(unittest.TestCase):
         ''')
 
     def test_palace_guard_finds_the_byte_through_the_patch(self):
-        # In game another script's symbols are not visible: the byte is read from "jmp pit3_code" at 0x2838CC and
-        # pit3_code's first instruction, cmp byte ptr [rip+rel32],0.
         self.lua.execute('''
           local bytes = {}
           memory.u8 = setmetatable({}, {__index = function(_, a) return bytes[a] or 0 end,

@@ -1,7 +1,5 @@
--- Clan training ledger: which Clan lines each party member has unlocked for
--- each full job identity, kept per campaign in the Lua loader's JSON sidecar
--- (event.registerSaveHandler / registerLoadHandler). A save without our
--- sidecar loads as an empty ledger, so progress never leaks between saves.
+-- Clan training ledger: Clan lines each party member unlocked per job identity, kept in the loader's per-save JSON
+-- sidecar. A save without the sidecar loads an empty ledger.
 local M = {}
 
 M.SCHEMA = 1
@@ -35,7 +33,6 @@ local function validLine(id)
   return type(id) == "string" and #id <= 64 and id:match("^[a-z0-9_.-]+$") ~= nil
 end
 
--- Plain dense array check (no holes, no extra keys).
 local function denseArray(t)
   if type(t) ~= "table" or getmetatable(t) ~= nil then return nil end
   local count = 0
@@ -57,8 +54,7 @@ function M.validate(data)
   if data.schema ~= M.SCHEMA then return nil, "unsupported schema" end
   if type(data.characters) ~= "table" then return nil, "characters missing" end
   local ledger = M.empty()
-  -- The sidecar's JSON round trip may return numeric-looking keys as
-  -- integers, so both forms are accepted and normalized to strings.
+  -- The JSON round trip may return numeric-looking keys as integers: both forms are normalized to strings.
   for actorKey, classes in pairs(data.characters) do
     local id = math.type(actorKey) == "integer" and actorKey
       or (type(actorKey) == "string" and math.tointeger(tonumber(actorKey))) or nil
@@ -116,9 +112,7 @@ function M.grant(ledger, actorId, classKey, lineId)
   return copy
 end
 
--- Binds the ledger to the loader's save/load handlers.
--- deps.isLegacySave(path) -> true for this campaign's LEGCY_ddd saves
--- deps.log(text)
+-- deps.isLegacySave(path) -> true for this campaign's LEGCY_ddd saves; deps.log(text)
 function M.session(deps)
   local session = {ledger = nil, campaign = nil, unreadable = false}
 
@@ -134,8 +128,7 @@ function M.session(deps)
     if ledger then
       session.ledger = ledger
     else
-      -- Keep the stored sidecar untouched (save returns nil) until a new
-      -- grant replaces it, so an unreadable ledger is never silently wiped.
+      -- Keep the stored sidecar (save returns nil) until a new grant replaces it, so an unreadable ledger is not wiped.
       session.ledger, session.unreadable = M.empty(), true
       deps.log("Clan ledger for " .. session.campaign .. " unreadable (" .. reason .. "); kept on disk, not loaded")
     end

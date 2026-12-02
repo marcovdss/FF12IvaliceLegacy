@@ -1,6 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the status icon sets (ILCT_Ic*, overlay/icons.h): the ILSI v1 reader and
-// its refusals, the texture layout, the resample, the cell picked for a box, the vanilla read from a synthetic image,
-// and the module's chain (choice, published sets, texture failures).
+// Host tests only: status icon sets (ILSI v1 reader, layout, resample, cell pick, vanilla read, the module's chain).
 #include "ilc/bridge_defaults.h"
 #include "overlay/icons.h"
 #include "session/reader.h"
@@ -13,7 +11,7 @@ namespace {
 icons::set g_test_sets[icons::SET_COUNT];
 uint8_t g_test_pixels[16];   // never sampled by the host tests
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -67,7 +65,7 @@ uint32_t ILCT_IcReadVanilla(uintptr_t image_base, uint8_t* cells, uint32_t* have
     return icons::read_vanilla(r, cells, have);
 }
 
-// A test set (no pixels) with these levels and art bits, published as `id`.
+// No pixels.
 uint32_t ILCT_IcPublish(uint32_t id, const uint16_t* px, uint32_t levels, uint32_t have)
 {
     if (id == 0 || id >= icons::SET_COUNT) {
@@ -106,7 +104,7 @@ void ILCT_IcReset(void) { icons::test_reset(); }
 void ILCT_IcTextureFailed(uint32_t id) { icons::note_texture_failed(id); }
 uint32_t ILCT_IcLastRefusal(uint32_t id) { return icons::test_last_refusal(id); }
 
-// What step() published for a set: 1 and its layout, art bits and digest, or 0.
+// 1 with layout, art bits and digest, or 0.
 uint32_t ILCT_IcSetInfo(uint32_t id, uint32_t* w, uint32_t* h, uint32_t* levels, uint32_t* have, uint8_t* digest,
                         const uint8_t** rgba)
 {

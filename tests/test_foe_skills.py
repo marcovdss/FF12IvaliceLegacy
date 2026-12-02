@@ -1,4 +1,3 @@
-"""Foe Skills + consumables (0.1.8): field writer, price writer, and the house rules the recipe must keep."""
 import hashlib
 import json
 import struct

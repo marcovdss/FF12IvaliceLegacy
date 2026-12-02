@@ -1,20 +1,9 @@
--- Ivalice Legacy: battle number colours, diagnostic step 0.2.0 (play feedback, 2026-11-10: "Allied DMG is Blue, Foe is Red.
--- HP Recovery should be green, and MP recovery some other color. What if Allied DMG is White and MP recovery is blue?").
---
--- 0.1.0 lesson (2026-11-10 play): the palette entry's colour dword is neutral grey (7F7F7F) for every entry, so
--- judging colours from it refused every change ("Legacy numbers: unchanged"). The visible colour is a font-gradient
--- index stored in the entry's fourth byte, which says nothing about the colour by itself. So 0.2.0 stops guessing
--- and asks the player: it dumps every palette entry's eight bytes once per load, and makes exactly one deliberate
--- change - MP recovery, on both sides, drawn in the foe-damage style. The colour the player reports for MP recovery names
--- that damage colour, and the dump's fourth bytes point at the white entry for the follow-up.
---
--- How the game picks a number's colour (FFXII_TZA.exe 1.0.4.0, read statically; image base 0x120000):
---   0x3283D0 (absolute; the target Forge's showNumberText calls) folds its two flags into a type, heal*2 + mp:
---   0 HP damage, 1 MP damage, 2 HP heal, 3 MP heal, and adds 0 or 4 by the unit's side. It reads a style from
---   TYPE_TABLE[type + side] (.data, eight dwords, native 2 4 1 3 | 6 8 5 7).
---   RVA 0x3E6700 turns the style into a palette index through STYLE_COLOUR (.rdata: style 0 -> 0x00, 1/3/5/7 ->
---   0x13, 2/4 -> 0x11, 6/8 -> 0x12), then into a palette entry (count at PALETTE_COUNT, entries of 8 bytes at the
---   pointer in PALETTE_PTR; the entry's colour dword is grey, its fourth byte is the gradient index).
+-- Battle number colours. The palette entry's colour dword is grey (7F7F7F) for every entry; the visible colour is a
+-- font-gradient index in the entry's fourth byte.
+-- 0x3283D0 (target of Forge's showNumberText) folds its flags into type = heal*2 + mp (0 HP damage, 1 MP damage, 2 HP heal,
+-- 3 MP heal), adds 0 or 4 by side, and reads a style from TYPE_TABLE[type + side] (.data, native 2 4 1 3 | 6 8 5 7).
+-- RVA 0x3E6700 maps style to palette index via STYLE_COLOUR (.rdata: 0 -> 0x00, 1/3/5/7 -> 0x13, 2/4 -> 0x11, 6/8 -> 0x12),
+-- then to an entry (count at PALETTE_COUNT, 8-byte entries at the pointer in PALETTE_PTR).
 local M = {version = '0.3.0'}
 
 M.TYPE_TABLE = 0x120000 + 0x1DCD300
@@ -24,10 +13,9 @@ M.PALETTE_PTR = 0x120000 + 0x203E6C8
 M.NATIVE = {2, 4, 1, 3, 6, 8, 5, 7}
 M.NATIVE_STYLE_COLOUR = {[0] = 0x00, 0x13, 0x11, 0x13, 0x11, 0x13, 0x12, 0x13, 0x12}
 M.DUMP_LIMIT = 0x40        -- palette entries dumped; the number colours live below this
-M.FOE_DAMAGE_STYLE = 6     -- style 6 draws in palette colour 0x12: blue, the party's damage on foes (play, 2026-11-16)
-M.WHITE_STYLE = 0          -- style 0 draws in palette colour 0x00 (expected white; not yet seen in play)
+M.FOE_DAMAGE_STYLE = 6  -- style 6 draws in palette colour 0x12: blue
+M.WHITE_STYLE = 0  -- style 0 draws in palette colour 0x00
 
--- One diagnostic dump per load: palette entries (both dwords each), the style->colour table, the type table.
 -- Read-only. Returns true when rows were emitted, false when the palette is not loaded yet.
 function M.dump(mem, emit)
   local count = mem.u32[M.PALETTE_COUNT]
@@ -52,8 +40,7 @@ function M.dump(mem, emit)
   return true
 end
 
--- The diagnostic plan: only the two MP-recovery slots change, both to the foe-damage style. mem: {u32 = get/set}
--- (memory.u32 in game). Returns the new eight styles and a description, or nil and why nothing changes.
+-- mem: {u32 = get/set}. Returns the new eight styles and a description, or nil and why nothing changes.
 function M.plan(mem)
   for i = 0, 7 do
     if mem.u32[M.TYPE_TABLE + 4 * i] ~= M.NATIVE[i + 1] then
@@ -70,8 +57,7 @@ function M.plan(mem)
   local styles = {}
   for i = 1, 8 do styles[i] = M.NATIVE[i] end
   styles[4], styles[8] = M.FOE_DAMAGE_STYLE, M.FOE_DAMAGE_STYLE
-  -- 0.3.0 (play, 2026-11-16): MP recovery in style 6 shows blue, the same blue as the party's damage on foes. Style 0
-  -- (palette 0x00, the only colour outside the red/blue/green trio) takes the party's HP damage on foes.
+  -- Style 0 (palette 0x00, the only colour outside the red/blue/green trio) takes the party's HP damage on foes.
   styles[5] = M.WHITE_STYLE
   return styles, 'MP recovery (both sides) in the foe-damage colour; party damage on foes in style 0'
 end
@@ -80,8 +66,7 @@ function M.apply(mem, styles)
   for i = 0, 7 do mem.u32[M.TYPE_TABLE + 4 * i] = styles[i + 1] end
 end
 
--- Try now, and again after a load or a map change until the palette exists (the game builds it with the UI).
--- The dump runs once per load, even when the write refuses, so the evidence survives every outcome.
+-- The game builds the palette with the UI, so retry after a load or map change. The dump runs once per load.
 function M.register(log)
   log = log or print
   local dumped, done, tries = false, false, 0

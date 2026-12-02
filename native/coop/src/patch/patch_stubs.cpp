@@ -1,20 +1,7 @@
-// Ivalice Legacy co-op module: one detour stub per site row, and the shared slow path (the fail-open template).
-//
-// MinHook's relay jumps to stub N with the exact machine state the game had at site N: every register, the
-// flags and the stack are live, and there is no return address (the site may be mid-function). So:
-//
-//  * Fast path (gate N closed): pushfq; cmpb $0, gate[N]; jne; popfq; jmp *tramp[N]. Nothing but the 8 bytes
-//    below RSP changes (Windows x64 has no red zone: that memory is never live), and the trampoline runs the
-//    original instructions. A disarmed site or subsystem therefore falls through at once.
-//  * Slow path (gate open): push N and go to ilc_patch_common, which builds a patch::ctx below the stack
-//    (0x100 bytes: XMM0-5, resume, the 16 general registers with RSP as it was at the site, RFLAGS, N), aligns
-//    the stack, calls ilc_patch_dispatch(ctx) with 32 bytes of shadow space and DF clear, puts the returned
-//    continuation (the trampoline, or ctx->resume) in the slot that held N, restores every register (any change
-//    the handler made, except RSP) and the flags, and RETs into the continuation with RSP back at its value on
-//    entry.
-//
-// Stubs are 32-byte aligned and indexed by row: stub N = ilc_patch_stub_base + 32 * N. They have no unwind data,
-// like MinHook's trampolines; nothing inside them may raise an exception.
+// MinHook's relay enters stub N with the game's exact state at site N and no return address.
+// Fast path: pushfq; cmpb $0, gate[N]; jne; popfq; jmp *tramp[N]; only the 8 bytes below RSP change (x64 has no
+// red zone). Slow path: build a 0x100-byte ctx, call ilc_patch_dispatch with shadow space and DF clear, restore every
+// register but RSP, and RET into the continuation. 32-byte aligned stubs without unwind data: nothing may raise.
 #include "patch/site_table.h"
 
 #define ILC_PATCH_STR2(x) #x

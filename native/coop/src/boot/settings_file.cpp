@@ -1,7 +1,4 @@
-// Ivalice Legacy co-op module: the start-up switch in the settings file (see settings_file.h).
-//
-// A small, strict JSON reader (RFC 8259): the whole document must parse, nesting is capped, and only two values are
-// looked at. Keys are compared after unescaping; a repeated key takes its last value, as the Lua store reads it.
+// Strict RFC 8259 reader; a repeated key takes its last value, as the Lua store reads it.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -53,8 +50,7 @@ int hex_digit(char c)
     return -1;
 }
 
-// Parses a string at r.p (which points at the opening quote). The unescaped text is kept in `key` when it is plain
-// ASCII and fits; `key_ok` says whether it did (a key that does not fit or is not ASCII matches nothing).
+// `key` gets the unescaped text only when it is plain ASCII and fits; otherwise *key_ok is false.
 bool parse_string(reader& r, char* key, bool* key_ok)
 {
     uint32_t n = 0;
@@ -120,8 +116,7 @@ bool parse_string(reader& r, char* key, bool* key_ok)
     return false;  // unterminated
 }
 
-// A JSON number. *known: the number is a plain integer (no fraction or exponent) from 1 to SETTINGS_SCHEMA_MAX;
-// *newer: a plain integer above SETTINGS_SCHEMA_MAX.
+// *known: a plain integer in 1..SETTINGS_SCHEMA_MAX; *newer: a plain integer above it.
 bool parse_number(reader& r, bool* known, bool* newer)
 {
     const char* start = r.p;
@@ -180,16 +175,15 @@ bool parse_number(reader& r, bool* known, bool* newer)
     return true;
 }
 
-// What the caller wants to learn about the value being parsed.
 struct probe_out {
     value_type type;
-    bool known;   // a schema this module reads (1..SETTINGS_SCHEMA_MAX)
-    bool newer;   // an integer above SETTINGS_SCHEMA_MAX
+    bool known;   // 1..SETTINGS_SCHEMA_MAX
+    bool newer;   // above SETTINGS_SCHEMA_MAX
 };
 
 bool parse_value(reader& r, uint32_t depth, probe_out* out, const char* want_key, probe_out* want_out);
 
-// Parses an object; when `want_key` is not null, the last member with that key is described in *want_out.
+// With want_key set, the last member with that key is described in *want_out.
 bool parse_object(reader& r, uint32_t depth, const char* want_key, probe_out* want_out, const char* want_key2,
                   probe_out* want_out2, const char* nested_key, probe_out* nested_out)
 {
@@ -219,7 +213,7 @@ bool parse_object(reader& r, uint32_t depth, const char* want_key, probe_out* wa
         const bool is_first = key_ok && want_key != nullptr && strcmp(key, want_key) == 0;
         const bool is_second = key_ok && want_key2 != nullptr && strcmp(key, want_key2) == 0;
         probe_out nested = {T_NONE, false, false};
-        // Only the second wanted key (the "module" object) is searched for the nested key.
+        // Only the "module" object is searched for the nested key.
         if (!parse_value(r, depth + 1, &here, is_second ? nested_key : nullptr, is_second ? &nested : nullptr)) {
             return false;
         }
@@ -231,7 +225,7 @@ bool parse_object(reader& r, uint32_t depth, const char* want_key, probe_out* wa
                 *want_out2 = here;
             }
             if (nested_out != nullptr) {
-                *nested_out = nested;  // last "module" wins, nested value included
+                *nested_out = nested;  // last "module" wins
             }
         }
         skip_ws(r);
@@ -307,14 +301,14 @@ bool parse_value(reader& r, uint32_t depth, probe_out* out, const char* want_key
     return parse_number(r, &o->known, &o->newer);
 }
 
-}  // namespace
+}
 
 settings_switch parse_module_switch(const char* text, size_t size, bool default_on)
 {
     settings_switch s = {default_on ? SETTINGS_ON : SETTINGS_OFF, 0, false};
     reader r = {text, text + size};
     if (size >= 3 && memcmp(text, "\xEF\xBB\xBF", 3) == 0) {
-        r.p += 3;  // a UTF-8 byte-order mark
+        r.p += 3;  // UTF-8 byte-order mark
     }
     skip_ws(r);
     if (r.p >= r.end || *r.p != '{') {
@@ -384,8 +378,7 @@ settings_switch read_module_switch(const wchar_t* x64_dir, bool default_on)
     } else if (size.QuadPart < 0 || size.QuadPart > static_cast<LONGLONG>(SETTINGS_MAX_BYTES)) {
         result.detail = 0;  // too large: not read
     } else {
-        // VirtualAlloc, not the heap: the main thread may run this before the CRT heap is warm, and it is freed
-        // before returning.
+        // VirtualAlloc, not the heap: the main thread may run this before the CRT heap is warm.
         const DWORD want = static_cast<DWORD>(size.QuadPart);
         char* buffer = static_cast<char*>(VirtualAlloc(nullptr, want + 1, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
         if (buffer == nullptr) {
@@ -401,7 +394,7 @@ settings_switch read_module_switch(const wchar_t* x64_dir, bool default_on)
                     break;
                 }
                 if (got == 0) {
-                    break;  // shorter than its size said (the store rewrote it): parse what was read
+                    break;  // shorter than its size said: parse what was read
                 }
                 total += got;
             }
@@ -415,4 +408,4 @@ settings_switch read_module_switch(const wchar_t* x64_dir, bool default_on)
     return result;
 }
 
-}  // namespace ilc::boot
+}

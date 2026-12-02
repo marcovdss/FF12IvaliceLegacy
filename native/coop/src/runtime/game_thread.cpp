@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the game-thread job queue (see game_thread.h).
 #include "runtime/game_thread.h"
 
 #include <string.h>
@@ -13,8 +12,7 @@ constexpr uint32_t COMPLETION_MASK = COMPLETIONS - 1;
 static_assert((CAPACITY & MASK) == 0 && (COMPLETIONS & COMPLETION_MASK) == 0, "powers of two");
 static_assert(COMPLETIONS > CAPACITY, "a result must outlive the jobs queued behind it");
 
-// One ring cell. `seq` == position: free for the producer that claims that position; position + 1: holds that
-// position's job for the consumer; position + CAPACITY: free again for the next lap.
+// `seq` == position: free for that producer; position + 1: ready for the consumer; position + CAPACITY: next lap.
 struct cell {
     volatile uint64_t seq;
     job data;
@@ -26,7 +24,7 @@ struct op_entry {
     uint32_t flags;
 };
 
-// One completion record per ticket slot, single writer (the game thread), seqlock for readers.
+// Single writer (the game thread), seqlock for readers.
 struct completion_slot {
     volatile uint32_t seq;  // even = stable
     uint32_t reserved;
@@ -35,10 +33,10 @@ struct completion_slot {
 
 cell g_cells[CAPACITY];
 volatile uint64_t g_enqueue_pos = 0;  // producers (CAS)
-uint64_t g_dequeue_pos = 0;           // the game thread only
+uint64_t g_dequeue_pos = 0;           // game thread only
 volatile uint32_t g_next_ticket = 1;
 volatile uint64_t g_generation = 0;
-// The session's world: epoch << 32 | VALID | ACTIVE. 0 = no session core: no restriction.
+// epoch << 32 | VALID | ACTIVE. 0 = no session core: no restriction.
 constexpr uint64_t WORLD_ACTIVE = 0x2;
 constexpr uint64_t WORLD_VALID = 0x1;
 volatile uint64_t g_world = 0;
@@ -47,7 +45,7 @@ volatile uint32_t g_sealed = 0;
 completion_slot g_done[COMPLETIONS];
 counters g_counters;
 volatile uint32_t g_consumer = 0;  // 1 while a drain, flush or reap owns the read side
-bool g_initialized = false;  // cells' seq start at their index; done once (and again by test_reset)
+bool g_initialized = false;  // cells' seq start at their index
 
 void initialize_cells()
 {
@@ -57,7 +55,7 @@ void initialize_cells()
     g_initialized = true;
 }
 
-// Static initialization: the ring needs seq[k] = k before the first push.
+// The ring needs seq[k] = k before the first push.
 struct ring_init {
     ring_init() { initialize_cells(); }
 } g_ring_init;
@@ -77,7 +75,7 @@ uint32_t take_ticket()
     }
 }
 
-// Lock-free multi-producer enqueue. The ticket is assigned only after a cell is claimed.
+// The ticket is assigned only after a cell is claimed.
 int32_t enqueue(job j, uint32_t* ticket_out)
 {
     uint64_t pos = __atomic_load_n(&g_enqueue_pos, __ATOMIC_RELAXED);
@@ -108,7 +106,7 @@ int32_t enqueue(job j, uint32_t* ticket_out)
     return PUSH_OK;
 }
 
-// Single consumer: copy out the oldest ready job. False if empty or its producer is still writing.
+// False if empty or its producer is still writing.
 bool dequeue(job& out)
 {
     cell& c = g_cells[g_dequeue_pos & MASK];
@@ -145,7 +143,6 @@ void post(const job& j, int32_t result, uint64_t now)
     __atomic_store_n(&slot.seq, odd + 1u, __ATOMIC_RELEASE);
 }
 
-// The read side has one owner at a time; nobody ever waits for it.
 bool take_consumer()
 {
     if (__atomic_exchange_n(&g_consumer, 1u, __ATOMIC_ACQUIRE) != 0) {
@@ -160,7 +157,6 @@ void give_consumer()
     __atomic_store_n(&g_consumer, 0u, __ATOMIC_RELEASE);
 }
 
-// May this job's operation run in its epoch, as far as the world goes?
 bool world_allows(uint16_t op, uint32_t epoch)
 {
     if ((g_ops[op].flags & OPF_ANY_WORLD) != 0) {
@@ -181,7 +177,7 @@ int32_t normalize(int32_t r)
     return REJECT_BAD_RESULT;
 }
 
-}  // namespace
+}
 
 bool register_op(uint16_t op, uint32_t subsystem, op_fn fn, uint32_t flags)
 {
@@ -296,12 +292,11 @@ uint32_t drain()
     }
     uint32_t taken = 0;
     while (taken < DRAIN_BUDGET && ready()) {
-        // Re-sample the world before every job, not once per frame: a job must see the epoch and generation that
-        // hold at the moment its operation would run.
+        // Per job, not per frame: a job must see the epoch and generation at the moment it runs.
         const patch::liveness_view live = patch::sample_liveness();
         if (!live.fresh) {
             bump(g_counters.drain_stopped);
-            break;  // leave the job queued; a later frame (or its ttl) decides
+            break;  // a later frame or its ttl decides
         }
         job j;
         if (!dequeue(j)) {
@@ -372,8 +367,7 @@ uint32_t reap()
         } else if (now < head.enqueued_ms || now - head.enqueued_ms > head.ttl_ms) {
             verdict = REJECT_EXPIRED;
         } else {
-            // The session moved on (a job of an older epoch can never run), or the job's own epoch is an invalid
-            // stretch (the world becomes valid only in a later epoch).
+            // An older epoch can never run; nor can a job whose own epoch is an invalid stretch.
             const uint64_t w = __atomic_load_n(&g_world, __ATOMIC_ACQUIRE);
             if ((w & WORLD_ACTIVE) != 0 && static_cast<uint32_t>(w >> 32) != head.epoch) {
                 verdict = REJECT_STALE_EPOCH;
@@ -382,7 +376,7 @@ uint32_t reap()
             }
         }
         if (verdict == RESULT_PENDING) {
-            break;  // FIFO: this one may still run; the ones behind it wait for it
+            break;  // FIFO: the ones behind it wait for it
         }
         job j;
         if (!dequeue(j)) {
@@ -457,4 +451,4 @@ const void* test_completion_table()
     return g_done;
 }
 
-}  // namespace ilc::gtq
+}

@@ -1,7 +1,4 @@
-// Ivalice Legacy co-op overlay: the quad batch and its primitives (see batch.h).
-//
-// No C runtime calls (no roundf, no memcpy of size the compiler could turn into a call): the module runs this on the
-// render thread inside the fault guard, and the host tests call it directly.
+// Quad batch and primitives (see batch.h). No CRT calls: runs on the render thread inside the fault guard.
 #include "overlay/batch.h"
 
 #include "overlay/font.h"
@@ -42,8 +39,8 @@ void fill4(quad& q, uint32_t tl, uint32_t tr, uint32_t bl, uint32_t br)
     q.c[3] = br;
 }
 
-// The style's widths in distance units of the atlas at scale k (authoring units per atlas pixel). The edge and the
-// glow together stay inside the spread the atlas holds (beyond it every distance reads 0).
+// In atlas distance units at scale k. Edge plus glow must stay inside the atlas spread; beyond it every distance reads
+// 0.
 struct sdf_params {
     float outline, glow;
 };
@@ -89,8 +86,7 @@ bool glyph_quad(batch& b, const font::glyph& g, float x0, float y0, float k, uin
     return b.push(q);
 }
 
-// One run of glyphs on a baseline: the first `n` bytes of UTF-8 `s`, then "..." when `dots` (a cut string). The pen
-// advances exactly as font::measure / font::fit count it (advance, kerning, the extra per glyph).
+// "..." follows when `dots`. The pen advances exactly as font::measure / font::fit count it.
 bool glyph_run(batch& b, uint32_t face, float x, float baseline, float k, const char* s, uint32_t n, bool dots,
                float track, uint32_t core, uint32_t edge, float p0, float p1, float p2)
 {
@@ -160,7 +156,7 @@ uint32_t from_ps2(uint32_t packed)
     return out;
 }
 
-// ---- batch -----------------------------------------------------------------------------------------------------------
+// ---- batch ----
 void batch::clear()
 {
     n_ = 0;
@@ -252,7 +248,7 @@ void batch::to_front(uint32_t first)
     if (first == 0 || first >= n_) {
         return;
     }
-    // A rotation by three reversals: [0, first) and [first, n) each reversed, then the whole.
+    // Rotation by three reversals: [0, first) and [first, n), then the whole.
     const auto reverse = [this](uint32_t a, uint32_t b) {   // [a, b)
         while (a + 1 < b) {
             const quad t = q_[a];
@@ -267,7 +263,7 @@ void batch::to_front(uint32_t first)
     reverse(0, n_);
 }
 
-// ---- primitives ------------------------------------------------------------------------------------------------------
+// ---- primitives ----
 bool solid(batch& b, float x, float y, float w, float h, uint32_t c, bool snap)
 {
     if (w <= 0.0f || h <= 0.0f || alpha_of(c) == 0) {
@@ -434,7 +430,7 @@ bool icon_layer(batch& b, uint32_t index, float x, float y, float size, float gr
     const float y0 = y + static_cast<float>(g->by) * k;
     const float w = static_cast<float>(g->w) * k;
     const float h = static_cast<float>(g->h) * k;
-    // Grown on every side, same centre: the glyph is drawn that much bigger (a keyline under the next layer).
+    // Grown on every side around the same centre: a keyline under the next layer.
     quad q = blank(x0 - grow, y0 - grow, w + 2.0f * grow, h + 2.0f * grow, QM_SDF);
     cell_uv(q, *g);
     fill4(q, core_top, core_top, core_bottom, core_bottom);
@@ -447,7 +443,7 @@ bool icon_layer(batch& b, uint32_t index, float x, float y, float size, float gr
     return b.push(q);
 }
 
-// ---- the back buffer --------------------------------------------------------------------------------------------------
+// ---- the back buffer ----
 space make_space(uint32_t w, uint32_t h)
 {
     space s = {w, h, 0.0f, 0.0f, 0.0f};
@@ -494,7 +490,7 @@ uint32_t expand(const quad& q, const space& s, vertex* out)
     }
     const float W = s.w != 0 ? static_cast<float>(s.w) : 1.0f;
     const float H = s.h != 0 ? static_cast<float>(s.h) : 1.0f;
-    // A glass band computes the whole window's shape: its centre and half size, not the band's.
+    // A glass band computes the whole window's shape (centre and half size), not the band's.
     float FX0 = X0, FY0 = Y0, FX1 = X1, FY1 = Y1;
     if (glassy && q.u1 > q.u0 && q.v1 > q.v0) {
         FX0 = s.ox + q.u0 * s.scale;

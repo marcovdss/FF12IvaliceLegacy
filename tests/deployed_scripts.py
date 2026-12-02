@@ -1,9 +1,3 @@
-"""Locate the script files a game folder actually runs, so a test can replay the installed code instead of the
-repository prototype. IVALICE_LEGACY_GAME names the game folder; without it (or without an installed copy) the
-dependent tests skip.
-
-Line endings are normalised to LF: an installed file may carry CRLF where the repository file does not.
-"""
 from pathlib import Path
 import os
 

@@ -1,10 +1,7 @@
-// Ivalice Legacy co-op overlay: one built-in theme's tables from its font.inc and theme_json.inc (included by the
-// theme_builtin_<id>.cpp files after both; ILC_BUILTIN_NAME names the theme_data it defines). Not a header.
-//
-// The font.inc rows become font::glyph_row / kern_row / metric constants in the converter's order; the checks below run
-// at compile time: counts as the header says, rows in (face, code) order, kerning in (face, left, right) order, the atlas
-// within the 1 MiB decode buffer, the icon face's metric the design box. The engine's icon names are looked up in the
-// font.inc's ILC_OVERLAY_ICON_<NAME> ids (a name the set lacks: ICON_NONE).
+// One built-in theme's tables from its font.inc and theme_json.inc, included by theme_builtin_<id>.cpp after both;
+// ILC_BUILTIN_NAME names the theme_data it defines. Not a header.
+// The checks below run at compile time: counts, row and kerning order, the atlas within the 1 MiB decode buffer, and
+// the icon face's metric being the design box.
 
 #ifndef ILC_BUILTIN_NAME
 #error "define ILC_BUILTIN_NAME before including theme_builtin_body.inc"

@@ -9,7 +9,6 @@ class StrategyTests(unittest.TestCase):
         return Script([1] + [0] * 31, [Rule(150, conditions=((1, 775, 0), (0, 0, 0), (0, 0, 0)))], b'\0\0')
 
     def test_changes_to_trigger_during_healing_do_not_repeat_or_trap_branch(self):
-        """A healed ally stops satisfying the entry predicate before the flag write."""
         for rescan in (False, True):
             for windup in (None, 26):
                 s, _ = enrich(self.original(), 0, 1, 4, [(5, 3844, 0)], [(5, 3844, 0)], 25, windup)

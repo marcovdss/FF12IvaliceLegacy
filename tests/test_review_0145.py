@@ -1,8 +1,3 @@
-"""Review fixes of Ivalice Legacy 0.1.45: a foe's turn ends its Staggered record (hooks 240, 181, 110 and 127, not only 165 and
-170) and the record carries the foe's fingerprint; guardWrap checks eligibility before the campaign test; no document reference
-in script comments; Resonance and Frenzy wording; the family version; the hybrid "ailing or Broken" triggers; Imbue II and
-Runeguard II fire on Faith or their old trigger. Every change carries a control that must not change. Static: the shipped
-prototypes in a synthetic battle (tests/runtime_world.py); nothing here touches a game or a save."""
 import re
 import sys
 import unittest
@@ -115,7 +110,7 @@ class Review0145Tests(unittest.TestCase):
 
 
 
-        # ---- M1: a foe's turn always ends its Staggered record, whichever hook it reaches; and the record has a fingerprint
+        # ---- a foe's turn always ends its Staggered record, whichever hook it reaches; and the record has a fingerprint
         got = world().execute(r'''
           installFamily()
           PARTY_IDS = {1}
@@ -135,7 +130,7 @@ class Review0145Tests(unittest.TestCase):
           end
           local function refilled(foe, w) w.currentChargeTime = 20000; w.lastChargeTime = 20000; return R.isStaggered(foe.address, w, foe) end
           local out = {}
-          -- control (the 0.1.44 behaviour): with no foe action, a refill past rec.after leaves the stale record Staggered
+          -- control (the older behaviour): with no foe action, a refill past rec.after leaves the stale record Staggered
           do local foe, w = spend(); w.currentChargeTime = 30000; out[#out + 1] = refilled(foe, w) end                  -- [1] stays true
           -- 240: an evaded attack (skipState 1), a parried one, and one that hit
           for _, outcome in ipairs({5, 1, 0}) do
@@ -244,7 +239,7 @@ class Review0145Tests(unittest.TestCase):
         check('M1 fingerprint: R.pushFoe and the apply route record the fingerprint (a push on the recycled foe is a fresh budget there)',
               got[8] is True and got[9] is not None and got[10] is True and got[11] is False)
 
-        # ---- L4: guardWrap checks the cheap eligibility before the campaign test
+        # ---- guardWrap checks the cheap eligibility before the campaign test
         got = sandbox().execute(r'''
           local M = newFamily()
           local calls = 0
@@ -264,7 +259,7 @@ class Review0145Tests(unittest.TestCase):
         check('L4: a foe\'s attack on a foe, and an Esper summon involved, never reach deps.active()', got[0] == 0)
         check('L4 control: a party attacker on a foe, and a foe on a party member, still reach it (one call each)', got[1] == 1 and got[2] == 2)
 
-        # ---- L5: no lab-document reference in the shipped code comments
+        # ---- no lab-document reference in the shipped code comments
         LAB_REF = re.compile(r'reports/|workspace/|\b[A-Z][A-Z0-9-]{3,}\.md\b')
         hits = {}
         for p in sorted((ROOT / 'prototypes').glob('*.lua')) + sorted((ROOT / 'package/x64/scripts').rglob('*.lua')):
@@ -273,7 +268,7 @@ class Review0145Tests(unittest.TestCase):
                 hits[p.name] = m.group(0)
         check('L5: no prototype or package script carries a lab-document reference (' + str(hits) + ')', hits == {})
 
-        # ---- L6, L7, R7, L1 on the shipped prototypes
+        # ---- on the shipped prototypes
         check('L7: family_identities is 0.5.3 or later (0.1.46: 0.5.4) and its ready line prints the version',
               (lambda v: (int(v.group(1)), int(v.group(2))) >= (5, 3))(re.search(r"M\.version = '0\.(\d+)\.(\d+)'", FAM)) and "'Legacy Family: identities ' .. M.version .. ' ready" in FAM)
         check('L6: Resonance I-2 says "faster"', "makes your next action 20% faster, forgiving a stray spell" in PRO)
@@ -317,7 +312,7 @@ class Review0145Tests(unittest.TestCase):
         check('L1: the ninja-sword Clan Primer line says who loses the dodge, not "the dodge still applies"',
               'the dodge still applies' not in FAM and "Slowed, Immobilized, Stopped or tired cannot dodge them" in FAM)
 
-        # ---- S5 and the Clan Primer text, as the repository's patches carry them
+        # ---- the Clan Primer text, as the repository's patches carry them
         import json
         from ivalice_legacy import clan_primer as CP
         gp = json.loads((ROOT / 'patches/gambit_text.json').read_text(encoding='utf-8'))

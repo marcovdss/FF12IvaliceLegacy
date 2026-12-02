@@ -1,4 +1,3 @@
-"""Shorter equipment descriptions: gear_layout.lua (DD custom attribute legacyExtras) + the template rewrite."""
 import json
 import os
 import shutil
@@ -146,7 +145,6 @@ def _resolve_copy(src, dst):
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 @unittest.skipUnless(GAME, 'set IVALICE_LEGACY_GAME to render through the installed Dynamic Description')
 class DynamicDescriptionRenderTests(unittest.TestCase):
-    """gear_layout.apply and DD's own engine (installed copy) with the deployed Legacy DD config, new templates."""
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())

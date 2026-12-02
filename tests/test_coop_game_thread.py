@@ -1,18 +1,3 @@
-"""Host tests for the game-thread queue, the UT-01 tick, the liveness seqlock, dry-arm mode and the fail-open
-detour template. No game run, nothing deployed; the exe is only read (IVALICE_LEGACY_GAME, a copy).
-
-* native (ctypes, the test DLL with the patch layer installed on the image twin, nothing executed in the twin):
-  the bounded MPSC queue under four producer threads (no loss, no duplicate, per-producer order), capacity and
-  drain budget, every rejection reason (stale epoch, stale generation, expired, disarmed, unknown op, bad result),
-  epoch re-read before each job, DRY flush, the tick running the settings safe point and handing the subsystem mask
-  to the arm gates (deferred while the layer lock is held), re-entry, the fail-open template;
-* unicorn (the hooked twin + the test DLL + MinHook's buffers, imports answered by doubles): the full UT-01 path
-  from the site bytes through the retargeted call, the island, our call stub, the dispatcher, the tick and the queue,
-  then into the callee: stale or torn liveness -> exactly one stock call and nothing drained; fresh -> the queue drained and
-  exactly one stock call; stale epoch/generation jobs rejected without running; and in DRY mode every one of the
-  61 detours behaves exactly like the original bytes (registers, flags, XMM, memory outside our module, callees,
-  continuation), even with every gate byte forced open and a handler that would wreck the state.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -52,7 +37,7 @@ class TickCounters(ctypes.Structure):
     _fields_ = [(n, ctypes.c_uint64) for n in ('ticks', 'reentered', 'settings_applied', 'safe_point_busy',
                                                'mask_applied', 'mask_deferred', 'jobs_drained', 'jobs_flushed',
                                                'last_tick_ms', 'stale_releases', 'stale_ticks', 'live_switches',
-                                               'live_deferred', 'live_at_ms', 'max_ticks')]
+                                               'live_deferred', 'live_at_ms', 'max_ticks', 'spent_ticks')]
 
 
 class LivenessView(ctypes.Structure):
@@ -105,7 +90,6 @@ def declare(d):
 
 
 class World:
-    """The test DLL with the patch layer installed on the twin and a fixed module clock."""
 
     def __init__(self):
         self.twin = Twin.get()
@@ -366,8 +350,6 @@ class TickTest(unittest.TestCase):
         TickTest.generation += 1
         record = bytearray(S.defaults())
         struct.pack_into('<I', record, S.locate('ilc_settings', ['header', 'generation'])[0], TickTest.generation)
-        # The record carries a developer disarm override (0.1.53): the mask asked for is every subsystem but those
-        # bits, honoured with developer options on.
         every = sum(S.enums['subsystem'].values())
         struct.pack_into('<I', record, S.locate('ilc_settings', ['subsystems_disarm'])[0], every & ~mask)
         if mask != every:
@@ -437,9 +419,6 @@ class TickTest(unittest.TestCase):
 
 @unittest.skipUnless(NATIVE and GAME, 'requires the pinned MSYS2 g++ and IVALICE_LEGACY_GAME (a copy of the exe)')
 class LiveSwitchTest(unittest.TestCase):
-    """The one DRY -> LIVE switch at the UT-01 safe point: after the first applied settings record (generation >= 1)
-    has had its mask handed to the arm gates, never for the native defaults, never back. Every PATCH row gets the
-    host-safe test handler and is site-armed, so each gate shows exactly what mode, mask and liveness allow."""
 
     generation = 500
     CORE = 0
@@ -469,8 +448,6 @@ class LiveSwitchTest(unittest.TestCase):
             generation = LiveSwitchTest.generation
         record = bytearray(S.defaults())
         struct.pack_into('<I', record, S.locate('ilc_settings', ['header', 'generation'])[0], generation)
-        # The record carries a developer disarm override (0.1.53): the mask asked for is every subsystem but those
-        # bits, honoured with developer options on.
         every = sum(S.enums['subsystem'].values())
         struct.pack_into('<I', record, S.locate('ilc_settings', ['subsystems_disarm'])[0], every & ~mask)
         if mask != every:
@@ -479,7 +456,6 @@ class LiveSwitchTest(unittest.TestCase):
         return status
 
     def open_rows(self) -> dict[int, set[str]]:
-        """subsystem bit -> ids of the PATCH rows whose gate is open."""
         out: dict[int, set[str]] = {}
         for row in self.twin.patch:
             info = self.twin.info(row)
@@ -491,7 +467,6 @@ class LiveSwitchTest(unittest.TestCase):
         return S.decode('ilc_counters', self.bridge.call(S.e('op', 'GET_COUNTERS'))[1])
 
     def minhook_row(self, subsystem: int) -> int:
-        """A PATCH row of `subsystem` hooked through MinHook (ILCT_PatchDispatchRow answers -1 for call rows)."""
         for row in self.twin.patch:
             if self.twin.info(row).subsystem == subsystem and self.d.ILCT_PatchDispatchRow(row) != -1:
                 return row
@@ -609,8 +584,6 @@ class LiveSwitchTest(unittest.TestCase):
         self.assertEqual((k2['detour_handled'] - k1['detour_handled'], k2['stale_fallbacks'] - k1['stale_fallbacks'],
                           k2['liveness_fresh'], k2['liveness_age_ms']), (0, 1, 0, 2001))
         self.assertEqual((self.d.ILCT_PatchMode(), self.d.ILCT_PatchSubsystems()), (LIVE, MOVEMENT), 'stale latches nothing')
-        # the UI tick runs its stale clean-up through the call row's dispatcher (unicorn: Ut01EmulationTest); the next
-        # fresh heartbeat opens the path again, no latch
         self.d.ILCT_PatchHeartbeat(EPOCH)
         self.d.ILCT_PatchDispatchRow(row)
         k3 = self.counters()
@@ -714,8 +687,6 @@ TRAP_BASE = 0x40_0000_0000
 
 
 class TickEmulator(pe.Emulator):
-    """The patch-engine emulator plus: module data re-copied from the process on demand, and every import slot of the test
-    DLL pointed at a trap that answers with a double (unknown imports are recorded and fail the test)."""
 
     budget = 400000  # the settings safe point hashes the 3,492-byte defaults once (about 21,000 instructions)
 
@@ -846,7 +817,6 @@ class Ut01EmulationTest(unittest.TestCase):
         return result if got_ticket == ticket else PENDING
 
     def run_case(self, clock, setup_uc=None, trials=None, tickets=()):
-        """Original bytes vs the hooked UT-01 path from the same states; returns the hooked results."""
         emu, uc, r = self.emu, self.emu.uc, self.w.twin.rows[self.row]
         patched = bytes(uc.mem_read(self.site, 5))
         out = []
@@ -928,8 +898,6 @@ class DryArmEquivalenceTest(unittest.TestCase):
         w.setup(mode=LIVE)
         d = w.d
         cls.twin = w.twin
-        # The background rows are CORE too (they act on the player's own setting): their real handlers, the setting
-        # off, must equal stock in DRY like the tick. Every other row gets a handler that would clobber registers.
         cls.background = {cls.twin.index[sid] for sid in BACKGROUND_ROWS}
         d.ILCT_FocusAttach.restype = ctypes.c_int32
         d.ILCT_FocusSetKeep.argtypes = [ctypes.c_int32]

@@ -1,14 +1,5 @@
-"""Family signatures: what makes a family fight the way it does, as checked operations on its battle-logic scripts.
-
-Three operations, all built from patterns native scripts already use:
-- swap: attack, move and turn rules choose a different opponent, the way native scripts pair Lowest Defense across them.
-- prefer: a copy of a rule with another selector goes in front of it, so the original stays as the fallback.
-- branch: a jump at the top of the engaged group leads to a small group of steps, usually guarded by an AI flag so it runs
-  once, the way Flowering Cactoid and Ash Wyrm guard their recovery.
-
-The plan holds coordinates and our own rules, never another mod's bytes. Rules are placed by group, and group jumps are by
-group number, so inserting rules cannot redirect an existing jump.
-"""
+"""Family signatures as checked operations on battle-logic scripts: swap, prefer and branch."""
+# Group jumps are by group number, so inserting rules cannot redirect an existing jump.
 from dataclasses import replace
 
 from .enemy_ai_bank import Bank, Rule

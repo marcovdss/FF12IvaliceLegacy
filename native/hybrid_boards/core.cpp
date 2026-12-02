@@ -1,6 +1,4 @@
-// Offline C ABI candidate. No process APIs, hooks, allocation, logging or I/O.
-// All pointer arguments must refer to validated readable/writable owned ranges.
-// Compile as an import-free Windows x64 DLL; not an EFL/plugin entry point.
+// No process APIs, hooks, allocation, logging or I/O; pointers must be validated owned ranges. Import-free x64 DLL.
 #include <stdint.h>
 #define API extern "C" __declspec(dllexport)
 constexpr uint32_t MAGIC=0x48424F31, EMPTY=0xffff, MAXV=4;
@@ -29,8 +27,7 @@ static Binding* find(State*s,uint64_t view){
 }
 static bool current(State*s,Binding*b){
     if(!b||b->pair>=66||!b->keep)return false;
-    // Validate the configured object-pool snapshot before calling its unbounded
-    // native resolver. A supervisor must reconfigure on pool-count/lifecycle changes.
+    // Validate the pool snapshot before the unbounded native resolver; pool count or lifecycle changes need a reconfigure.
     bool ok=s->objectCount&&b->epoch==s->epoch&&b->handle<s->objectCount&&
         *reinterpret_cast<const uint64_t*>(s->rootSlot)==s->rootValue;
     if(ok){uint64_t menu=reinterpret_cast<Resolver>(s->resolver)(int32_t(b->handle));
@@ -118,8 +115,7 @@ API uint32_t HB_cell(State*s,uint64_t view,int32_t x,int32_t y){
     return b->ids[uint32_t(y)*b->width+uint32_t(x)];
 }
 API uint32_t HB_guard(State*s,uint64_t view,const Point*p){
-    // ID coherence only. Native adjacency, live LP affordability, ownership,
-    // restriction/Esper/Quickening eligibility must be checked by the full UI.
+    // ID coherence only; adjacency, LP, ownership and Esper/Quickening eligibility are checked by the full UI.
     if(!p||p->actualID==EMPTY||p->actualID>360)return EMPTY;
     Binding*b=find(s,view);
     if(!b||p->actualMenu!=b->menu)return EMPTY;

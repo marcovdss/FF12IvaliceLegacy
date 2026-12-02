@@ -1,9 +1,4 @@
-// Ivalice Legacy co-op module: the expanded Target Info: pure rules, the drawing, the pass and TI-01 (see
-// target_info.h). The co-op thread's side (the view it composes from the snapshot and the game) is in
-// target_info_sample.cpp.
-//
-// Game-thread code here (draw, compose, ti01) never blocks, allocates, waits or calls the C runtime: copies go
-// through detail::copy_bytes, buffers are filled by hand.
+// Game-thread code here never blocks, allocates, waits or calls the CRT.
 #include "hud/target_info.h"
 #include "runtime/loopback.h"
 
@@ -15,6 +10,7 @@
 #include "hud/target_info_internal.h"
 #include "hud/target_info_native.h"
 #include "ilc/bridge_abi.h"
+#include "ilc/seat_input.h"
 #include "patch/patch_engine.h"
 
 namespace ilc::hud::target_info {
@@ -24,17 +20,16 @@ namespace detail_ti {
 view_slot g_view = {};
 volatile uint32_t g_enabled = 1;
 volatile uint32_t g_attached = 0;
-volatile uint64_t g_last_drawn = 0;   // game thread writes (the pass), any thread reads
-volatile uint64_t g_shown_drawn = 0;  // the last pass that drew a shown view (TI-01's our-card-covers-it rule)
-volatile int32_t g_test_owned = -1;   // host tests: P1's ownership instead of the firewall record (-1 = the record)
-volatile uint64_t g_test_stamp = 0;   // host tests: the menu layer's stamp instead of the driver's (0 = the driver)
+volatile uint64_t g_last_drawn = 0;   // game thread writes, any thread reads
+volatile int32_t g_test_owned = -1;   // host tests: -1 = the firewall record
+volatile uint64_t g_test_stamp = 0;   // host tests: 0 = the driver's stamp
 counters g_counters = {};
 
 void bump(volatile uint64_t& c) { __atomic_add_fetch(&c, 1, __ATOMIC_RELAXED); }
 
 void publish(const view& v_in)
 {
-    ILC_LOOPBACK_COPY_STATIC(view, FAM_TI_VIEW, v_in, v);  // the seam (host tests: the loopback codec)
+    ILC_LOOPBACK_COPY_STATIC(view, FAM_TI_VIEW, v_in, v);  // host tests: the loopback codec
     const uint32_t odd = (g_view.seq + 1u) | 1u;
     __atomic_store_n(&g_view.seq, odd, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
@@ -52,7 +47,7 @@ void withdraw()
     __atomic_store_n(&g_view.seq, odd + 1u, __ATOMIC_RELEASE);
 }
 
-}  // namespace detail_ti
+}
 
 using namespace detail_ti;
 using hud::detail::copy_bytes;
@@ -62,7 +57,6 @@ namespace {
 
 namespace tf = tifacts;
 
-// ---- TI-01 ----------------------------------------------------------------------------------------------------------
 constexpr bool same_id(const char* a, const char* b)
 {
     while (*a != '\0' && *a == *b) {
@@ -89,7 +83,7 @@ static_assert(ROW_TI >= 0 && patch::SITES[ROW_TI].policy == ILC_SITE_POLICY_PATC
                   patch::SITES[ROW_TI].rva == tf::TI_OPEN_CALL - tf::PINNED_BASE,
               "TI-01 is the RENDER call row on the native TARGET INFO window's open call");
 
-// ---- small text helpers (no C runtime) ---------------------------------------------------------------------------
+// No C runtime.
 uint32_t put_text(char* out, uint32_t at, uint32_t cap, const char* s)
 {
     while (*s != '\0' && at + 1 < cap) {
@@ -123,7 +117,7 @@ uint32_t length_of(const char* s, uint32_t cap)
     return n;
 }
 
-// ---- colours (PS2 scale: 0x80 = 1.0) -------------------------------------------------------------------------------
+// 0x80 = 1.0.
 constexpr rgba C_HEADER = {0x80, 0x80, 0x80, 0x66};   // the native header's own colour
 constexpr rgba C_RULE = {0x6B, 0x70, 0x80, 0x3C};
 constexpr rgba C_NAME = {0x6C, 0x73, 0x80, 0x80};
@@ -153,11 +147,11 @@ rgba unpack(uint32_t packed)
             static_cast<uint8_t>(packed >> 24)};
 }
 
-// ---- layout (authoring units) -------------------------------------------------------------------------------------
+// Authoring units.
 constexpr int16_t X0 = corner::MARGIN_X;
-constexpr int16_t EDGE_DX = -12;          // the seat edge, left of the block
+constexpr int16_t EDGE_DX = -12;          // left of the block
 constexpr uint16_t EDGE_W = 3;
-constexpr int16_t NAME_DY = 28;           // below the header line
+constexpr int16_t NAME_DY = 28;
 constexpr uint16_t LEVEL_SCALE = 70;
 constexpr uint16_t NAME_SCALE = 90;
 constexpr int16_t NAME_DX = 64;
@@ -165,10 +159,10 @@ constexpr int16_t LINE_HP = 34;           // header->name 28, name->HP line 34
 constexpr uint16_t LABEL_SCALE = 65;
 constexpr uint16_t NUMBER_SCALE = 85;
 constexpr uint16_t PERCENT_SCALE = 70;
-constexpr int16_t BAR_DY = 28;            // HP text -> bar
+constexpr int16_t BAR_DY = 28;
 constexpr uint16_t BAR_W = 260;
 constexpr uint16_t BAR_H = 6;
-constexpr int16_t LINE_GAP = 14;          // bar -> next line
+constexpr int16_t LINE_GAP = 14;
 constexpr uint16_t ELEMENT_SIZE = 26;
 constexpr int16_t ELEMENT_STEP = 30;
 constexpr int16_t ICONS_DX = 70;
@@ -188,19 +182,18 @@ constexpr uint16_t BADGE_W = 30;
 constexpr uint16_t BADGE_H = 36;
 constexpr int16_t BADGE_DY = -12;
 
-// Atlas cells (the atlases' own sprite tables).
 constexpr uint8_t PAGE_ELEMENTS = 10;     // battle_4_c 10.0, cell = element bit
 constexpr uint8_t PAGE_STATUS = 3;        // partytop_4_c 3.0, cell = status bit
 constexpr uint16_t CELL_LIBRA = 30;       // partytop_4_c 3.0
-constexpr uint8_t PAGE_RED_X = 13;        // battle_4_c 13.0 cell 1 (the native TI's Anti-Libra mark, G22 E16)
+constexpr uint8_t PAGE_RED_X = 13;        // battle_4_c 13.0 cell 1, the native Anti-Libra mark (G22 E16)
 constexpr uint16_t CELL_RED_X = 1;
 
 class pen {
 public:
     pen(canvas& cv, uint8_t alpha) : cv_(cv), alpha_(alpha), start_(cv.view().count) {}
-    // The pass's own share, and never into what the frame keeps back for later passes (canvas::reserve).
+    // Never into what the frame keeps back for later passes.
     bool room() const { return cv_.view().count - start_ < MAX_COMMANDS_TI && cv_.room() != 0; }
-    // Room for `n` more commands: a section is drawn whole or not at all (compose), never cut mid-row.
+    // A section is drawn whole or not at all.
     bool fits(uint32_t n) const { return added() + n <= MAX_COMMANDS_TI && cv_.room() >= n; }
     void text(int16_t x, int16_t y, const char* s, rgba c, uint16_t scale)
     {
@@ -272,9 +265,8 @@ rgba colour_of(const drop_line& d)
     return C_ITEM;
 }
 
-}  // namespace
+}
 
-// ---- the corner header --------------------------------------------------------------------------------------------
 namespace corner {
 
 box header_box(side s)
@@ -286,7 +278,7 @@ box header_box(side s)
 box header_box_on(side s, uint32_t screen_w, uint32_t screen_h)
 {
     const box b = header_box(s);
-    // Uniform scale, centred: s = min(w / 1920, h / 1080), in 1/65536 steps; rounded to the nearest pixel.
+    // s = min(w / 1920, h / 1080) in 1/65536 steps, centred, rounded to the nearest pixel.
     const uint64_t sx = (static_cast<uint64_t>(screen_w) << 16) / static_cast<uint64_t>(AUTHOR_W);
     const uint64_t sy = (static_cast<uint64_t>(screen_h) << 16) / static_cast<uint64_t>(AUTHOR_H);
     const uint64_t k = sx < sy ? sx : sy;
@@ -310,14 +302,11 @@ void header(canvas& cv, side s, int16_t y, const char* label, uint8_t alpha)
     cv.bar(static_cast<int16_t>(b.x), static_cast<int16_t>(y + RULE_DY), RULE_W, RULE_H, faded(C_RULE, alpha));
 }
 
-}  // namespace corner
+}
 
-// ---- pure rules ---------------------------------------------------------------------------------------------------
 int32_t select_seat(const hud_snapshot& snap, int32_t* target_index)
 {
-    // Foes first (0.1.63: the card kept flipping to party members mid-fight): a seat cycling targets passes
-    // through allies, and those land in the target list flagged UNIT_PARTY. The party view stays, but only when no
-    // seat aims at a foe (a deliberately targeted ally: heals, raises).
+    // Foes first, or the card flips to allies a seat cycles through.
     for (int32_t party_ok = 0; party_ok <= 1; ++party_ok) {
         int32_t best = -1;
         int32_t best_target = -1;
@@ -327,8 +316,7 @@ int32_t select_seat(const hud_snapshot& snap, int32_t* target_index)
             if (s.handle == 0) {
                 continue;
             }
-            // Pass 2 only while the seat is aiming now (a stale "last pointed-at" ally must not pull the card off
-            // the faced enemy); pass 1 needs no page state, the handle naming a present foe is aim enough.
+            // Only while the seat is aiming now, so a stale ally target never pulls the card off the faced foe.
             if (party_ok != 0 && s.on_page == 0 && !(k == 0 && s.native_aim != 0)) {
                 continue;
             }
@@ -345,7 +333,7 @@ int32_t select_seat(const hud_snapshot& snap, int32_t* target_index)
                 continue;
             }
             if (k == 0 && s.native_aim != 0) {
-                // P1 aims with the native target mode: its aim wins while it lasts (the old TI-01 p1_owned rule).
+                // P1's native target mode aim wins while it lasts.
                 best = 0;
                 best_target = index;
                 break;
@@ -369,57 +357,176 @@ int32_t select_seat(const hud_snapshot& snap, int32_t* target_index)
     return -1;
 }
 
-bool engaged(const hud_snapshot& snap, uint32_t stance_mask)
+namespace {
+
+enum target_state : uint8_t { T_ALIVE = 0, T_KO = 1, T_ABSENT = 2 };
+
+target_state state_of(const hud_snapshot& snap, uint32_t handle)
 {
-    const auto foe_at = [&snap](uint32_t handle) {
-        if (handle == 0) {
-            return false;
-        }
-        for (uint32_t t = 0; t < snap.target_count && t < SNAP_TARGETS; ++t) {
-            const hud_unit& u = snap.targets[t];
-            if (u.handle == handle && (u.flags & UNIT_PRESENT) != 0 && (u.flags & UNIT_PARTY) == 0) {
-                const uint8_t type = u.unit_type & 0x0F;
-                return type == 1 || type == 4 || type == 7;
-            }
-        }
-        return false;
-    };
-    for (uint32_t k = 0; k < SNAP_SEATS; ++k) {
-        const seat_target& s = snap.seats[k];
-        if ((s.on_page != 0 || (k == 0 && s.native_aim != 0)) && foe_at(s.handle)) {
-            return true;   // a seat aims at a foe
-        }
-    }
-    for (uint32_t m = 0; m < snap.member_count && m < SNAP_MEMBERS; ++m) {
-        const hud_unit& u = snap.members[m];
-        if (u.handle == 0 || (u.flags & UNIT_PRESENT) == 0) {
-            continue;
-        }
-        if ((m < 32 && (stance_mask & (1u << m)) != 0) || foe_at(u.target)) {
-            return true;   // in fighting stance, or targeting a foe
-        }
-    }
     for (uint32_t t = 0; t < snap.target_count && t < SNAP_TARGETS; ++t) {
-        const hud_unit& f = snap.targets[t];
-        if (f.target == 0 || !foe_at(f.handle)) {
+        const hud_unit& u = snap.targets[t];
+        if (u.handle != handle) {
             continue;
         }
-        for (uint32_t m = 0; m < snap.member_count && m < SNAP_MEMBERS; ++m) {
-            if (snap.members[m].handle != 0 && snap.members[m].handle == f.target) {
-                return true;   // a foe targets the party
+        if ((u.flags & UNIT_PRESENT) == 0) {
+            return T_ABSENT;
+        }
+        // Same KO test as the view's.
+        const bool ko = (u.hp == 0 && u.hp_max != 0) || ((u.status_lasting | u.status_timed) & 1u) != 0;
+        return ko ? T_KO : T_ALIVE;
+    }
+    return T_ABSENT;
+}
+
+bool within(uint64_t now, uint64_t then, uint64_t span)
+{
+    return then != 0 && now >= then && now - then <= span;
+}
+
+// KO for KO_FADE_MS or absent for LOST_MS ends a want; alive again restarts the clock.
+bool still_wanted(const hud_snapshot& snap, uint32_t handle, uint64_t* bad_ms, uint64_t now)
+{
+    const target_state t = state_of(snap, handle);
+    if (t == T_ALIVE) {
+        *bad_ms = 0;
+        return true;
+    }
+    if (*bad_ms == 0) {
+        *bad_ms = now;
+    }
+    return now - *bad_ms < (t == T_KO ? KO_FADE_MS : LOST_MS);
+}
+
+}
+
+want want_step(want_state* st, const want_in& in, const hud_snapshot& snap, uint64_t now)
+{
+    now = now != 0 ? now : 1;
+    uint32_t cut = 0;
+    const uint32_t aim = in.native != 0 ? in.native_aim : 0;
+    const auto toggle_to = [st, now](uint32_t handle) {
+        st->toggle = handle;
+        st->toggle_ms = now;
+        st->toggle_bad_ms = 0;
+    };
+    // P1's field target mode edges set the toggle unless a press just did.
+    const uint8_t native = aim != 0 ? 1 : 0;
+    if (native != st->native_was) {
+        st->native_was = native;
+        if (!within(now, st->press_ms, PAIR_MS)) {
+            if (native != 0) {
+                toggle_to(aim);
+            } else if (st->toggle != 0) {
+                cut = st->toggle;
+                st->toggle = 0;
+            }
+        }
+        st->edge_ms = now;
+    }
+    if (aim != 0 && st->toggle != 0 && st->toggle != aim) {
+        toggle_to(aim);
+    }
+    if (in.press != 0 && !within(now, st->edge_ms, PAIR_MS)) {
+        if (st->toggle != 0) {
+            cut = st->toggle;
+            st->toggle = 0;
+            st->press_ms = now;
+        } else {
+            const uint32_t pick = aim != 0 ? aim : in.current;
+            if (pick != 0 && state_of(snap, pick) == T_ALIVE) {
+                toggle_to(pick);
+                st->press_ms = now;
             }
         }
     }
-    return false;
+    if (st->toggle != 0 && !still_wanted(snap, st->toggle, &st->toggle_bad_ms, now)) {
+        st->toggle = 0;   // KO or left: the view fades on its own
+    }
+
+    // Attack: the hovered foe, then the accepted Attack's foe while the actor targets it.
+    const uint32_t hovered = in.hovered == 0 && in.pending_attack != 0 ? st->hovered : in.hovered;
+    if (hovered != st->hovered) {
+        if (hovered == 0) {
+            cut = st->hovered;
+        }
+        st->hovered = hovered;
+        st->hover_ms = now;
+    }
+    if (in.confirmed_ms != st->confirmed_ms) {
+        st->confirmed_ms = in.confirmed_ms;
+        const bool recent = in.confirmed_ms != 0 && now >= in.confirmed_ms && now - in.confirmed_ms <= MATCH_MS;
+        if (in.confirmed_action == ACTION_ATTACK && in.confirmed_target != 0 && recent) {
+            st->attack = in.confirmed_target;
+            st->attack_ms = now;
+            st->attack_bad_ms = 0;
+            st->matched = 0;
+        } else if (st->attack != 0) {
+            cut = st->attack;   // the seat's next action is not Attack
+            st->attack = 0;
+        }
+    }
+    if (st->attack != 0) {
+        if (in.current == st->attack) {
+            st->matched = 1;
+        } else if (st->matched != 0 || now - st->attack_ms > MATCH_MS) {
+            if (state_of(snap, st->attack) == T_ALIVE) {
+                cut = st->attack;   // the actor turned to something else
+            }
+            st->attack = 0;
+        }
+    }
+    if (st->attack != 0 && !still_wanted(snap, st->attack, &st->attack_bad_ms, now)) {
+        st->attack = 0;
+    }
+
+    want w = {};
+    if (st->hovered != 0) {
+        w.handle = st->hovered;
+        w.source = WANT_HOVER;
+        w.since_ms = st->hover_ms;
+    } else if (st->toggle != 0 && (st->attack == 0 || st->toggle_ms >= st->attack_ms)) {
+        w.handle = st->toggle;
+        w.source = WANT_TOGGLE;
+        w.since_ms = st->toggle_ms;
+        w.native = aim != 0 && st->toggle == aim ? 1 : 0;
+    } else if (st->attack != 0) {
+        w.handle = st->attack;
+        w.source = WANT_ATTACK;
+        w.since_ms = st->attack_ms;
+    }
+    w.cut = cut != w.handle && cut != st->toggle && cut != st->attack && cut != st->hovered ? cut : 0;
+    return w;
+}
+
+bool left_press(uint32_t seat, uint32_t act_pressed, uint32_t pad_pressed, bool menu_closed, bool stock_frontend)
+{
+    if (!menu_closed) {
+        return false;   // Left pages or switches the target group in the co-op menus
+    }
+    if (seat == 0) {
+        return !stock_frontend && (pad_pressed & ilc_pad_bit(ILC_PAD_DPAD_LEFT)) != 0;
+    }
+    return seat < SNAP_SEATS && (act_pressed & (1u << ILC_ACTION_MENU_LEFT)) != 0;
+}
+
+void apply_wants(hud_snapshot* snap, const want wants[SNAP_SEATS])
+{
+    for (uint32_t k = 0; k < SNAP_SEATS; ++k) {
+        seat_target& s = snap->seats[k];
+        s.handle = wants[k].handle;
+        s.on_page = wants[k].handle != 0 ? 1 : 0;
+        s.native_aim = k == 0 ? wants[k].native : 0;
+        s.since_ms = wants[k].since_ms;
+    }
 }
 
 uint32_t gate(const gate_in& in)
 {
     if (in.party != 0) {
-        return VIEW_REVEAL;   // a party target always reveals (no badge: it is not Libra's doing)
+        return VIEW_REVEAL;   // no badge: not Libra's doing
     }
     if (in.anti_libra != 0 && in.anti_libra_stock != 0) {
-        return VIEW_ANTI_LIBRA;   // hidden, whatever Libra says (the native rule)
+        return VIEW_ANTI_LIBRA;   // the native rule
     }
     if (in.libra_known != 0 && in.libra != 0) {
         return VIEW_REVEAL | VIEW_LIBRA;
@@ -438,7 +545,7 @@ uint32_t ghost_step(ghost_state* g, uint32_t handle, uint32_t hp, uint64_t now)
         return hp;
     }
     if (hp < g->last_hp) {
-        // Another hit while the ghost still shows keeps the ghost where it is and restarts the hold.
+        // Another hit keeps the ghost and restarts the hold.
         g->from = g->ghost > g->last_hp ? g->ghost : g->last_hp;
         g->hit_ms = now;
     }
@@ -471,7 +578,7 @@ uint32_t decode_text(const uint8_t* text, uint32_t len, char* out, uint32_t cap)
     for (uint32_t i = 0; i < len && text[i] != 0 && n + 1 < cap;) {
         const uint8_t b = text[i];
         if (b == 0x0F) {
-            // A control token: 0F 29 head + channel bytes (head & 7 of them; 4 bytes when 0), else 4 bytes.
+            // Control token 0F 29: head + (head & 7) channel bytes, 4 when 0; otherwise 4 bytes.
             uint32_t skip = 4;
             if (i + 2 < len && text[i + 1] == 0x29) {
                 const uint32_t count = text[i + 2] & 7u;
@@ -514,7 +621,7 @@ uint32_t decode_text(const uint8_t* text, uint32_t len, char* out, uint32_t cap)
         }
         ++i;
         if (c == 0 || (c == ' ' && (n == 0 || out[n - 1] == ' '))) {
-            continue;   // leading and doubled spaces dropped
+            continue;
         }
         out[n++] = c;
     }
@@ -559,9 +666,7 @@ uint32_t build_drops(const uint8_t* loot, const uint8_t* known, uint16_t steal_l
             if (p.kind == STEAL && (steal_left >> slot & 1u) == 0) {
                 d.flags |= DROP_TAKEN;
             }
-            // The five drop slots follow the chain drop table's tiers (bpack section06 dropRate +0x00..+0x04: common,
-            // uncommon, rare, veryRare, guaranteed): rare and very rare are slots 2 and 3, never the
-            // guaranteed slot 4. [U: slot n of the loot record is tier n; the tier order is the table's.]
+            // bpack section06 dropRate +0x00..+0x04 (common, uncommon, rare, very rare, guaranteed), assuming loot slot n is tier n.
             if (p.kind == DROP && (slot == RARE_SLOT || slot == VERY_RARE_SLOT)) {
                 d.flags |= DROP_RARE;
             }
@@ -580,7 +685,7 @@ uint32_t build_drops(const uint8_t* loot, const uint8_t* known, uint16_t steal_l
                 put_text(d.text, put_u32(d.text, 0, ITEM_TEXT, static_cast<uint32_t>(item - tf::GIL_FIRST)), ITEM_TEXT,
                          " Gil");
             } else if (names == nullptr || !names(ctx, item, d.text, ITEM_TEXT) || d.text[0] == '\0') {
-                d.state = ITEM_UNKNOWN;   // known, but its name could not be read: shown as unknown, never invented
+                d.state = ITEM_UNKNOWN;   // name unreadable: shown as unknown, never invented
                 put_text(d.text, 0, ITEM_TEXT, "???");
             }
         }
@@ -654,8 +759,7 @@ uint32_t compose(canvas& cv, const view& v, uint64_t now, int16_t dy)
     pen p(cv, alpha);
     const uint32_t flags = v.head.flags;
     const bool reveal = (flags & VIEW_REVEAL) != 0;
-    // Short of room (the frame keeps the menus' and the log's floors back), the block ends after the last section that
-    // fits whole: a row is never cut in the middle. Every section before the seat edge leaves room for it.
+    // Short of room, the block ends after the last whole section; each leaves room for the seat edge.
     const uint32_t edge = v.seat != 0 ? 1u : 0u;
     bool open = true;
     const auto section = [&p, &open, edge](uint32_t cost) {
@@ -679,7 +783,6 @@ uint32_t compose(canvas& cv, const view& v, uint64_t now, int16_t dy)
         }
     }
 
-    // Level and name.
     y = static_cast<int16_t>(y + NAME_DY);
     char buf[64];
     const bool named = (flags & VIEW_NAME) != 0;
@@ -698,10 +801,10 @@ uint32_t compose(canvas& cv, const view& v, uint64_t now, int16_t dy)
         }
     }
     if ((flags & VIEW_FAMILY) != 0) {
-        y = static_cast<int16_t>(y + 26);   // seam: nothing sets VIEW_FAMILY yet
+        y = static_cast<int16_t>(y + 26);   // nothing sets VIEW_FAMILY yet
     }
 
-    // HP: numbers and percentage (Libra), the bar and its ghost (always).
+    // HP numbers and percentage need Libra; the bar and its ghost always show.
     int16_t edge_bottom = static_cast<int16_t>(y + 30);
     const uint16_t ghost_w = bar_width(v.ghost > v.hp ? v.ghost : v.hp, v.hp_max);
     const uint16_t hp_w = bar_width(v.hp, v.hp_max);
@@ -727,7 +830,7 @@ uint32_t compose(canvas& cv, const view& v, uint64_t now, int16_t dy)
         y = static_cast<int16_t>(y + BAR_H + LINE_GAP - LINE_ROW + 8);
     }
 
-    // Weak / Half / Null (Libra).
+    // Libra only.
     struct group {
         const char* label;
         uint8_t mask;
@@ -760,7 +863,7 @@ uint32_t compose(canvas& cv, const view& v, uint64_t now, int16_t dy)
         }
     }
 
-    // Statuses on the target (always), immune ones greyed (Libra: they are only in the view when revealed).
+    // Immune statuses are greyed and present only when Libra revealed them.
     uint32_t status_cost = v.status_count != 0 ? 1u : 0u;
     for (uint32_t k = 0; k < v.status_count && k < STATUS_SLOTS; ++k) {
         status_cost += (v.status_flags[k] & STATUS_TIMED) != 0 && (flags & VIEW_TIMERS) != 0 ? 2u : 1u;
@@ -784,14 +887,14 @@ uint32_t compose(canvas& cv, const view& v, uint64_t now, int16_t dy)
         }
     }
 
-    // Seat edge: the selecting seat's colour, from the header to the HP bar (every section above left room for it).
+    // Header to HP bar in the selecting seat's colour.
     if (v.seat != 0) {
         const int16_t top = static_cast<int16_t>(corner::HEADER_Y + dy);
         p.bar(static_cast<int16_t>(X0 + EDGE_DX), top, EDGE_W, static_cast<uint16_t>(edge_bottom - top),
               unpack(v.seat_colour));
     }
 
-    // Drops (Hunter's Insight knowledge; not Libra-gated): the title and as many whole lines as fit, the first ones.
+    // Hunter's Insight knowledge, not Libra-gated.
     uint32_t drops = 0;
     uint32_t drop_cost = 2;
     if (open && (flags & VIEW_DROPS) != 0) {
@@ -834,7 +937,6 @@ bool hide_native(const native_in& in)
            fresh(in.last_stamp);
 }
 
-// ---- the pass and TI-01 (game thread) -----------------------------------------------------------------------------
 bool latest(view& out)
 {
     const uint32_t first = __atomic_load_n(&g_view.seq, __ATOMIC_ACQUIRE);
@@ -862,9 +964,6 @@ void draw(canvas& cv, const driver::pass_input& in)
         return;
     }
     __atomic_store_n(&g_last_drawn, in.now_ms != 0 ? in.now_ms : uint64_t{1}, __ATOMIC_RELEASE);
-    if ((v.head.flags & VIEW_SHOWN) != 0) {
-        __atomic_store_n(&g_shown_drawn, in.now_ms != 0 ? in.now_ms : uint64_t{1}, __ATOMIC_RELEASE);
-    }
     if ((v.head.flags & VIEW_SHOWN) == 0) {
         return;
     }
@@ -885,17 +984,7 @@ bool native_hidden_now(uint64_t now)
     in.now = now;
     in.last_drawn = __atomic_load_n(&g_last_drawn, __ATOMIC_ACQUIRE);
     in.last_stamp = test_stamp != 0 ? test_stamp : driver::stats()->last_stamp_ms;
-    if (!hide_native(in)) {
-        return false;
-    }
-    // 0.1.63 (D-pad left still showed the vanilla Target Info over our card): the old rule closed the native
-    // request only while the co-op menus own P1. Our card covers the same screen area whenever it is drawn, with
-    // P1 on the vanilla menu just as much, so a shown card of ours suppresses the native request too.
-    if (in.p1_owned != 0) {
-        return true;
-    }
-    const uint64_t shown = __atomic_load_n(&g_shown_drawn, __ATOMIC_ACQUIRE);
-    return shown != 0 && shown <= in.now + LIVE_MS && in.now <= shown + LIVE_MS;
+    return hide_native(in);
 }
 
 int32_t ti01(patch::ctx* c, uint32_t epoch)
@@ -906,8 +995,7 @@ int32_t ti01(patch::ctx* c, uint32_t epoch)
         patch::note_declined(static_cast<uint32_t>(ROW_TI));
         return patch::RUN_ORIGINAL;
     }
-    // The open request becomes the set routine's own close request: no window is created (an open one closes),
-    // and the resets an open would run still run.
+    // The set routine's close request: no window is created, and an open's resets still run.
     c->r8 = tf::CLOSE_ID;
     c->r9 = tf::CLOSE_HANDLE;
     bump(g_counters.native_closed);
@@ -963,4 +1051,4 @@ void test_set_last(uint64_t drawn_ms, uint64_t stamp_ms)
     __atomic_store_n(&g_test_stamp, stamp_ms, __ATOMIC_RELEASE);
 }
 
-}  // namespace ilc::hud::target_info
+}

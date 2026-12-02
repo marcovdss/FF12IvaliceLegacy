@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: seat changes, the leader watcher and the change operation (see party.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -65,7 +64,7 @@ seats_view seats_of(const session_record& rec)
     return v;
 }
 
-// ---- reads (either thread, through the fault-safe reader) --------------------------------------------------------
+// Either thread, through the fault-safe reader.
 struct party_read {
     party_view view;
     uintptr_t block;
@@ -73,9 +72,9 @@ struct party_read {
     uint16_t current9[9];
 };
 
-// Job flags (the job's arg0 top byte).
-constexpr uint8_t JOB_RELOAD = 0x01;  // the location was being reloaded when the job was planned
-constexpr uint8_t JOB_TOWN = 0x02;    // the target has no body in this town: the operation rebuilds for it
+// Job flags: the top byte of arg0.
+constexpr uint8_t JOB_RELOAD = 0x01;  // the location was reloading when the job was planned
+constexpr uint8_t JOB_TOWN = 0x02;    // no body in this town: the operation rebuilds for it
 
 bool read_party(game_reader& r, party_read* out)
 {
@@ -96,7 +95,7 @@ bool read_party(game_reader& r, party_read* out)
     return true;
 }
 
-// May this actor lead or be handed to a player: HP > 0 and none of KO, Stone, X-Zone, from one coherent sample.
+// HP > 0 and none of KO, Stone, X-Zone, from one coherent sample.
 session::tri can_lead(game_reader& r, uintptr_t actor)
 {
     uintptr_t battle = 0;
@@ -109,7 +108,7 @@ session::tri can_lead(game_reader& r, uintptr_t actor)
     return session::tri_of(hp > 0 && (status & pf::STATUS_CANNOT_LEAD) == 0);
 }
 
-// The same test on a member's own record, for a member without a body (towns).
+// Same test on the member record, for a member without a body (towns).
 session::tri member_can_lead(game_reader& r, uintptr_t block, uint32_t member)
 {
     const uintptr_t record = block + pf::MEMBER_RECORDS + uintptr_t{pf::MEMBER_RECORD_SIZE} * member;
@@ -122,10 +121,8 @@ session::tri member_can_lead(game_reader& r, uintptr_t block, uint32_t member)
     return session::tri_of(hp > 0 && (status & pf::STATUS_CANNOT_LEAD) == 0);
 }
 
-// In a town where members can have bodies (party.h, "Towns"), an unseated roster member has empty current and HUD
-// slots: plan against the roster there. The member keeps its roster slot (TW-01 only ever blanks a slot), able
-// comes from its member record, and a member without a body is never in an attack motion. Returns the slots
-// filled this way (bit k).
+// In a town an unseated roster member has empty current and HUD slots: plan against the roster. TW-01 only ever
+// blanks a slot, so the member keeps its roster slot. Returns the slots filled this way (bit k).
 uint8_t extend_town(game_reader& r, party_read& p, towns::town_state* t)
 {
     if (!towns::read_town_state(r, t) || t->in_town == 0 || t->degraded != 0) {
@@ -162,7 +159,7 @@ session::tri in_motion(game_reader& r, uintptr_t actor)
     return session::tri_of((flags & pf::ACTOR_EXECUTION_BIT) != 0);
 }
 
-// The actor is still the body in that party slot: manager entry, handle, slot and physics object agree.
+// Manager entry, handle, slot and physics object agree.
 bool body_holds(game_reader& r, uint32_t slot, uint64_t actor, uint32_t handle, uint64_t phys)
 {
     if (slot >= SLOTS || actor == 0) {
@@ -185,7 +182,6 @@ void note_body(game_reader& r, party_view& v, uint32_t slot, uint64_t actor)
     v.busy[slot] = in_motion(r, actor) == session::T_NO ? 0 : 1;
 }
 
-// Facts about the seats' bodies from the session record, re-checked live.
 void note_seat_bodies(game_reader& r, const session_record& rec, party_view& v)
 {
     for (uint32_t s = 0; s < ACTIVE_SEATS; ++s) {
@@ -200,8 +196,7 @@ void note_seat_bodies(game_reader& r, const session_record& rec, party_view& v)
     }
 }
 
-// The steering entry a guest uses for its new character until the co-op thread catches up: the body's own
-// heading and facing, no command.
+// Until the co-op thread catches up: the body's own heading and facing, no command.
 movement::steer_entry entry_for(game_reader& r, uint32_t seat, uint16_t member, uint64_t actor, uint32_t handle,
                                 uint64_t phys)
 {
@@ -218,7 +213,7 @@ movement::steer_entry entry_for(game_reader& r, uint32_t seat, uint16_t member, 
         !r.ptr(root + pf::ROOT_PHYSICS, &root_phys) || root_phys == 0 || (phys != 0 && root_phys != phys) ||
         !r.read(root_phys + pf::PHYS_HEADING, headings, sizeof(headings)) ||
         !__builtin_isfinite(headings[0]) || !__builtin_isfinite(headings[1])) {
-        return e;  // not ENTRY_ACTIVE: the slot steers nothing until the co-op thread has it
+        return e;  // not ENTRY_ACTIVE: steers nothing until the co-op thread has it
     }
     e.actor = actor;
     e.phys = root_phys;
@@ -231,7 +226,6 @@ movement::steer_entry entry_for(game_reader& r, uint32_t seat, uint16_t member, 
     return e;
 }
 
-// ---- game thread: change sequence, watcher, session post ---------------------------------------------------------
 uint32_t g_change_seq = 0;          // game thread only
 volatile uint32_t g_posted_seq = 0;
 
@@ -250,9 +244,7 @@ uint32_t next_seq()
     return g_change_seq;
 }
 
-// One change of hands, in one callback: the steering remap for every guest seat that steers and changed hands,
-// then the post to the session. `after` is every seat's member after the change; `body` gives, per party member
-// a guest now takes, the body to steer.
+// `after` is every seat's member after the change; `body` gives the body to steer per member a guest now takes.
 struct body_ref {
     uint16_t member;
     uint64_t actor;
@@ -269,7 +261,7 @@ void commit(game_reader& r, const session_record& rec, uint32_t mask, const uint
     uint32_t slot_mask = 0;
     for (uint32_t s = 1; s < ACTIVE_SEATS; ++s) {
         if ((mask & (1u << s)) == 0 || (rec.seat[s].flags & session::SEATF_STEERS) == 0) {
-            continue;  // a seat that does not steer now has no steering entry to replace
+            continue;  // a seat that does not steer has no entry to replace
         }
         const uint32_t k = s - 1;
         slot_mask |= 1u << k;
@@ -306,8 +298,7 @@ bool esper_out(const party_read& p)
     return false;
 }
 
-// The leader watcher. `before`: the look before the drain (the town rebuild may run only there, where the drain's
-// own game calls run too).
+// `before`: the look before the drain, the only place the town rebuild may run.
 void watch(bool before)
 {
     session_record rec;
@@ -331,7 +322,7 @@ void watch(bool before)
     const uint32_t previous = g_watch.leader;
     g_watch.leader = leader;
     bump(g_counters.watcher_changes);
-    // Summons, the chocobo and scripted modes move the leader on their own; the summon lifecycle decides there.
+    // Summons, the chocobo and scripted modes move the leader on their own.
     if ((p.mode_bits & pf::MODE_BLOCKING) != 0 || esper_out(p) || rec.seat[0].member != previous) {
         bump(g_counters.external_left);
         return;
@@ -344,8 +335,7 @@ void watch(bool before)
     }
     if (guest == NO_SEAT) {
         bump(g_counters.external_left);
-        // A town cycle onto a member without a body: rebuild now, so the game's fallback (the first bound slot,
-        // maybe a guest's character) never reaches the end of this frame.
+        // Rebuild now, so the game's fallback (first bound slot, maybe a guest's) never reaches the end of this frame.
         if (before && is_regular(leader) && slot_in_party(p.view, leader) < 0) {
             bool listed = false;
             for (uint32_t k = 0; k < SLOTS; ++k) {
@@ -365,7 +355,7 @@ void watch(bool before)
         }
         return;
     }
-    // Player 1's character must still be able to lead, or this is the game's KO promotion, not a swap.
+    // Otherwise this is the game's KO promotion, not a swap.
     const seat_entry& p1 = rec.seat[0];
     const int32_t p1_slot = slot_in_party(p.view, p1.member);
     if (p1_slot < 0 || (p1.flags & session::SEATF_ACTOR) == 0 ||
@@ -385,9 +375,8 @@ void watch(bool before)
     bump(g_counters.external_swaps);
 }
 
-// ---- job arguments ----------------------------------------------------------------------------------------------
-// arg0: kind | seat << 8 | target << 16 | released << 32 | target_slot << 48 | job flags (JOB_*) << 56
-// arg1: location id | target handle << 32;  arg2: target actor;  arg3: target physics object
+// arg0: kind | seat << 8 | target << 16 | released << 32 | target_slot << 48 | JOB_* << 56
+// arg1: location id | target handle << 32; arg2: target actor; arg3: target physics object
 struct job_args {
     uint8_t kind;
     uint8_t seat;
@@ -427,19 +416,18 @@ job_args decode(const gtq::job& j)
     return a;
 }
 
-// ---- co-op thread state -----------------------------------------------------------------------------------------
 struct request {
-    uint8_t state;             // request_state
+    uint8_t state;
     uint8_t target;
     uint8_t attempts;
-    uint8_t next_target;       // a newer request taken while a job was in flight (0xFF none)
+    uint8_t next_target;       // newer request taken while a job was in flight (0xFF none)
     int32_t last_result;
     uint32_t ticket;
-    uint8_t town_fails;        // OP_TOWN_REBUILD results so far
+    uint8_t town_fails;
     uint8_t reserved[3];
     uint64_t since_ms;
     uint64_t enqueued_ms;
-    uint64_t retry_ms;         // not planned again before this (0 = no wait)
+    uint64_t retry_ms;         // 0 = no wait
 };
 
 bool g_started = false;
@@ -451,7 +439,7 @@ SRWLOCK g_api_lock = SRWLOCK_INIT;
 uint32_t g_api_seq[SEATS];   // under g_api_lock
 uint8_t g_api_target[SEATS];
 uint32_t g_api_taken[SEATS]; // co-op thread
-uint32_t g_remap_seen = 0;   // co-op thread: the remap sequence first seen at g_remap_seen_ms
+uint32_t g_remap_seen = 0;   // co-op thread
 uint64_t g_remap_seen_ms = 0;
 
 constexpr uint8_t NO_TARGET = 0xFF;
@@ -485,7 +473,7 @@ void collect(uint64_t now)
             take(s, target[s], now);
         }
     }
-    // The Mod Menu's move-seat command, as the input service last saw it (it absorbed the seat's held input).
+    // The input service absorbed the seat's held input for this command.
     if (!input::snapshot_read(&g_snapshot)) {
         return;
     }
@@ -501,7 +489,7 @@ void collect(uint64_t now)
     g_seen_init = true;
 }
 
-// Refusals a wait can fix: the world, the frame, a stale record, Player 1 not yet the leader again.
+// Refusals a wait can fix.
 bool transient(int32_t code)
 {
     switch (code) {
@@ -542,14 +530,13 @@ void finish(request& q, uint8_t state, int32_t result)
     }
 }
 
-// Plans the seat's request against the latest record and queues it, or says why it waits or ends.
 void attempt(uint32_t seat, request& q, uint64_t now)
 {
     session_record rec;
     if (!session::read(&rec) || rec.head.epoch != session::epoch() || (rec.head.flags & session::GATE_WORLD) == 0 ||
         rec.phase != session::PHASE_FIELD || (rec.facts & session::FACT_CONTROL) == 0 || !party_live()) {
         q.last_result = OP_NO_WORLD;
-        return;  // a load, a cutscene, a menu, co-op not armed: wait
+        return;  // load, cutscene, menu, co-op not armed: wait
     }
     game_reader r(base());
     party_read p;
@@ -573,7 +560,7 @@ void attempt(uint32_t seat, request& q, uint64_t now)
     int32_t refusal = plan_change(seats_of(rec), p.view, seat, q.target, &plan);
     const bool town_take = refusal == CHANGE_OK && (hidden & (1u << plan.target_slot)) != 0;
     if (town_take && plan.kind != KIND_LEADER && plan.kind != KIND_TAKE_FREE && plan.kind != KIND_ALREADY) {
-        refusal = REFUSE_NOT_IN_PARTY;  // a seat "holds" a member without a body: nothing to swap with
+        refusal = REFUSE_NOT_IN_PARTY;  // a seat holds a member without a body: nothing to swap with
     }
     if (refusal != CHANGE_OK) {
         if (!transient(refusal)) {
@@ -635,7 +622,7 @@ void advance(uint32_t seat, uint64_t now)
         if (result >= 1) {
             finish(q, REQ_DONE, result);
         } else if (result == OP_TOWN_REBUILD) {
-            // The setter and its undo ran: wait before the next try, and stop after TOWN_TRIES.
+            // The setter and its undo ran: back off, and stop after TOWN_TRIES.
             if (++q.town_fails >= TOWN_TRIES) {
                 finish(q, REQ_REFUSED, result);
             } else {
@@ -666,12 +653,12 @@ void advance(uint32_t seat, uint64_t now)
         return;
     }
     if (q.retry_ms != 0 && now < q.retry_ms) {
-        return;  // backing off after a town rebuild that did not run
+        return;  // backing off after a failed town rebuild
     }
     attempt(seat, q, now);
 }
 
-// Retire the steering remap once the session adopted its change and the steering record names the new bodies.
+// Once the session adopted the change and the steering record names the new bodies.
 void retire(uint64_t now)
 {
     if (!remap_pending()) {
@@ -715,9 +702,8 @@ void retire(uint64_t now)
     }
 }
 
-}  // namespace
+}
 
-// ---- boot -------------------------------------------------------------------------------------------------------
 bool attach()
 {
     const int32_t row = tick::ut01_row();
@@ -727,7 +713,6 @@ bool attach()
     return ok;
 }
 
-// ---- co-op thread -----------------------------------------------------------------------------------------------
 void start(uintptr_t image_base, uint64_t now_ms)
 {
     (void)now_ms;
@@ -768,7 +753,6 @@ void stop()
     }
 }
 
-// ---- any thread -------------------------------------------------------------------------------------------------
 void request_change(uint32_t seat, uint32_t member)
 {
     if (seat >= ACTIVE_SEATS) {
@@ -800,7 +784,6 @@ void test_api_request(uint32_t seat, uint32_t* seq, uint32_t* member)
     ReleaseSRWLockShared(&g_api_lock);
 }
 
-// ---- game thread ------------------------------------------------------------------------------------------------
 void tick_before()
 {
     watch(true);
@@ -862,7 +845,7 @@ int32_t op_change(const gtq::job& j)
                ((location_flags & pf::LOCATION_RELOAD) != 0) != ((a.flags & JOB_RELOAD) != 0)) {
         result = OP_LOCATION_MOVED;
     } else {
-        // The same change, planned again on what the game shows now.
+        // Planned again on what the game shows now.
         note_seat_bodies(r, rec, p.view);
         hidden = extend_town(r, p, &town);
         town_take = (hidden & (1u << a.target_slot)) != 0;
@@ -879,7 +862,7 @@ int32_t op_change(const gtq::job& j)
             result = CHANGE_ALREADY;
         } else if (plan.kind != a.kind || plan.released != a.released || plan.target_slot != a.target_slot ||
                    town_take != ((a.flags & JOB_TOWN) != 0)) {
-            result = OP_STALE;  // includes a body that appeared (or went) since the plan: plan again
+            result = OP_STALE;  // includes a body that appeared or went since the plan
         } else if (town_take && plan.kind != KIND_LEADER && plan.kind != KIND_TAKE_FREE) {
             result = REFUSE_NOT_IN_PARTY;
         } else if (town_take && (town.task_busy != 0 || rec.phase != session::PHASE_FIELD ||
@@ -898,7 +881,6 @@ int32_t op_change(const gtq::job& j)
         return result;
     }
 
-    // Apply, all in this callback.
     uint32_t leader = p.view.leader;
     const uint32_t previous_leader = leader;
     const setter_fn setter = g_test_setter != nullptr ? g_test_setter
@@ -908,12 +890,12 @@ int32_t op_change(const gtq::job& j)
         bump(g_counters.leader_writes);
         uint32_t written = 0;
         if (!r.u32(p.block + pf::LEADER, &written) || written != plan.new_leader) {
-            g_watch.known = 0;  // whatever happened, the watcher starts over from what it reads next
+            g_watch.known = 0;  // the watcher starts over from what it reads next
             bump(g_counters.refused);
             return OP_SETTER_FAILED;
         }
         leader = written;
-        g_watch = {leader, rec.head.epoch, 1};  // our own write: never seen as an external change
+        g_watch = {leader, rec.head.epoch, 1};  // our own write: never an external change
     }
     body_ref bodies[SEATS + 1];
     uint32_t n = 0;
@@ -924,9 +906,8 @@ int32_t op_change(const gtq::job& j)
         }
     }
     if (town_take) {
-        // The member has no body yet. TW-01 keeps the leader on its own; a guest's new member is kept through the
-        // pending word until the session names it. The rebuild binds the body now (0x37CA80 -> layout builder,
-        // whose tail refreshes the controlled actor before the frame ends).
+        // TW-01 keeps the leader; a guest's member is kept through the pending word until the session names it. The rebuild
+        // binds the body now (0x37CA80 -> layout builder, whose tail refreshes the controlled actor before the frame ends).
         if (plan.kind == KIND_TAKE_FREE) {
             towns::allow_pending(rec.head.epoch, a.target, patch::now_ms());
         }
@@ -946,7 +927,7 @@ int32_t op_change(const gtq::job& j)
                 if (r.u32(p.block + pf::LEADER, &back) && back == previous_leader) {
                     g_watch = {previous_leader, rec.head.epoch, 1};
                 } else {
-                    g_watch.known = 0;  // the undo did not read back: the watcher starts over from what it reads
+                    g_watch.known = 0;  // undo did not read back: the watcher starts over
                 }
             }
             bump(g_counters.refused);
@@ -958,7 +939,7 @@ int32_t op_change(const gtq::job& j)
         const session::party_actor& b = bound.slot[a.target_slot];
         if (b.actor != 0 && body_holds(r, a.target_slot, b.actor, b.handle, b.phys)) {
             bodies[n++] = {a.target, b.actor, b.handle, b.phys};
-        }  // else: the guest's slot steers nothing until the co-op thread has the body (entry_for)
+        }  // else the guest's slot steers nothing until the co-op thread has the body
     } else {
         bodies[n++] = {a.target, a.actor, a.handle, a.phys};
     }
@@ -967,7 +948,6 @@ int32_t op_change(const gtq::job& j)
     return CHANGE_APPLIED;
 }
 
-// ---- host tests -------------------------------------------------------------------------------------------------
 const volatile uint32_t* test_posted_seq()
 {
     return &g_posted_seq;
@@ -1037,4 +1017,4 @@ void test_reset()
     remap_test_reset();
 }
 
-}  // namespace ilc::party
+}

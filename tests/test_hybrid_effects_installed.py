@@ -1,13 +1,3 @@
-"""Check of the 66 hybrid Proficiency lines against the INSTALLED rules (proficiency.lua and
-hybrid_proficiency.lua as the game folder holds them).
-
-Every effect of every stage is replayed on its own: the stage's real event and conditions, one effect kept (with its
-own first level), decided at levels 1 to 4. Below its first level the effect must do nothing; from it, the result must
-be what the effect's wording says, written here independently of the engine (the oracle table). A stage that carries
-two linked effects (drain + drainToHeal / leechSilence, hp + hpOverflowRegen) is replayed whole for those.
-
-Skips without IVALICE_LEGACY_GAME (see deployed_scripts.py).
-"""
 import unittest
 
 import deployed_scripts as D
@@ -151,7 +141,7 @@ local function snapshot(stage, ev, fx)
 end
 
 local function prime(id, stage, ev, t)
-  -- 0.5.11: "right after" memories expire after 10 s, so the primes run just before the stage's own event
+  -- "right after" memories expire after 10 s, so the primes run just before the stage's own event
   -- (t.now), 1 s apart: every prime its own cast, all of them inside the window.
   local clock = (t.now or 9000000000) - 5000000
   local function play(e, extra)
@@ -444,8 +434,6 @@ return table.concat(failures, '\n'), tested
 @unittest.skipIf(LuaRuntime is None, 'requires Lupa Lua5.5')
 @unittest.skipUnless(D.have('proficiency', 'hybrid_proficiency'), D.SKIP_REASON)
 class InstalledHybridEffectTest(unittest.TestCase):
-    # (line, stage, event, effect) -> why the wording and the code differ. A fix makes the key disappear and this list
-    # must shrink with it.
     KNOWN = {}
 
     def test_every_hybrid_effect_does_what_its_wording_says_at_every_level(self):

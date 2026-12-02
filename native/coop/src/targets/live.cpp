@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: target picker inputs from the running game (see live.h).
 #include "targets/live.h"
 
 #include <string.h>
@@ -17,7 +16,7 @@ bool read_layout(session::game_reader& r, uintptr_t battle, uint32_t which, uint
     return r.read(battle + facts::LAYOUT_TABLE + which * facts::LAYOUT_STRIDE, out, LAYOUT_ENTRIES * 2);
 }
 
-// Status and HP of a record: the timed word read before and after the lasting word must agree (one coherent sample).
+// The timed word read before and after the lasting word must agree.
 bool record_state(session::game_reader& r, uintptr_t actor, uint32_t* hp, uint32_t* status)
 {
     uintptr_t battle = 0;
@@ -25,7 +24,7 @@ bool record_state(session::game_reader& r, uintptr_t actor, uint32_t* hp, uint32
            session::battle_status(r, battle, status);
 }
 
-}  // namespace
+}
 
 bool reserve_from_layouts(const uint16_t* current, const uint16_t* def, const uint16_t* menu_layout,
                           uint16_t reserve_out[RESERVE_SLOTS], uint32_t* count_out)
@@ -66,7 +65,7 @@ bool reserve_from_layouts(const uint16_t* current, const uint16_t* def, const ui
     if (def_count == 0 || def_count != menu_count) {
         return false;
     }
-    // Every active member (an Esper aside: it is never in the persistent roster) must be in it.
+    // Every active member must be in it; an Esper is never in the persistent roster.
     for (uint32_t k = 0; k < 4; ++k) {
         const uint16_t m = current[k];
         if (m == facts::MEMBER_NONE || is_esper(m)) {
@@ -141,7 +140,7 @@ int32_t read_picker(session::game_reader& r, const session::session_record& rec,
         return PICK_NO_STATE;
     }
 
-    // The active party, in HUD order (top row first); members the HUD does not list follow in slot order.
+    // HUD order (top row first); members the HUD does not list follow in slot order.
     session::party_actors bodies;
     session::scan_party(r, &bodies);
     bool used[PARTY_SLOTS] = {};
@@ -181,7 +180,7 @@ int32_t read_picker(session::game_reader& r, const session::session_record& rec,
         reserve_from_layouts(current, def, menu_layout, out->reserve, &out->reserve_count);
     }
 
-    // World actors that could be Foes or Neutrals (the range is decided by the pure step).
+    // The pure step decides the range.
     uintptr_t manager = 0;
     uint32_t count = 0;
     if (!r.ptr(r.global(facts::ACTOR_MANAGER_PTR), &manager) || manager == 0 ||
@@ -244,4 +243,4 @@ int32_t read_picker(session::game_reader& r, const session::session_record& rec,
     return PICK_OK;
 }
 
-}  // namespace ilc::targets
+}

@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the player options word (see options.h).
 #include "runtime/options.h"
 
 #include "ilc/bridge_defaults.h"
@@ -60,7 +59,7 @@ static_assert(effective_subsystems(default_settings()) == ALL_SUBSYSTEMS, "the d
 
 volatile uint64_t g_word = DEFAULT_WORD;
 
-}  // namespace
+}
 
 view from_settings(const ilc_settings& s)
 {
@@ -107,4 +106,4 @@ void test_reset()
     __atomic_store_n(&g_word, DEFAULT_WORD, __ATOMIC_RELEASE);
 }
 
-}  // namespace ilc::options
+}

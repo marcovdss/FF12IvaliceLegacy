@@ -1,7 +1,5 @@
--- Diagnostic prototype: logs each distinct foe's live level, stats and status masks once, plus per-hit base damage
--- and foe action lines. 0.1.6's charge-timer samples (one line per hit) are gone in 0.1.7: they crowded everything
--- else out of the session log (429 lines in ten minutes of play) and the charge research they served is done.
--- No bonuses, no writes to game state, no save data, no loader registration.
+-- Diagnostic: logs each distinct foe's live level, stats and status masks once, plus per-hit base damage and foe action lines.
+-- Read-only.
 local M = {}
 M.version = '0.1.7'
 
@@ -34,8 +32,7 @@ function M.new(deps)
     seen, count, hits, actions, lastClock = {}, 0, 0, 0, nil
   end
 
-  -- Base damage of each hit (Forge 113's removedHp, before crit/status factors) with the target's level and max HP,
-  -- to measure fight length and damage taken against the band targets. Read-only, capped per load.
+  -- Base damage of each hit (Forge 113's removedHp, before crit/status factors) with the target's level and max HP. Capped per load.
   local HIT_LIMIT = 1000
   function observer:hit(s)
     if hits >= HIT_LIMIT or type(s) ~= 'table' then return false end

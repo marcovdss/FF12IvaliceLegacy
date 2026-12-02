@@ -1,5 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the Battle HUD settings and report (ILCT_Bh*): which element switch
-// each record field sets, the Identify presses, and the frame-hook call classification behind the page's status line.
+// Host tests only: Battle HUD settings, Identify presses, and the frame-hook call classification.
 #include <windows.h>
 
 #include <string.h>
@@ -28,9 +27,8 @@ uint32_t ILCT_BhEffective(const ilc_settings* s) { return bh::effective_elements
 void ILCT_BhConfigure(const ilc_settings* s) { bh::configure_from_settings(*s); }
 uint32_t ILCT_BhElements(void) { return bh::elements(); }
 
-// Every switch the record sets, as words: [0] native enabled, [1] native parts, [2] party rows enabled,
-// [3] party rows parts, [4] Target Info, [5] log enabled, [6] log expand control, [7] log filter, [8] log seat,
-// [9] lines, [10] diamonds, [11] rings, [12] log expanded.
+// [0] native enabled, [1] native parts, [2] party rows enabled, [3] party rows parts, [4] Target Info, [5] log enabled,
+// [6] log expand control, [7] log filter, [8] log seat, [9] lines, [10] diamonds, [11] rings, [12] log expanded.
 uint32_t ILCT_BhSwitches(uint32_t* out, uint32_t cap)
 {
     if (cap < 13) {
@@ -53,7 +51,7 @@ uint32_t ILCT_BhSwitches(uint32_t* out, uint32_t cap)
     return 13;
 }
 
-// Every element's own state back to its defaults (switches on), and the Battle HUD's.
+// Switches on.
 void ILCT_BhReset(void)
 {
     bh::test_reset();

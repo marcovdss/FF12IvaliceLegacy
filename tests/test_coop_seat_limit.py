@@ -1,12 +1,3 @@
-"""Four human seats (0.1.53): P1..P4 all play.
-
-The schema constant ACTIVE_SEATS_MAX (4) is what the Lua side reads and equals SEATS, so no seat array has an entry
-that cannot play. Native accepts P4 as the keyboard/mouse seat, as the owner of a device and as the seat of every
-command (PAIRING_START included); a seat number above 4 is refused by the field's own range. GET_SEATS reports P4 as
-PLAYING once it owns an input. The native defaults give P4 the guest layout with the join key F9 (F6/F7 are P2/P3,
-F8 the co-op on/off key) and the colour amethyst. No game run, nothing deployed: the real DLL is loaded into this
-process.
-"""
 from __future__ import annotations
 
 import unittest
@@ -58,7 +49,6 @@ class SeatLimitTest(BridgeCase):
         put(record, ['seats', P4, 'device', 'kind'], S.e('device_kind', 'XINPUT'))
         put(record, ['seats', P4, 'device', 'xinput_slot'], 3)
         self.assertGreater(self.push(record)[0], 0)
-        # One pad, one owner still holds across all four seats.
         record = settings(2)
         for seat in (2, P4):
             put(record, ['seats', seat, 'device', 'kind'], S.e('device_kind', 'XINPUT'))
@@ -66,7 +56,6 @@ class SeatLimitTest(BridgeCase):
         self.reject(record, E['CONFLICT'], S.field_id('ilc_seat_device', 'kind'), outer=P4, inner=0)
 
     def test_p4_join_key_clashes_like_the_others(self):
-        """F9 is P4's alone: the kill switch on F9, or another guest's join key on F9, is a CONFLICT."""
         ks = S.field_id('ilc_settings', 'kill_switch')
         record = settings(1)
         put(record, ['kill_switch', 1, 'kind'], S.e('binding_kind', 'KEY'))

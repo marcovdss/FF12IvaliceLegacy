@@ -1,6 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: chests to the combat log (ILCT_Tl*). The handlers run on the image twin
-// (mapped at the pinned base, so the treasure record and the sites are the twin's); log lines go through the overlay
-// tests' capture (ILCT_OvLogCapture / ILCT_OvLogText).
+// Host tests only: chests to the combat log, on the image twin; lines go through the overlay tests' capture.
 #include <string.h>
 
 #include "interaction/treasure_log.h"
@@ -26,7 +24,7 @@ int32_t row_of(const char* id)
     return -1;
 }
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -40,15 +38,14 @@ void ILCT_TlRecordFor(uint64_t actor, uint64_t chest, uint64_t data, tl::record_
 {
     *out = tl::record_for(actor, chest, data);
 }
-// Rows of TL-01, TL-02, TL-03 (-1 when missing).
+// -1 when missing.
 void ILCT_TlRows(int32_t* out)
 {
     out[0] = row_of("TL-01");
     out[1] = row_of("TL-02");
     out[2] = row_of("TL-03");
 }
-// TL-01 through the patch layer's slow path (what its MinHook stub calls), rsi = the notice: returns where execution
-// continues (the trampoline = the stock store, else our resume address); *stock = 1 when that is the trampoline.
+// rsi = the notice. Returns where execution continues; *stock = 1 when that is the trampoline.
 uint64_t ILCT_TlDispatch01(uint64_t rsi, int32_t* stock)
 {
     const int32_t row = row_of("TL-01");
@@ -61,8 +58,7 @@ uint64_t ILCT_TlDispatch01(uint64_t rsi, int32_t* stock)
     return next;
 }
 
-// TL-02 through the call-island dispatcher (what its call stub runs): the begin call's registers; returns where execution
-// continues, *exit_mode = the stub's exit (0 tail-jump to the callee, 1 RETURN: skip it and continue there).
+// Returns where execution continues; *exit_mode 0 tail-jumps to the callee, 1 skips it.
 uint64_t ILCT_TlDispatch02(uint64_t actor, uint64_t chest, uint64_t data, int32_t* exit_mode)
 {
     const int32_t row = row_of("TL-02");
@@ -77,7 +73,6 @@ uint64_t ILCT_TlDispatch02(uint64_t actor, uint64_t chest, uint64_t data, int32_
     return next;
 }
 
-// treasure_log::step, then the queued lines drained into the capture.
 void ILCT_TlStep(uint64_t now)
 {
     tl::step(now);

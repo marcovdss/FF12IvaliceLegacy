@@ -1,4 +1,3 @@
-"""Proficiency Writs as key items (patches/proficiency_writs.json -> names, section 35, Key Items help)."""
 import copy
 import json
 import os

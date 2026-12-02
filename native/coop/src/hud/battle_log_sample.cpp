@@ -1,9 +1,4 @@
-// Ivalice Legacy co-op module: the battle log's co-op thread side (battle_log.h): drain the feed, assemble each hit
-// from its bracket, resolve actors and names, read the chain, sample the units, run the model, publish the view; the
-// settings and the expand control.
-//
-// Every game read goes through the fault-safe reader; a read that fails leaves its part out (never a guess). Nothing
-// here writes game memory or calls a game function.
+// Co-op thread side. Every game read is fault-safe and a failed read leaves its part out; nothing writes game memory.
 #include "bridge/bridge_internal.h"
 #include "hud/battle_log.h"
 #include "hud/battle_log_facts.h"
@@ -18,6 +13,7 @@
 #include "patch/site_table.h"
 #include "runtime/log.h"
 #include "session/reader.h"
+#include "session/session.h"
 
 namespace ilc::hud::battle_log {
 namespace {
@@ -27,16 +23,16 @@ using hud::detail::copy_bytes;
 using hud::detail::zero_bytes;
 using session::game_reader;
 
-constexpr uint32_t EXTRAS = 12;            // actors the feed named that the snapshot does not carry
-constexpr uint64_t EXTRA_HOLD_MS = 10000;  // followed this long after their last message
-constexpr uint32_t RESOLVED = 32;          // record -> actor cache (per epoch)
-constexpr uint32_t SETTINGS_EVERY = 25;    // beats between two looks at the seat colours
+constexpr uint32_t EXTRAS = 12;            // actors the feed named that the snapshot lacks
+constexpr uint64_t EXTRA_HOLD_MS = 10000;
+constexpr uint32_t RESOLVED = 32;          // per epoch
+constexpr uint32_t SETTINGS_EVERY = 25;    // beats between seat colour checks
 constexpr uint32_t OBS_MAX = SNAP_MEMBERS + SNAP_TARGETS + EXTRAS;
 constexpr uint16_t NO_ACTION = 0xFFFF;
-constexpr uint32_t UNNAMED_LOGGED = 8;     // distinct (template, item) pairs the unnamed-item log line reports
-uint64_t g_unnamed[UNNAMED_LOGGED] = {};   // 0 = free slot; written once per pair on the co-op thread
+constexpr uint32_t UNNAMED_LOGGED = 8;     // distinct (template, item) pairs the unnamed-item line reports
+uint64_t g_unnamed[UNNAMED_LOGGED] = {};   // 0 = free
 
-// Seat colours (ilc_colour order), 0x80 = full: the canvas's own palette (canvas.cpp), restated here.
+// ilc_colour order; restates canvas.cpp's palette.
 constexpr rgba scaled(uint8_t r, uint8_t g, uint8_t b)
 {
     return {static_cast<uint8_t>((r + 1) / 2), static_cast<uint8_t>((g + 1) / 2), static_cast<uint8_t>((b + 1) / 2),
@@ -70,7 +66,6 @@ struct extra {
     char name[NAME];
 };
 
-// The units of this beat: snapshot rows and targets with their actor and record.
 struct beat_unit {
     uint32_t handle;
     uint64_t actor;
@@ -84,8 +79,8 @@ uint32_t g_epoch_model = 0;
 uint64_t g_generation = 0;
 uint32_t g_beat = 0;
 uint32_t g_names_only = 0;
-volatile uint64_t g_settings = 0;          // settings packed (any thread reads)
-uint32_t g_last_held[4] = {};       // the expand control per seat at the previous beat
+volatile uint64_t g_settings = 0;          // any thread reads
+uint32_t g_last_held[4] = {};
 uint8_t g_seat_colour[ILC_SEATS] = {ILC_COLOUR_GOLD, ILC_COLOUR_SAPPHIRE, ILC_COLOUR_EMERALD, ILC_COLOUR_AMETHYST};
 model g_model;
 view g_next;
@@ -100,11 +95,11 @@ uint32_t g_resolved_next = 0;
 extra g_extras[EXTRAS];
 input::snapshot g_input;
 
-// One hit as its events arrive: HIT_BEGIN opens it, HIT_OUTCOME and HIT_NUMBERs fill it, HIT_END finishes it.
+// HIT_BEGIN opens, HIT_OUTCOME and HIT_NUMBER fill, HIT_END finishes.
 struct hit_build {
     uint32_t serial;                       // 0 = nothing open
     uint8_t has_outcome;
-    uint8_t numbers;                       // HP amounts copied (all of them count in total)
+    uint8_t numbers;                       // all count in total
     uint8_t amount_count;
     uint8_t reserved;
     uint64_t time_ms;
@@ -115,19 +110,18 @@ struct hit_build {
     uint32_t reserved2;
 };
 hit_build g_build;
-hit_build g_solo;                          // an outcome without a bracket of its own
+hit_build g_solo;                          // an outcome without its own bracket
 hit g_hit;
 kill g_kill;
 
-// The chain, read once a beat after the drain.
 struct chain_read {
     uint8_t known;
     uint8_t level;
     uint16_t shown;
 };
 chain_read g_chain;
-volatile uint32_t g_chain_word = 0;        // known << 24 | level << 16 | shown (chain_now; any thread reads)
-uint32_t g_chain_epoch = 0;                // the epoch whose verify rows were compared
+volatile uint32_t g_chain_word = 0;        // known << 24 | level << 16 | shown
+uint32_t g_chain_epoch = 0;
 uint8_t g_chain_rows = 0;                  // 1 = CH-V1 and CH-V2 hold their pinned bytes
 
 void bump(volatile uint64_t& c) { __atomic_add_fetch(&c, 1, __ATOMIC_RELAXED); }
@@ -171,7 +165,6 @@ void copy_text(char* dst, uint32_t cap, const char* src)
     }
 }
 
-// ---- names ------------------------------------------------------------------------------------------------------------
 bool name_of(uint32_t kind, uint32_t id, uint64_t pointer, char* out, uint32_t cap)
 {
     out[0] = '\0';
@@ -192,7 +185,7 @@ void action_name(uint16_t action, char* out, uint32_t cap)
     }
 }
 
-// A foe's name: the unit's name text, and the game's copy letter (1 = A) when it has one.
+// Copy letter: 1 = A.
 void foe_name(game_reader& r, uint64_t actor, char* out, uint32_t cap)
 {
     out[0] = '\0';
@@ -218,7 +211,7 @@ void foe_name(game_reader& r, uint64_t actor, char* out, uint32_t cap)
     }
 }
 
-// The actor a handle names right now (the manager entry at its index, still carrying the full handle), or 0.
+// The manager entry at the handle's index must still carry the full handle.
 uint64_t live_actor(game_reader& r, uint32_t handle)
 {
     if (handle == 0) {
@@ -239,7 +232,6 @@ uint64_t live_actor(game_reader& r, uint32_t handle)
     return actor;
 }
 
-// ---- record -> who ----------------------------------------------------------------------------------------------------
 resolved* cache_find(uint64_t record)
 {
     for (resolved& c : g_resolved) {
@@ -260,7 +252,7 @@ resolved* cache_put(uint64_t record)
     return c;
 }
 
-// The actor whose battle record this is: the units of this beat first, then one walk of the actor manager.
+// This beat's units first, then one walk of the actor manager.
 uint64_t actor_of_record(game_reader& r, uint64_t record)
 {
     for (uint32_t k = 0; k < g_beat_count; ++k) {
@@ -295,7 +287,7 @@ bool resolve(game_reader& r, uint64_t record, const hud_snapshot& snap, who* out
         return false;
     }
     if (resolved* stale = cache_find(record)) {
-        // A record slot can be reused by another unit within an epoch: the cached actor must still own it.
+        // A record slot can be reused within an epoch: the cached actor must still own it.
         uint8_t side_byte = 0;
         uint8_t member = 0;
         bool still = r.u8(record + f::REC_SIDE, &side_byte) && r.u8(record + f::REC_MEMBER, &member);
@@ -316,7 +308,7 @@ bool resolve(game_reader& r, uint64_t record, const hud_snapshot& snap, who* out
         out->seat = c->seat;
         out->member = c->member;
         copy_text(out->name, NAME, c->name);
-        // The seat may have changed hands since: re-read it from the snapshot.
+        // The seat may have changed hands since.
         for (uint32_t k = 0; k < snap.member_count && k < SNAP_MEMBERS; ++k) {
             if (snap.members[k].handle == out->handle && out->handle != 0) {
                 out->seat = snap.members[k].seat;
@@ -378,7 +370,7 @@ void note_extra(const who& w, uint64_t now)
     }
     for (uint32_t k = 0; k < g_beat_count; ++k) {
         if (g_beat_units[k].handle == w.handle) {
-            return;   // the snapshot carries it
+            return;
         }
     }
     extra* slot = nullptr;
@@ -418,7 +410,6 @@ uint64_t arg64(const event& e, uint32_t offset)
     return v;
 }
 
-// ---- the chain (a snapshot read behind its verify rows) ----------------------------------------------------------
 bool row_stock(game_reader& r, int32_t row)
 {
     if (row < 0) {
@@ -447,7 +438,7 @@ chain_read chain_sample(game_reader& r, uint32_t epoch)
         g_chain_rows = row_stock(r, reset) && row_stock(r, shown) ? 1 : 0;
         g_chain_epoch = epoch;
     }
-    uint64_t pair = 0;   // level (low dword) and count (high dword), stored together by the reset
+    uint64_t pair = 0;   // level low dword, count high dword, stored together by the reset
     uint32_t plus = 0;
     if (g_chain_rows == 0 || !r.u64(r.global(f::CHAIN_LEVEL), &pair) || !r.u32(r.global(f::CHAIN_SHOWN_PLUS), &plus)) {
         bump(detail::g_counters.chain_off);
@@ -466,7 +457,6 @@ chain_read chain_sample(game_reader& r, uint32_t epoch)
     return c;
 }
 
-// ---- WEAK: the action's element (the weapon's for Attack) against the target's affinities -------------------------
 bool weapon_element(game_reader& r, uint16_t weapon, uint8_t* out)
 {
     uint64_t resource = 0;
@@ -506,8 +496,7 @@ uint8_t weak_of(game_reader& r, const hook_payload& p)
                : 0;
 }
 
-// ---- the hit assembler -------------------------------------------------------------------------------------------
-// A unit named by handle: its live actor's record resolved like a feed record, else the handle alone, named "?".
+// Falls back to the bare handle, named "?".
 void who_by_handle(game_reader& r, uint32_t handle, const hud_snapshot& snap, who* out)
 {
     zero_bytes(out, sizeof(who));
@@ -528,7 +517,7 @@ void who_by_handle(game_reader& r, uint32_t handle, const hud_snapshot& snap, wh
     copy_text(out->name, NAME, "?");
 }
 
-// A unit the hook copied a record for: that record first (it was read at the hit), else by handle.
+// The record copied at the hit wins over a handle lookup.
 void who_of(game_reader& r, uint64_t record, uint32_t handle, const hud_snapshot& snap, who* out)
 {
     if (record != 0 && resolve(r, record, snap, out) && (out->handle == handle || out->handle == 0)) {
@@ -542,7 +531,7 @@ void finish_hit(game_reader& r, const hud_snapshot& snap, hit_build& b)
 {
     const bool outcome = b.has_outcome != 0;
     if (!outcome && b.numbers == 0) {
-        zero_bytes(&b, sizeof(b));   // a bracket with nothing to say (the reserve path leaves before the outcome)
+        zero_bytes(&b, sizeof(b));   // the reserve path leaves before the outcome
         return;
     }
     const hook_payload& src = outcome ? b.outcome : b.begin;
@@ -563,7 +552,7 @@ void finish_hit(game_reader& r, const hud_snapshot& snap, hit_build& b)
         g_hit.amounts[k] = b.amounts[k];
     }
     g_hit.total = b.total;
-    // Both are followed from now on, so the diffs that carry this hit's amount are seen.
+    // Followed from now on so the diffs carrying this hit's amount are seen.
     note_extra(g_hit.caster, b.time_ms);
     note_extra(g_hit.target, b.time_ms);
     if (model_hit(&g_model, g_hit) != 0) {
@@ -579,7 +568,7 @@ void hook_event(game_reader& r, const hud_snapshot& snap, const event& e)
     switch (e.msg) {
     case EV_HIT_BEGIN:
         if (g_build.serial != 0) {
-            finish_hit(r, snap, g_build);   // its exit was missed (or lost in the ring)
+            finish_hit(r, snap, g_build);   // exit missed or lost in the ring
         }
         zero_bytes(&g_build, sizeof(g_build));
         g_build.serial = p.serial;
@@ -592,7 +581,7 @@ void hook_event(game_reader& r, const hud_snapshot& snap, const event& e)
             g_build.has_outcome = 1;
             break;
         }
-        // No bracket of its own on the assembler's side (none open on that thread, or its entry was lost).
+        // No bracket on this thread, or its entry was lost.
         zero_bytes(&g_solo, sizeof(g_solo));
         g_solo.time_ms = e.time_ms;
         g_solo.outcome = p;
@@ -601,7 +590,7 @@ void hook_event(game_reader& r, const hud_snapshot& snap, const event& e)
         break;
     case EV_HIT_NUMBER: {
         const uint32_t target = g_build.has_outcome != 0 ? g_build.outcome.target : g_build.begin.target;
-        // Only HP numbers on this hit's target belong to it (the caster's own HP or MP change is another matter).
+        // Only HP numbers on this hit's target belong to it.
         if (g_build.serial != 0 && p.serial == g_build.serial && p.actor == target && target != 0 && p.kind == 0 &&
             (p.known & HK_ACTOR) != 0) {
             if (g_build.amount_count < AMOUNTS_SHOWN) {
@@ -638,11 +627,12 @@ void hook_event(game_reader& r, const hud_snapshot& snap, const event& e)
     }
 }
 
-void feed(game_reader& r, const hud_snapshot& snap, uint64_t now)
+// aged: first beat after a gap without a world; events older than LIFE_MS are dropped.
+void feed(game_reader& r, const hud_snapshot& snap, uint64_t now, bool aged)
 {
     uint32_t lost = 0;
     const uint32_t n = ring_drain(g_events, RING, &lost);
-    // After the drain: the chain update runs before the kill pop-up, so every kill drained is already counted.
+    // The chain update runs before the kill pop-up, so every drained kill is already counted.
     g_chain = chain_sample(r, snap.head.epoch);
     __atomic_store_n(&g_chain_word,
                      static_cast<uint32_t>(g_chain.known != 0 ? 1u : 0u) << 24 |
@@ -651,13 +641,17 @@ void feed(game_reader& r, const hud_snapshot& snap, uint64_t now)
     for (uint32_t k = 0; k < n; ++k) {
         const event& e = g_events[k];
         bump(detail::g_counters.drained);
+        if (aged && now > e.time_ms && now - e.time_ms > LIFE_MS) {
+            bump(detail::g_counters.aged);
+            continue;
+        }
         if (e.msg >= EV_HOOK_FIRST && (e.flags & EV_ARGS) != 0) {
             hook_event(r, snap, e);
             continue;
         }
         const int32_t action = arg32(e, f::ARG_ACTION);
         if ((e.flags & EV_ARGS) == 0 || e.msg >= f::MSG_TEMPLATES || action >= f::ACTION_BOUND) {
-            bump(detail::g_counters.filtered);   // the emitter's own first test (or nothing to read)
+            bump(detail::g_counters.filtered);   // the emitter's own first test
             continue;
         }
         zero_bytes(&g_msg, sizeof(g_msg));
@@ -677,7 +671,7 @@ void feed(game_reader& r, const hud_snapshot& snap, uint64_t now)
             copy_text(g_msg.action_name, ACTION_NAME, "Attack");
         }
         uint8_t why = target_info::NM_OK;
-        // The item templates name their item; id 0 is the Potion (0.1.64: `item > 0` left every Potion as "?").
+        // Item id 0 is the Potion.
         const bool names_item = (e.msg >= f::MSG_OBTAIN_FIRST && e.msg <= f::MSG_OBTAIN_LAST) ||
                                 (e.msg >= f::MSG_STOLE_FIRST && e.msg <= f::MSG_STOLE_LAST) ||
                                 e.msg == f::MSG_POACHED ||
@@ -685,8 +679,7 @@ void feed(game_reader& r, const hud_snapshot& snap, uint64_t now)
         if (g_msg.item >= (names_item ? 0 : 1) && g_msg.item <= 0xFFFF &&
             !target_info::item_name_now(static_cast<uint16_t>(g_msg.item), g_msg.item_name, ACTION_NAME, &why)) {
             g_msg.item_name[0] = '\0';
-            // 0.1.63: the model names gil-marked and key-item slots itself; a "?" that still escapes gets one
-            // hook.log line per (message, item) pair, so the next session's "sometimes" becomes exact ids.
+            // An escaped "?" gets one hook.log line per (message, item) pair.
             const uint32_t item = static_cast<uint32_t>(g_msg.item);
             if ((item & 0xF000u) != 0xE000u && item < 0x8000u) {
                 uint64_t key = (static_cast<uint64_t>(e.msg) << 32) | item;
@@ -721,11 +714,10 @@ void feed(game_reader& r, const hud_snapshot& snap, uint64_t now)
         }
     }
     if (g_build.serial != 0 && (now < g_build.time_ms || now - g_build.time_ms > BRACKET_MS)) {
-        finish_hit(r, snap, g_build);   // its exit never came
+        finish_hit(r, snap, g_build);
     }
 }
 
-// ---- units ------------------------------------------------------------------------------------------------------------
 void unit_actor_state(game_reader& r, uint64_t actor, unit_obs* o)
 {
     uint32_t target = 0;
@@ -742,7 +734,6 @@ uint32_t gather(game_reader& r, const hud_snapshot& snap, uint64_t now)
 {
     uint32_t n = 0;
     g_beat_count = 0;
-    // Party rows, then targets that are not party members.
     for (uint32_t k = 0; k < snap.member_count && k < SNAP_MEMBERS; ++k) {
         const hud_unit& u = snap.members[k];
         if ((u.flags & UNIT_PRESENT) == 0 || (u.flags & UNIT_ACTOR) == 0 || u.handle == 0) {
@@ -800,7 +791,6 @@ uint32_t gather(game_reader& r, const hud_snapshot& snap, uint64_t now)
         foe_name(r, actor, o.name, NAME);
         unit_actor_state(r, actor, &o);
     }
-    // Actors the feed named that the snapshot does not carry: read the same way, while they exist.
     for (extra& e : g_extras) {
         if (e.handle == 0) {
             continue;
@@ -843,7 +833,6 @@ uint32_t gather(game_reader& r, const hud_snapshot& snap, uint64_t now)
     return n;
 }
 
-// ---- settings and colours -----------------------------------------------------------------------------------------------
 void refresh_colours()
 {
     if (g_beat++ % SETTINGS_EVERY != 0) {
@@ -857,8 +846,7 @@ void refresh_colours()
     }
 }
 
-// Any seat's press of the expand control toggles the expanded view: the control seen held now and not held at the
-// previous beat (a press shorter than one beat can be missed; a held control toggles once).
+// A press shorter than one beat can be missed; a held control toggles once.
 void expand_control(const settings& s)
 {
     if (s.expand_control == 0 || s.expand_control > ILC_PAD_CONTROL_COUNT || !input::snapshot_read(&g_input)) {
@@ -895,6 +883,35 @@ void reset_state()
     g_beat_count = 0;
 }
 
+volatile int64_t g_force_location = -2;   // host tests: -2 the session's, -1 unknown, else the area id
+uint32_t g_world_location = 0;     // at the last beat with a world
+uint8_t g_world_location_known = 0;
+uint8_t g_holding = 0;             // kept through a gap without a world
+
+bool location_now(uint32_t* out)
+{
+    const int64_t forced = __atomic_load_n(&g_force_location, __ATOMIC_ACQUIRE);
+    if (forced != -2) {
+        *out = forced >= 0 ? static_cast<uint32_t>(forced) : 0u;
+        return forced >= 0;
+    }
+    session::session_record rec;
+    if (!session::read(&rec) || rec.location == session::facts::LOCATION_NONE) {
+        return false;
+    }
+    *out = rec.location;
+    return true;
+}
+
+void discard_ring()
+{
+    uint32_t lost = 0;
+    const uint32_t n = ring_drain(g_events, RING, &lost);
+    for (uint32_t k = 0; k < n; ++k) {
+        bump(detail::g_counters.discarded);
+    }
+}
+
 void stop_publishing()
 {
     if (g_published != 0) {
@@ -903,32 +920,50 @@ void stop_publishing()
     }
 }
 
-// The beat's work on a snapshot; false (nothing published) without a world.
+// False, nothing published, without a world.
 bool beat(const hud_snapshot& snap, uint64_t now, bool have_snapshot, view* out)
 {
     const settings s = current();
     if (s.enabled == 0) {
         uint32_t lost = 0;
-        ring_drain(g_events, RING, &lost);   // discard: nothing is shown
+        ring_drain(g_events, RING, &lost);
+        g_holding = 0;
         reset_state();
         g_epoch_model = 0;
         stop_publishing();
         return false;
     }
+    uint32_t location = 0;
+    const bool located = location_now(&location);
     if (!have_snapshot || (snap.head.flags & SNAP_WORLD) == 0 || snap.head.epoch == 0) {
-        uint32_t lost = 0;
-        ring_drain(g_events, RING, &lost);
+        // A short world loss (a chest's control lock reads as a cutscene) keeps the events unless the area changed.
+        const bool same_area = !located || g_world_location_known == 0 || location == g_world_location;
+        if (g_epoch_model != 0 && same_area) {
+            g_holding = 1;
+            bump(detail::g_counters.held);
+        } else {
+            discard_ring();
+            g_holding = 0;
+        }
         stop_publishing();
         return false;
     }
+    if (g_holding != 0 && located && g_world_location_known != 0 && location != g_world_location) {
+        discard_ring();
+        g_holding = 0;
+    }
+    const bool aged = g_holding != 0;
+    g_holding = 0;
+    g_world_location = location;
+    g_world_location_known = located ? 1 : 0;
     if (snap.head.epoch != g_epoch_model) {
         reset_state();
         g_epoch_model = snap.head.epoch;
     }
     refresh_colours();
     game_reader r(image_base());
-    const uint32_t n = gather(r, snap, now);   // before the feed: the beat's records resolve the feed's actors
-    feed(r, snap, now);
+    const uint32_t n = gather(r, snap, now);   // the beat's records resolve the feed's actors
+    feed(r, snap, now, aged);
     model_units(&g_model, now, g_obs, n, nullptr, nullptr);
     expand_control(s);
     const settings now_s = current();
@@ -958,9 +993,8 @@ bool beat(const hud_snapshot& snap, uint64_t now, bool have_snapshot, view* out)
     return true;
 }
 
-}  // namespace
+}
 
-// ---- settings ----------------------------------------------------------------------------------------------------------------
 settings defaults()
 {
     settings s = {};
@@ -989,7 +1023,6 @@ void configure(const settings& s)
     if (c.filter_seat < 1 || c.filter_seat > 4) {
         c.filter_seat = 1;
     }
-    // The line counts and the hold time: 0 (a caller that leaves them out) is the built-in default.
     if (c.expanded_lines == 0 || c.expanded_lines > EXPANDED_LINES) {
         c.expanded_lines = EXPANDED_LINES;
     } else if (c.expanded_lines < 5) {
@@ -1026,7 +1059,6 @@ void toggle_expanded()
     configure(s);
 }
 
-// ---- the module side -----------------------------------------------------------------------------------------------------
 bool attach(uintptr_t image_base_)
 {
     g_base = image_base_;
@@ -1037,8 +1069,7 @@ bool attach(uintptr_t image_base_)
         patch::set_site_armed(row, false);
     }
     __atomic_store_n(&detail::g_attached, ok ? 1u : 0u, __ATOMIC_RELEASE);
-    // The per-hit feed and the kill reward: each row acts only if the patch layer hooked it (an OPTIONAL row another
-    // mod rewrote, or one whose gate failed, stays stock); amounts also need both ends of the bracket.
+    // A row acts only if hooked (OPTIONAL rows another mod rewrote stay stock); amounts need both bracket ends.
     static const struct {
         uint8_t bit;
         patch::handler_fn handler;
@@ -1095,7 +1126,6 @@ status_view status()
     return s;
 }
 
-// ---- host tests ---------------------------------------------------------------------------------------------------------
 void test_reset()
 {
     detail::withdraw();
@@ -1105,9 +1135,13 @@ void test_reset()
     g_epoch_model = 0;
     g_generation = 0;
     g_base = 0;
-    g_beat = 1;   // the seat colours keep their defaults until a test asks
+    g_beat = 1;   // seat colours keep their defaults until a test asks
     g_started = 0;
     g_names_only = 0;
+    g_force_location = -2;
+    g_world_location = 0;
+    g_world_location_known = 0;
+    g_holding = 0;
     zero_bytes(g_last_held, sizeof(g_last_held));
     zero_bytes(const_cast<counters*>(&detail::g_counters), sizeof(counters));
     __atomic_store_n(&detail::g_attached, 0u, __ATOMIC_RELEASE);
@@ -1133,6 +1167,8 @@ bool test_step(const void* snapshot, uint64_t now_ms, view* out)
 
 void test_publish(const view& v) { detail::publish(v); }
 
+void test_force_location(int64_t location) { __atomic_store_n(&g_force_location, location, __ATOMIC_RELEASE); }
+
 model* test_model() { return &g_model; }
 
 bool test_resolve(uint64_t record, who* out)
@@ -1156,7 +1192,7 @@ bool chain_now(uint16_t* shown, uint8_t* level)
 bool test_chain(uint16_t* shown, uint8_t* level)
 {
     game_reader r(image_base());
-    g_chain_epoch = 0;   // compare the verify rows again
+    g_chain_epoch = 0;
     const chain_read c = chain_sample(r, 1);
     g_chain_epoch = 0;
     *shown = c.shown;
@@ -1164,4 +1200,4 @@ bool test_chain(uint16_t* shown, uint8_t* level)
     return c.known != 0;
 }
 
-}  // namespace ilc::hud::battle_log
+}

@@ -1,6 +1,4 @@
--- Candidate for Forge's supported config/functions/66.lua path: the Hunter
--- "Pursuit" pilot. It loads the installed original Forge66 rather than
--- redistributing it, and registers no save-data writer.
+-- Forge 66 Hunter "Pursuit" pilot: loads the installed original Forge66 rather than redistributing it.
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/66.lua', 't', _ENV))()
 local Pursuit = assert(loadfile('scripts/IvaliceLegacy/clan_pursuit.lua', 't', _ENV))()
 
@@ -24,8 +22,7 @@ local function legacyMode()
     and expected(0xD12200, '%sLEGCY_%03d\0', true)
 end
 
--- Active only after a strict LEGCY_ddd load in Legacy mode; any native load
--- or new game closes it first (same gate as the Clan diagnostic).
+-- Active only after a strict LEGCY_ddd load in Legacy mode; any native load or new game closes it first.
 local campaign = nil
 local reported = 0
 local REPORT_LIMIT = 32

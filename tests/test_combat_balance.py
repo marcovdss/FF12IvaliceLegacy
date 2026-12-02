@@ -1,9 +1,3 @@
-"""Greatsword cleave before native recoil, Proficiency and leech.
-
-0.2.0 halved every hit of the swing. 0.3.0 (Marco, 2026-11-16): the aimed target takes the full hit and every foe the
-sweep reaches takes half of that hit's total. The hit order of the aimed and swept foes is unknown until the game logs
-it, so the module is tested in BOTH orders, and with an unreadable aim (the old halving).
-"""
 import unittest
 from pathlib import Path
 
@@ -17,7 +11,6 @@ PATH = ROOT / 'package/x64/scripts/IvaliceLegacy/combat_balance.lua'
 
 
 def is_new():
-    """The repository module is 0.3.0 or later; an installed (older) copy keeps the halving."""
     return "version = '0.3.0'" in PATH.read_text()
 
 
@@ -44,7 +37,7 @@ class CombatBalanceTests(unittest.TestCase):
         ''')
 
     def test_greatsword_hit_without_a_readable_aim_keeps_the_old_halving(self):
-        # no initialTargetPointer on the formula: the 0.2.0 rule (half of every hit) is the safe fallback
+        # no initialTargetPointer on the formula: half of every hit is the safe fallback
         f = self.lua.globals().run(150, 0, 1, 0x1000, 101, False, 0)
         self.assertEqual(f.target.removedHp, 50)
         self.assertEqual(f.seenNative, 50)
@@ -66,7 +59,6 @@ class CombatBalanceTests(unittest.TestCase):
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 @unittest.skipUnless(is_new(), 'combat_balance 0.3.0 rules (the installed copy still halves every hit)')
 class SweepRuleTests(unittest.TestCase):
-    """Marco's rule: the aimed foe takes the full hit; every swept foe takes half of the aimed hit's total."""
 
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)

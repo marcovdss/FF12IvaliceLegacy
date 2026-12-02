@@ -1,26 +1,3 @@
-"""Host tests for the co-op switches (native/coop/src/control): kill switch, seat drop-in/out, P1 lock, ordered
-disarm. No game run, nothing deployed.
-
-The module runs on the co-op thread before the session step; these tests drive it the same way (one control step,
-then one session step per beat) against the session core on synthetic game memory, with a scripted keyboard:
-
-* the kill switch needs a press edge whose previous sample was also in the foreground (no edge from a key held at
-  start or across an alt-tab); the bridge's KILL command does the same;
-* off is an ordered disarm: the same beat the session goes off (no guest steers, both characters are asked to follow
-  the leader) and isolation releases; the mask drops INPUT_ISOLATION first, then everything, only once isolation's
-  release has settled or 250 ms have passed; on again restores the session and hands the settings' mask to the next
-  safe point;
-* a settings record (a Mod Menu subsystem switch) that turns INPUT_ISOLATION off keeps it until the same release has
-  run;
-* a guest's TOGGLE_CONTROL press edge (its pad, or its F6/F7 key, which the input service's action layer reads for
-  it; here the edge is written into the edge history) drops it out on the same beat (its character is asked to follow,
-  and the movement subsystem turns that into an OP_FOLLOW job request) and back in, where it claims its character
-  by the session's rules (its preference; AUTO = the first free regular; never P1's);
-* P1 is never a toggle target and never loses its seat or character through a toggle, the kill switch or a command;
-* while the Mod Menu captures a new co-op on/off key (the input service's seat-0 capture, or the bridge's notice
-  that one was queued), neither the kill-switch keys nor the guest toggle keys act, a key held across the capture's
-  end never fires, and the hold is capped so a capture that never reports an end cannot leave the kill switch dead.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -118,7 +95,6 @@ class ControlCase(SessionCase):
         self.d.ILCT_CtlStep(self.now)
 
     def edge(self, pressed_seats=()):
-        """One input tick in the edge history: TOGGLE_CONTROL pressed (and held) for the given seats (1-based)."""
         self.seq += 1
         masks = (u32 * 28)()
         for seat in pressed_seats:
@@ -127,8 +103,6 @@ class ControlCase(SessionCase):
         self.d.ILCT_EdgeRecord(self.seq, masks)
 
     def press(self, vk):
-        """A key press for one beat. The drop-in/out keys (F6 = P2, F7 = P3, F9 = a P1 binding) reach the switches
-        only as that seat's action edge (the action layer reads them), so they are written into the edge history."""
         seat = TOGGLE_SEATS.get(vk)
         if seat is not None:
             self.edge((seat,))
@@ -151,7 +125,6 @@ class ControlCase(SessionCase):
         return list(out[:n])
 
     def compose_release(self):
-        """What isolation's publish does each beat (the session epoch exists): builds the release record."""
         r = IsoRecord()
         self.d.ILCT_IsoCompose(1, 1, None, ctypes.byref(r))
         return r
@@ -195,8 +168,6 @@ class KillSwitchTest(ControlCase):
         self.assertEqual(self.d.ILCT_IsoReleaseSettled(), 0, 'release ended with the disarm')
 
     def test_off_waits_for_the_wait_engine_to_give_its_pause_back(self):
-        # The Wait engine releases a held pause at its next UI tick once co-op is off; the ordered disarm applies the
-        # empty mask only after that (or after the cap), so the engine's release still runs with its bit set.
         self.d.ILCT_WaitSetOwned.argtypes = [ctypes.c_int32]
         self.d.ILCT_WaitSetOwned(1)
         try:
@@ -332,8 +303,6 @@ class KillSwitchTest(ControlCase):
 
 class Revision3Test(ControlCase):
     def test_a_cancelled_isolation_drop_ends_the_release(self):
-        """Two records with one control step between them: the first drops INPUT_ISOLATION (the release starts),
-        the second wants it back. Isolation must leave its release instead of publishing release-only records."""
         self.assertEqual(self.d.ILCT_CtlMaskForSafePoint(ALL & ~ISOLATION), ALL)
         self.ctl_only()
         self.assertEqual(self.compose_release().flags, 0x20, 'the drop started its release')
@@ -413,9 +382,6 @@ class Revision3Test(ControlCase):
                 self.assertEqual(status >= 0, ok, status)
 
     def test_mouse_button_key_codes_are_never_armed_even_past_the_validator(self):
-        """No mouse button as a key, for the kill switch and the toggles alike, below the validator: a record handed straight to configure with the mouse buttons'
-        virtual-key codes as KEY bindings (kill switch slots 1-3, P2's toggle) arms none of them. Controls: F7 (P3's
-        toggle) and F8 (kill switch slot 0) in the same record still work."""
         self.field()
         self.start()
         record = bytearray(settings(p2_toggle=0x01))
@@ -440,8 +406,6 @@ class Revision3Test(ControlCase):
 
 
 class OnOffKeyCaptureTest(ControlCase):
-    """The co-op on/off key's capture (input service seat 0) holds the switches' keys. The capture word is the input
-    service's (bit 0 running, the rest a serial moving at every start and end); here it is set directly."""
     RUNNING, ENDED = (1 << 1) | 1, 2 << 1
 
     def tap(self, vk, dt=20):
@@ -451,8 +415,6 @@ class OnOffKeyCaptureTest(ControlCase):
         self.ctl_only(dt)
 
     def test_the_kill_key_does_nothing_while_the_key_is_captured(self):
-        # The guests' drop-in/out keys are not read here any more: the action layer reads them as released during a
-        # keyboard capture (test_coop_input_actions.py). The switches hold only the host-only kill-switch key.
         self.ctl_only()
         self.d.ILCT_CtlCaptureWord(self.RUNNING)
         self.ctl_only()
@@ -485,8 +447,6 @@ class OnOffKeyCaptureTest(ControlCase):
         self.assertEqual(self.d.ILCT_CtlState(), RELEASING, 'control: its next press works')
 
     def test_the_end_seen_on_the_beat_of_the_press_still_holds(self):
-        # The input thread captured F8 and ended between two beats: the beat that first sees F8 down also sees the
-        # serial move (bit 0 already clear). That beat only records the key.
         self.ctl_only()
         self.d.ILCT_CtlCaptureWord(self.RUNNING)
         self.ctl_only()
@@ -517,8 +477,6 @@ class OnOffKeyCaptureTest(ControlCase):
         self.ctl_only()
         self.tap(VK_F8)
         self.assertEqual(self.d.ILCT_CtlState(), RELEASING, 'the notice alone holds at most 250 ms')
-        # The keyboard seat's own capture (P2 owns the keyboard in the native defaults the bridge holds) reads the
-        # whole keyboard too: the same notice. Falsifier: P3's capture (pad only) gives none.
         for seat, generation, held in ((2, 12, True), (3, 13, False)):
             with self.subTest(capture_seat=seat):
                 self.d.ILCT_CtlReset()
@@ -627,8 +585,6 @@ class SeatToggleTest(ControlCase):
         self.assertEqual((self.d.ILCT_CtlParked(), self.stats()['toggles_ignored']), (0, 1))
 
     def test_the_switches_read_no_toggle_key_from_the_keyboard(self):
-        """Whoever owns the keyboard, a drop-in/out key reaches the switches only as an action edge: the keyboard
-        read here is the kill switch's alone (one key, F8). Control: the same toggle as an edge works."""
         for kbm in (1, 2, 0):
             with self.subTest(kbm=kbm):
                 self.d.ILCT_CtlConfigure(settings(kbm=kbm))

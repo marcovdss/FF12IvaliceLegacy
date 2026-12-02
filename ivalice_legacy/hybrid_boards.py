@@ -1,8 +1,4 @@
-"""Build the Hybrid Boards package: every job pair fuses into one named board (all 66 pairs).
-
-Reuses the reviewed pilot hook plan, thunks and package writer; this module only widens the content from one pair
-(Paladin) to the 66 recipes in patches/hybrid_boards.json and names in patches/hybrid_names.json.
-"""
+"""Build the Hybrid Boards package: every job pair fuses into one named board (all 66 pairs)."""
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 import argparse

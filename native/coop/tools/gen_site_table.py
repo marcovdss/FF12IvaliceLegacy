@@ -5,16 +5,12 @@ Inputs (never written):
   --game PATH         the game folder; the exe is x64/FFXII_TZA.exe (env IVALICE_LEGACY_GAME)
   tools/sites_legacy.json  Legacy-only sites, appended after the table's rows (checked the same way)
 
-The generator uses the JSON's `rva` column (the specs' "RVAs" are VAs; RVA = VA - 0x120000), checks every
-expected byte string against the exe on disk, and scans the exe for references into the middle of each displaced
-range (branch targets from decoded code, rel32/rel8 branch candidates, and 32/64-bit values in every section that
-equal an interior RVA or VA). A site with such a reference gets the INTERIOR flag, and the patch layer refuses
-it. For a PATCH site the scanned range is at least the 5 bytes MinHook overwrites.
+Uses the JSON's `rva` column (RVA = VA - 0x120000), checks every expected byte string against the exe, and scans for
+references into each displaced range (decoded branches, rel32/rel8 candidates, 32/64-bit values in every section).
+Such a site gets the INTERIOR flag and the patch layer refuses it. PATCH ranges cover at least MinHook's 5 bytes.
 
-Hook window (generator version 2): for every PATCH site, `hook_len` is the length of the whole instructions that
-overlap MinHook's 5-byte jump (what MinHook relocates into its trampoline), decoded with capstone from the exe.
-When it is longer than the site's recorded length, the extra bytes are emitted as `hook_tail` and the patch layer checks them
-too, so every byte MinHook reads or writes is pinned. Other policies get hook_len 0 and an empty tail.
+Hook window: for PATCH sites `hook_len` covers the whole instructions overlapping MinHook's 5-byte jump (capstone);
+bytes past the recorded length are emitted as `hook_tail` and checked too. Other policies get hook_len 0.
 
   python gen_site_table.py            rewrite src/patch/sites.inc
   python gen_site_table.py --check    exit 1 if the committed file differs from a fresh generation (drift)
@@ -44,16 +40,15 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 COOP = HERE.parent
 OUTPUT = COOP / 'src' / 'patch' / 'sites.inc'
-# Legacy-only sites (not in the reverse-engineered table), appended after its rows so row numbers never move.
+# Legacy-only sites, appended after the table's rows so row numbers never move.
 LEGACY_SITES = HERE / 'sites_legacy.json'
 GENERATOR_VERSION = 2
-# MinHook writes a 5-byte jmp rel32 at the site and relocates every instruction that overlaps those 5 bytes.
+# MinHook writes a 5-byte jmp rel32 and relocates every instruction overlapping it.
 HOOK_JUMP = 5
 
 EXPECT_BASE, EXPECT_TIMESTAMP, EXPECT_SIZE = 0x120000, 0x5DCA7FD7, 0x2F76000
 
-# Subsystem per site group: the bit names of ILC_SUBSYSTEMS in include/ilc/bridge_abi.h. CORE = no bit (always
-# armed while installed); NONE = never written.
+# Bit names of ILC_SUBSYSTEMS. CORE = no bit (armed while installed); NONE = never written.
 GROUP_SUBSYSTEM = {
     'input-isolation': 'INPUT_ISOLATION',
     'movement': 'MOVEMENT', 'berserk': 'MOVEMENT', 'interaction': 'MOVEMENT',
@@ -64,17 +59,12 @@ GROUP_SUBSYSTEM = {
     'combat-log': 'RENDER', 'treasure-log': 'RENDER', 'hud-colour': 'RENDER', 'damage-number': 'RENDER',
     'targeting': 'TARGETS_CARDS', 'cards': 'TARGETS_CARDS',
     'game-thread': 'CORE',
-    # Keep running in background is the player's own setting, not a co-op feature: it must act with no guest seated,
-    # with the co-op switch off and while the module is dry-armed, so it has no subsystem bit (its rows act only on
-    # that setting).
+    # Keep running in background is the player's setting: it acts with no guest, co-op off and while dry-armed.
     'focus': 'CORE',
-    # The HUD frame hook (H0) and the native draw functions the co-op canvas calls: the render subsystem.
     'hud': 'RENDER',
-    # The overlay frame hook (OV-01) and what it relies on: the render subsystem (the D3D11 overlay).
     'overlay': 'RENDER',
     'retired': 'NONE',
 }
-# Sites whose subsystem a design decision changes, with the reason.
 SUBSYSTEM_BY_DECISION = {
     'IN-06': ('CORE', 'the pad focus gate gives player 1 a neutral XInput state while the window is unfocused and '
                       'the game keeps running (the background setting); it must act wherever that setting does'),
@@ -85,7 +75,6 @@ SUBSYSTEM_BY_DECISION = {
 }
 KIND = {'detour': 'DETOUR', 'call-redirect': 'CALL', 'imm-patch': 'IMM', 'byte-patch': 'BYTES',
         'verify-only': 'VERIFY', 'discovery-only': 'VERIFY', 'retired-must-be-stock': 'VERIFY'}
-# Port sites dropped by design decisions, with the reason.
 DROPPED_BY_DECISION = {
     'IN-04': 'player 1 input is written into the device fields at the finalize sites instead',
     'IN-09': 'player 1 input is written into the device fields at the finalize sites instead',
@@ -99,8 +88,7 @@ DROPPED_BY_DECISION = {
              'focus event cannot beat the windowed poll and in exclusive fullscreen it suppresses the game own '
              'lose-focus transition',
 }
-# Sites the reverse-engineered table does not mark as port that a later design decision ports, with the reason
-# (their enable state in the reference runtime was settled statically; they were live there).
+# Ported although the table does not mark them port; they were live in the reference runtime.
 PORTED_BY_DECISION = {
     'IX-17': 'guest NPC talk: the exact-NPC scan runs inside the consumer window with this guard armed per call',
     'IX-18': 'guest NPC talk: the exact-NPC scan runs inside the consumer window with this guard armed per call',
@@ -112,31 +100,55 @@ PORTED_BY_DECISION = {
     'TL-02': 'chests without a pause: the treasure record is written with pending 0 and the begin call (the open '
              'animation on the controlled actor) skipped',
 }
-GATES = {'IN-06a': 'IN-06',           # a mismatch here (another mod rewrote the approach) skips the gated site
+GATES = {'IN-06a': 'IN-06',           # a mismatch skips the gated site
          'FP-V1': 'FP-01',
-         # the HUD frame hook needs its callee and every native draw function the canvas calls to be stock
+         # HD-01 needs its callee and every native draw function the canvas calls stock
          **{f'HD-V{k}': 'HD-01' for k in range(1, 9)}, 'HD-V12': 'HD-01',
-         # the party row HP colour rows need the HP digits function, its call's arguments and the digit setter stock
+         # the HP colour rows need the HP digits function, its call's arguments and the digit setter stock
          'HD-V9': 'HD-02', 'HD-V11': 'HD-02', 'HD-V10': 'HD-03',
-         # the battle log's per-hit feed and kill reward need the code around each copy point stock
+         # the per-hit feed and kill reward need the code around each copy point stock
          'HR-V1': 'HR-02', 'HR-V2': 'HR-02', 'HR-V3': 'HR-01', 'HR-V6': 'HR-01', 'HR-V4': 'HR-03',
          'HR-V5': 'HR-05',
          'KR-V1': 'KR-01',
-         # the overlay frame hook needs the present wrapper, its Present call and the renderer's device fields stock
-         'OV-V1': 'OV-01', 'OV-V2': 'OV-01', 'OV-V3': 'OV-01'}
-# Read-only discovery: a mismatch is information. CH-V1/CH-V2 gate a read, not a patch: the battle log compares
-# them itself and reads the chain globals only while they are stock. TI-V1..TI-V9 gate the native Target Info
-# give-back (data writes into the TARGET INFO owner): the Target Info compares them itself and gives the native
-# window back only while every one is stock; a mismatch leaves TI-01 and everything else as they are.
-# HH-V1..HH-V7 gate the overlay's vanilla HUD hides (window draw bit writes: party list, help line, Target Info, the
-# second log window) and PH-V1..PH-V4 its party-HUD reads (MP max, the action gauge): each module compares them itself.
+         # the present wrapper, its Present call and the renderer's device fields
+         'OV-V1': 'OV-01', 'OV-V2': 'OV-01', 'OV-V3': 'OV-01',
+         # the gallery block, viewer reads, chr gates and every function the copies, draw, release and close use
+         'LM-V1': 'LM-12', 'LM-V2': 'LM-12', 'LM-V3': 'LM-12', 'LM-V9': 'LM-12', 'LM-V10': 'LM-12', 'LM-V11': 'LM-12',
+         'RI-V1': 'RI-01', 'RI-V2': 'RI-01', 'RI-V3': 'RI-01', 'RI-V4': 'RI-01', 'RI-V5': 'RI-01', 'RI-V6': 'RI-01',
+         'RI-V7': 'RI-01', 'RI-V8': 'RI-02', 'RI-V9': 'RI-02', 'RI-V10': 'RI-02', 'RI-V11': 'RI-02',
+         'RI-V12': 'RI-02', 'RI-V13': 'RI-03', 'RI-V14': 'LM-12', 'RI-V15': 'LM-12', 'RI-V16': 'LM-12',
+         'RI-V17': 'LM-12', 'RI-V18': 'LM-12', 'RI-V19': 'LM-12', 'RI-V20': 'LM-12', 'RI-V21': 'LM-12',
+         'RI-V22': 'LM-12', 'RI-V23': 'LM-12', 'RI-V24': 'LM-12', 'RI-V25': 'LM-12', 'RI-V26': 'LM-12',
+         'RI-V27': 'LM-12', 'RI-V28': 'LM-12', 'RI-V29': 'LM-12', 'RI-V30': 'LM-12', 'RI-V31': 'LM-12',
+         # the dispatcher, the list's and panel's messages, every function the driver calls; the hand: the cursor pass and the
+         # holder store
+         **{f'IG-V{k}': 'IN-G' for k in range(1, 13)}, 'HN-V1': 'HN-1', 'HN-V2': 'HN-1',
+         # every circle function the tick calls and the draw block at the hook
+         **{f'MC-V{k}': 'MC-08' for k in range(1, 18)}}
+# A mismatch is information. CH-V1/CH-V2: the battle log reads the chain globals only while they are stock.
+# TI-V1..TI-V9: the native Target Info is given back only while all are stock. HH-V1..HH-V8 gate DN-01 and PH-V1..PH-V4
+# its party-HUD reads (MP max, action gauge); each module compares them itself.
 VERIFY_INFO = {'CD-01', 'CD-02', 'CH-V1', 'CH-V2', *{f'TI-V{k}' for k in range(1, 10)},
-               *{f'HH-V{k}' for k in range(1, 8)}, *{f'PH-V{k}' for k in range(1, 5)}}
-# PATCH rows another mod may legitimately rewrite: a mismatch skips the row (as a failed gate would) instead of
-# refusing the install. With the reason.
+               *{f'HH-V{k}' for k in range(1, 9)}, *{f'PH-V{k}' for k in range(1, 5)},
+               # a mismatch keeps the backdrop black
+               'BD-01', 'BD-02', 'BD-03', 'BD-04', 'BD-06', 'BD-08', 'BD-09', 'BD-V1', 'BD-V2', 'BD-V4',
+               'BD-V5', 'BD-V7',
+               # a mismatch only skips the enqueue
+               'AA-01@', 'AA-01', 'AA-V1', 'AA-V1b', 'AA-V2', 'AA-V2b', 'AA-V5', 'AA-V6', 'AA-V7',
+               'AA-V7b',
+               # a mismatch only turns the KO hold off
+               'KH-01', 'KH-02', 'KH-03', 'KH-05', 'KH-06', 'KH-07', 'KH-09', 'KH-10', 'KH-12', 'KH-13',
+               'KH-14', 'KH-15', 'KH-16', 'KH-17', 'KH-18', 'KH-19', 'KH-20', 'KH-21', 'KH-22',
+               'KH-23', 'KH-24', 'KH-25', 'KH-26',
+               # a mismatch only turns the camera clamp off
+               'SC-01', 'SC-02', 'SC-03', 'SC-04', 'SC-05', 'SC-06', 'SC-07'}
+# PATCH rows another mod may legitimately rewrite: a mismatch skips the row instead of refusing the install.
 OPTIONAL_BY_DECISION = {
     'OV-01': 'another mod may own the present call: the overlay is then skipped (nothing is drawn and the co-op menus '
              'stay idle without a presenter) instead of refusing every co-op hook',
+    'DN-01': 'another mod may own the window draw at this point: the row is then skipped and the vanilla windows the '
+             'overlay replaces keep drawing (the diorama and the vanilla HUD hide stay off) instead of refusing every '
+             'co-op hook',
     'HD-01': "Vision's No Combat Log NOPs this call: the frame hook is then skipped (nothing is drawn and the co-op "
              'menus stay idle without a presenter) instead of refusing every co-op hook',
     'HD-02': 'the low-HP glow is cosmetic: if another mod rewrote the HP digits call, the native colour stays and '
@@ -168,8 +180,24 @@ OPTIONAL_BY_DECISION = {
              'then not armed either) instead of refusing every co-op hook',
     'TL-02': 'chests to the log: if another mod rewrote the treasure begin call, chests stay stock (TL-01 is then not '
              'armed either) instead of refusing every co-op hook',
+    'LM-12': "the main menu's live models are cosmetic: if another mod rewrote the gallery query call, the menu keeps "
+             'its frozen backdrop and nothing else is refused',
+    'RI-01': "the main menu's party stage is cosmetic: if another mod rewrote the refraction copy call in the 3D "
+             'callback, the menu keeps its stock backdrop and nothing else is refused',
+    'RI-02': "the main menu's party stage is cosmetic: if another mod rewrote the menu-chr tick call, the stage is off "
+             'and nothing else is refused',
+    'RI-03': "the main menu's party stage is cosmetic: if another mod rewrote the close test call, the stage is off "
+             'and nothing else is refused',
+    'IN-G': 'if another mod rewrote the input dispatcher call, the vanilla main menu keeps its input and nothing else '
+            'is refused',
+    'IN-G2': 'if another mod rewrote the unpaused input dispatcher call, the vanilla main menu keeps its input and '
+             'nothing else is refused',
+    'HN-1': 'the hand is cosmetic: if another mod rewrote the cursor draw call, the hand stays and nothing else is '
+            'refused',
+    'MC-08': 'per-seat target circles are cosmetic: if another mod rewrote the draw call or a circle function, the '
+             'single target circle stays and nothing else is refused',
 }
-# Interior references reviewed and found harmless, with the reason. Empty: nothing has been waived.
+# Reviewed as harmless, with the reason.
 INTERIOR_WAIVED: dict[str, str] = {}
 
 FLAG_INTERIOR = 0x01
@@ -314,7 +342,7 @@ def interior_references(image: Image, sites: list[dict]) -> dict[str, list[str]]
     for offset, tgt in candidates:
         at = text_rva + offset
         if at in interior and at not in own_boundaries:
-            continue  # bytes inside a displaced instruction: not an instruction start
+            continue  # bytes inside a displaced instruction
         fn = function_of(at)
         if fn is None:
             found[interior[tgt]].add(f'possible branch at rva {at:#x} (outside .pdata) -> {tgt:#x}')
@@ -328,9 +356,8 @@ def interior_references(image: Image, sites: list[dict]) -> dict[str, list[str]]
     cs_detail.detail = True
 
     def operand_field(rva: int) -> bool:
-        """True if rva lies inside an instruction found by decoding the containing .pdata function linearly, and
-        is either the first byte of its rel32/disp32 field or not 4-byte aligned (MSVC jump tables are aligned
-        arrays of RVAs). Such values are operand bytes, not a table entry."""
+        """True if rva is inside a linearly decoded instruction and starts its rel32/disp32 field or is unaligned
+        (MSVC jump tables are aligned): operand bytes, not a table entry."""
         fn = function_of(rva)
         if fn is None:
             return False

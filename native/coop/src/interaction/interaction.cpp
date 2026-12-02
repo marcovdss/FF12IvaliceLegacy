@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the co-op-thread half of guest interactions (see interaction.h).
 #include "interaction/interaction.h"
 
 #include <string.h>
@@ -21,7 +20,7 @@ patch::record_slot<ix_record> g_slot;
 patch::record_slot<ix_private> g_private[SLOTS];
 counters g_counters;
 request g_request;
-}  // namespace detail
+}
 
 namespace hooks_detail {
 void reset_game_thread_state();
@@ -30,7 +29,7 @@ void set_pass(uint32_t active, uint32_t slot, uint64_t entry);
 void set_guard(uint32_t active);
 void read_state(uint32_t* pass_active, uint32_t* pass_slot, uint64_t* pass_entry, uint32_t* guard, int32_t* result,
                 uint32_t* policy);
-}  // namespace hooks_detail
+}
 
 namespace {
 
@@ -44,14 +43,13 @@ void bump(volatile uint64_t& counter, uint64_t n = 1)
     __atomic_add_fetch(&counter, n, __ATOMIC_RELAXED);
 }
 
-// Co-op thread only.
 struct core {
     bool started;
     uintptr_t image_base;
     edges::edge_cursor cursor;
     uint32_t input_epoch;
     hold_state hold;
-    uint8_t hold_source;      // the owner's pad source when the hold began (ilc_frame_source)
+    uint8_t hold_source;      // the holding seat's pad source when the hold began
     uint8_t reserved[3];
     uint32_t ticket;
     uint32_t last_end;
@@ -59,7 +57,7 @@ struct core {
     uint64_t tick_seen_ms[SLOTS];
 };
 core g = {};
-volatile uint32_t g_driver = 0;      // seat driving the native menus (0 = P1)
+volatile uint32_t g_driver = 0;      // 0 = P1
 volatile uint64_t g_hold_word = 0;   // (epoch << 32) | seats
 uint32_t (*volatile g_test_presses)(uint32_t epoch) = nullptr;
 uintptr_t g_test_image_base = 0;
@@ -69,8 +67,7 @@ uintptr_t image_base()
     return g_test_image_base != 0 ? g_test_image_base : g.image_base;
 }
 
-// The game's handle resolver, read through the fault-safe reader (the same checks as the engine's: registry in
-// range and enabled, index below its limit and its table count, generation equal).
+// Same checks as the engine: registry in range and enabled, index below its limit and table count, generation equal.
 uintptr_t resolve(session::game_reader& r, uint32_t handle)
 {
     const uint32_t reg = (handle >> facts::HANDLE_REGISTRY_SHIFT) & 0x0F;
@@ -107,7 +104,7 @@ bool is_treasure(session::game_reader& r, uint32_t handle)
            static_cast<int16_t>(key) == facts::TREASURE_NAME_KEY;
 }
 
-// A mimic that sleeps as a chest: an actor (registry 0) of the mimic unit type whose extended block says asleep.
+// Registry 0 actor of the mimic unit type whose extended block says asleep.
 bool sleeping_mimic(session::game_reader& r, uint32_t handle)
 {
     if (((handle >> facts::HANDLE_REGISTRY_SHIFT) & 0x0F) != 0) {
@@ -130,7 +127,7 @@ bool guest_free(session::game_reader& r, uint64_t actor)
 {
     uint64_t flags = 0;
     uint32_t state = 0;
-    uint16_t action = 0;  // a u16: the bytes after it are not part of the action
+    uint16_t action = 0;  // u16: the bytes after it are not part of the action
     return actor != 0 && r.u64(actor + facts::ACTOR_FLAGS, &flags) && r.u32(actor + facts::ACTOR_STATE, &state) &&
            r.u16(actor + facts::ACTOR_ACTION, &action) && press_allowed(flags, state, action);
 }
@@ -143,7 +140,6 @@ void count_result(int32_t result)
     }
 }
 
-// ---- the record ----------------------------------------------------------------------------------------------------
 ix_record compose(session::game_reader& r, const session_record& s)
 {
     ix_record rec;
@@ -156,8 +152,7 @@ ix_record compose(session::game_reader& r, const session_record& s)
         (gates & session::GATE_PARTY_DOWN) == 0) {
         f |= IXF_GATEWAYS | IXF_LOOT;
     }
-    // Settings guest_interactions 0: the guests' own scans do not run (no private passes, no prompt of theirs) and
-    // their CONFIRM arms no request (step); gateways and walk-over loot keep working.
+    // Off: no guest scans or requests; gateways and walk-over loot keep working.
     if ((gates & session::GATE_INTERACTION) != 0 && options::guest_interactions()) {
         f |= IXF_ROUTING;
     }
@@ -171,7 +166,7 @@ ix_record compose(session::game_reader& r, const session_record& s)
         const uintptr_t entry = resolve(r, e.handle);
         uintptr_t actor = 0;
         if (entry == 0 || !r.ptr(entry + facts::E_ACTOR, &actor) || actor != e.actor) {
-            continue;  // the handle no longer names the session's actor: no entry this beat
+            continue;  // the handle no longer names the session's actor
         }
         uintptr_t host = 0;
         uintptr_t skeleton = 0;
@@ -190,13 +185,10 @@ ix_record compose(session::game_reader& r, const session_record& s)
     return rec;
 }
 
-// ---- presses ---------------------------------------------------------------------------------------------------------
-// Bit s: seat s pressed CONFIRM since the last beat. The cursor always moves, so a press made while a request or
-// a hold was running is never replayed later; a press from a load or another epoch does nothing.
-volatile uint64_t g_menu_seats = 0;  // epoch << 32 | seats: the co-op menus' CONFIRM owners (set_menu_seats)
-volatile uint64_t g_menu_opens = 0;  // epoch << 32 | seats: CONFIRM presses that found nothing (take_menu_opens)
+// The cursor always moves, so a press made during a request or hold is never replayed.
+volatile uint64_t g_menu_seats = 0;  // epoch << 32 | seats whose CONFIRM the co-op menus take
+volatile uint64_t g_menu_opens = 0;  // epoch << 32 | seats whose CONFIRM found nothing
 
-// The guest's CONFIRM found nothing to use: its battle menu opens instead (interaction.h, take_menu_opens).
 void open_menu_instead(uint32_t epoch, uint32_t seats)
 {
     if (seats == 0 || epoch == 0) {
@@ -229,10 +221,9 @@ uint32_t read_presses(uint32_t epoch)
             pressed |= 1u << seat;
         }
     }
-    return pressed & ~menu_owned(epoch);  // a CONFIRM that an open co-op menu took is not an interaction
+    return pressed & ~menu_owned(epoch);  // a CONFIRM an open co-op menu took is not an interaction
 }
 
-// ---- requests --------------------------------------------------------------------------------------------------------
 bool request_in_flight()
 {
     const uint32_t st = __atomic_load_n(&detail::g_request.state, __ATOMIC_ACQUIRE);
@@ -248,7 +239,7 @@ void cancel_request()
     }
 }
 
-// The guest's own scan found an object (fresh, for this character): its handle and published state.
+// Fresh, for this character: its handle and published state.
 bool private_object(uint32_t slot, uint32_t handle, uint64_t now, uint32_t* object_handle, uint32_t* state)
 {
     ix_private p;
@@ -291,7 +282,7 @@ void arm_request(session::game_reader& r, const session_record& s, uint32_t seat
     if (private_object(seat - 1, e.handle, now, &object, &published)) {
         state = object_state(published, sleeping_mimic(r, object));
         if (state == 0) {
-            count_result(WR_NO_TARGET);  // an object the game does not offer for use yet
+            count_result(WR_NO_TARGET);  // the game does not offer it for use yet
             open_menu_instead(s.head.epoch, 1u << seat);
             return;
         }
@@ -330,7 +321,6 @@ void poll_request(const session_record& s, uint64_t now, bool live)
         if (live && (result == WR_CONSUMED || result == WR_TALK) && q.seat >= 1 && q.seat < ACTIVE_SEATS) {
             begin_hold(s, q.seat, q.target_handle, now);
         }
-        // Nothing to use near the guest (no object, no NPC, or no NPC scan possible): its menu opens instead.
         const bool nothing = result == WR_NO_TARGET ||
                              (q.policy == POLICY_NPC && (result == WR_P1_BUSY || result == WR_GUARDS_OFF));
         if (live && nothing && q.seat >= 1 && q.seat < ACTIVE_SEATS && q.epoch == s.head.epoch) {
@@ -342,7 +332,6 @@ void poll_request(const session_record& s, uint64_t now, bool live)
     }
 }
 
-// ---- the hold --------------------------------------------------------------------------------------------------------
 bool owner_ok(const session_record& s, uint32_t seat)
 {
     const uint16_t need = session::SEATF_IN_SESSION | session::SEATF_MANUAL;
@@ -352,7 +341,7 @@ bool owner_ok(const session_record& s, uint32_t seat)
     pads::pad_view v;
     if (g.hold_source != 0xFF && pads::read(seat + 1, &v) && v.source == g.hold_source &&
         (v.flags & ILC_FRAMEF_CONNECTED) == 0) {
-        return false;  // the owner's pad went away mid-dialog: the menus go back to P1
+        return false;  // the holding seat's pad went away mid-dialog: the menus go back to P1
     }
     return true;
 }
@@ -398,7 +387,7 @@ void publish_words(uint32_t epoch)
         seats |= 1u << g.hold.seat;
     }
     __atomic_store_n(&g_hold_word, (static_cast<uint64_t>(epoch) << 32) | seats, __ATOMIC_RELEASE);
-    // The menus go back to P1 at once if the subsystem may no longer act (disarmed, bit cleared, faulted).
+    // The menus go back to P1 at once if the subsystem may no longer act.
     const uint32_t driver = patch::subsystem_live(ILC_SITE_SUBSYS_MOVEMENT) ? hold_driver(g.hold) : 0u;
     __atomic_store_n(&g_driver, driver, __ATOMIC_RELEASE);
 }
@@ -412,9 +401,7 @@ void end_hold(uint32_t why)
     }
 }
 
-// ---- the guests' prompts ----------------------------------------------------------------------------------------------
-// P1's leader is free for an object interaction a guest would start (doors, crystals and switches animate it), read
-// the way the window reads it.
+// Doors, crystals and switches animate P1's leader, so it must be free.
 bool leader_free(session::game_reader& r)
 {
     uint32_t handle = 0;
@@ -425,11 +412,7 @@ bool leader_free(session::game_reader& r)
            r.u64(actor + facts::ACTOR_FLAGS, &flags) && leader_allows(flags);
 }
 
-// One beat's prompt record: per manual guest that steers its character, what its own private pass found (fresh, for
-// this character), as the native marker's level; a usable level shows as the "!" while the guest could not use it
-// now (its character busy, or P1's leader busy for an object the game animates P1's leader for). Nobody gets one
-// while guests may not interact (the setting, the subsystem, GATE_INTERACTION), a native modal is up, or a guest
-// interaction is in flight or held.
+// Nobody gets one while guests may not interact, a native modal is up, or an interaction is in flight or held.
 prompt::prompt_record compose_prompt(session::game_reader& r, const session_record& s, uint64_t now, bool may)
 {
     prompt::prompt_record rec;
@@ -449,7 +432,7 @@ prompt::prompt_record compose_prompt(session::game_reader& r, const session_reco
         const uint16_t need = session::SEATF_STEERS | session::SEATF_ACTOR | session::SEATF_ALIVE |
                               session::SEATF_MANUAL | session::SEATF_IN_SESSION;
         if ((e.flags & need) != need || e.handle == 0 || e.handle == controlled || (menus & (1u << seat)) != 0) {
-            continue;  // an AI-controlled member, a parked or absent seat, P1's leader, or a guest in its menu
+            continue;  // AI member, parked or absent seat, P1's leader, or a guest in its menu
         }
         uint32_t object = 0;
         uint32_t state = 0;
@@ -459,8 +442,7 @@ prompt::prompt_record compose_prompt(session::game_reader& r, const session_reco
         if (prompt::level_of(state) == 0) {
             continue;
         }
-        // The guest's own actor is not asked (prompt::seat_level): its action word reads "follow the leader" while
-        // it walks with the party. Only P1's leader, for an object that animates it, drops a usable level.
+        // The guest's own action word reads "follow the leader" while it walks with the party, so it is not checked.
         const bool chest = is_treasure(r, object);
         if (!chest && prompt::level_of(state) >= 2 && leader < 0) {
             leader = leader_free(r) ? 1 : 0;
@@ -470,7 +452,7 @@ prompt::prompt_record compose_prompt(session::game_reader& r, const session_reco
         p.object = object;
         p.level = static_cast<uint8_t>(prompt::seat_level(state, chest, leader == 1));
         p.seat = static_cast<uint8_t>(seat);
-        // The find's name and resource for the label (the same publication slot as the object).
+        // Same publication slot as the object.
         ix_private found;
         if (detail::g_private[seat - 1].read(found)) {
             const int32_t k = current_slot(found.state);
@@ -494,7 +476,7 @@ void end_everything()
     __atomic_store_n(&g_driver, 0u, __ATOMIC_RELEASE);
 }
 
-}  // namespace
+}
 
 void start(uintptr_t base, uint64_t now_ms)
 {
@@ -509,7 +491,7 @@ void start(uintptr_t base, uint64_t now_ms)
 
 void step(uint64_t now_ms)
 {
-    treasure_log::step(now_ms);   // its one-time hook.log line (the rows act on their own)
+    treasure_log::step(now_ms);   // its one-time hook.log line
     if (!g.started) {
         return;
     }
@@ -522,12 +504,9 @@ void step(uint64_t now_ms)
     session::game_reader r(image_base());
     detail::g_slot.publish(compose(r, s));
     bump(detail::g_counters.published);
-    // The subsystem may not act (the kill switch, its bit cleared, disarmed, faulted): a waiting request is
-    // withdrawn and the hold ends for good, so the menus are P1's and stay P1's when co-op comes back on. A request
-    // the window already claimed finishes, but starts no hold.
+    // Not live: a waiting request is withdrawn and the hold ends; a claimed request finishes without a hold.
     const bool live = patch::subsystem_live(ILC_SITE_SUBSYS_MOVEMENT);
-    // Guests switched away from the world (settings guest_interactions 0): no new request; a waiting one is
-    // withdrawn. A hold already running (a guest in a shop or a dialog) finishes as usual, so nobody is cut off.
+    // Off: no new request, but a running hold (shop, dialog) finishes so nobody is cut off.
     const bool allowed = options::guest_interactions();
     if (!live) {
         cancel_request();
@@ -541,12 +520,11 @@ void step(uint64_t now_ms)
     if (presses != 0) {
         bump(detail::g_counters.presses);
     }
-    // Guests may not interact now (settings, or the session's interaction gate): a CONFIRM opens the guest's menu.
     if (presses != 0 && live && !request_in_flight() && !g.hold.active &&
         (!allowed || (s.head.flags & session::GATE_INTERACTION) == 0)) {
         open_menu_instead(s.head.epoch, presses);
     }
-    // One interaction at a time: the game has one descriptor and one consumer.
+    // One at a time: the game has one descriptor and one consumer.
     if (presses != 0 && !request_in_flight() && !g.hold.active && (s.head.flags & session::GATE_INTERACTION) != 0 &&
         live && allowed) {
         for (uint32_t seat = 1; seat < ACTIVE_SEATS; ++seat) {
@@ -624,7 +602,6 @@ const counters* stats()
     return &detail::g_counters;
 }
 
-// ---- host tests ------------------------------------------------------------------------------------------------------
 void test_debug(debug_view* out)
 {
     memset(out, 0, sizeof(*out));
@@ -716,4 +693,4 @@ request* test_request()
     return &detail::g_request;
 }
 
-}  // namespace ilc::interaction
+}

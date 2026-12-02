@@ -1,24 +1,3 @@
-"""Host tests for the shared camera (native/coop/src/camera). No game run, nothing deployed.
-
-* the maths, restated for three players (P1..P3; no fourth seat): centroid with the upper-actor bias, the widest
-  pair, a third player between the others does not widen framing and an outlier does, zoom out is faster than zoom
-  in, player order never changes framing, velocity history keyed by seat (a member dropping out does not hand its
-  history to another), lead from one moving player, vertical focus falls faster than it rises, jitter stays inside
-  the deadzone; the collision limiter (a native wall freezes the extra instead of zeroing it, release recovers
-  without negative zoom, pressure steps back and recovers slowly, no zoom means no feedback); the pair-wise corridor
-  capsules (separation and boom gates with hysteresis, length clamp, radius by boom, camera height) and the
-  classification the wrapper uses; the focus escape; the internal latch guard;
-* the subsystem on the session core's synthetic memory: two or more roles in a valid world and a camera-allowed
-  phase turn it on after three ready samples (no fly-in); P3 keeps the camera when P2 is down; one survivor gives the
-  game's camera back; a seat toggle resets it in place (new reset epoch, snapped to the party centre, no re-acquire
-  and no beat without records), while off-to-on still waits for three ready samples;
-* the hooks: CM-01 writes the predicted focus, CM-06/07 multiply by rig boom + extra only for the primary rig off a
-  wall (CM-07 through its continuation, in unicorn); the collision wrapper around the query 0x230C00 runs in unicorn
-  through the call island: disarmed and with nothing to classify it is the game's single call; an internal hit is
-  asked again from just past it; an external hit stands; a stale pose is stock; every call sees the caller's stack
-  arguments 5 and 6; 24 retries at most and never from past 98% of the ray; an unreadable stack is stock. CM-07 end
-  to end leaves every other register, the flags and the XMM registers as the game left them.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -129,7 +108,6 @@ def members(*positions, seats=None, keys=None):
 
 
 class Camera:
-    """A controller in this process's memory, driven through the test DLL."""
 
     def __init__(self, d):
         self.d = d
@@ -218,8 +196,6 @@ class CameraMathTest(unittest.TestCase):
                 self.assertLess(worst, 1e-9)
 
     def test_velocity_history_is_keyed_by_seat(self):
-        """P1, P2 and P3 walk east; P2 drops out (KO). P3 must keep its own history: a position-keyed history would
-        pair P3's position with P2's last one and produce a spike in the lead."""
         cam = Camera(self.d)
         leads = []
         for t in range(60):
@@ -245,8 +221,6 @@ class CameraMathTest(unittest.TestCase):
         return [cam.update(second, seats=list(seats2), keys=keys2) for _ in range(10)]
 
     def test_a_seat_that_changes_body_starts_a_fresh_velocity_history(self):
-        """A character swap: P2's seat now drives a body 10 units away. Keyed by seat alone, that is one ~600 u/s
-        sample (clamped) and the lead jumps to its cap; keyed by (seat, actor) nothing moved."""
         swapped = self._standing_then(Camera(self.d), [(0, 0, 0), (12, 0, 0), (0, 0, 4)], [0x11, 0x41, 0x31])
         for f in swapped:
             self.assertLess(math.hypot(f.lead.x, f.lead.z), 0.02, 'a swap became a velocity')
@@ -255,13 +229,11 @@ class CameraMathTest(unittest.TestCase):
         self.assertGreater(max(math.hypot(f.lead.x, f.lead.z) for f in jumped), 0.1)
 
     def test_a_two_body_exchange_between_seats_does_not_lead(self):
-        """Player 1 and P2 exchange characters: both seats change body in the same step."""
         frames = self._standing_then(Camera(self.d), [(2, 0, 0), (0, 0, 0), (0, 0, 4)], [0x21, 0x11, 0x31])
         for f in frames:
             self.assertLess(math.hypot(f.lead.x, f.lead.z), 0.02)
 
     def test_park_and_return_elsewhere_starts_afresh(self):
-        """P2 parks (leaves the framed set), its body walks off under the AI, P2 comes back: no catch-up velocity."""
         cam = Camera(self.d)
         for _ in range(60):
             cam.update([(0, 0, 0), (2, 0, 0), (0, 0, 4)], keys=[0x11, 0x21, 0x31])
@@ -272,14 +244,11 @@ class CameraMathTest(unittest.TestCase):
             self.assertLess(math.hypot(f.lead.x, f.lead.z), 0.02, 'a returning seat paired with its old position')
 
     def test_a_pad_disconnect_reconcile_onto_another_body_does_not_lead(self):
-        """P3's pad drops; the reconcile keeps P3's seat index but hands it another character in the same step."""
         frames = self._standing_then(Camera(self.d), [(0, 0, 0), (2, 0, 0), (9, 0, -6)], [0x11, 0x21, 0x51])
         for f in frames:
             self.assertLess(math.hypot(f.lead.x, f.lead.z), 0.02)
 
     def test_a_swap_and_a_toggle_in_the_same_beat_do_not_lead(self):
-        """P1 and P2 exchange characters on the very beat P3 toggles out; later P3 toggles back in on the beat P2 is
-        handed another body. Every membership change lands in one step each time: none of it is a velocity."""
         cam = Camera(self.d)
         for _ in range(60):
             cam.update([(0, 0, 0), (2, 0, 0), (0, 0, 4)], keys=[0x11, 0x21, 0x31])
@@ -346,7 +315,7 @@ class CameraMathTest(unittest.TestCase):
         desired = native + self.c.limited(native + 16.8, native)
         squeezed = self.c.limited(native + 4.0, native)  # the game achieved far less than asked
         self.assertLess(native + squeezed, desired - 0.7)
-        held = [self.c.limited(native + squeezed, native, new=False) for _ in range(20)]  # 0.33 s: inside the hold
+        held = [self.c.limited(native + squeezed, native, new=False) for _ in range(20)]
         self.assertTrue(all(abs(h - held[0]) < 1e-9 for h in held), 'held at the backed-off boom')
         later = [self.c.limited(native + 20.0, native, new=False) for _ in range(120)]
         steps = [b - a for a, b in zip(later, later[1:]) if b > a]
@@ -449,7 +418,7 @@ class CameraMathTest(unittest.TestCase):
         g = self.latch()
         self.observe(g, (0, 0, 0, 0), 12.0, False)
         self.observe(g, (1, 0, 0, 0), 12.0, False)
-        for _ in range(12):  # 0.2 s without an internal hit
+        for _ in range(12):
             self.observe(g, (1, 0, 0, 0), 12.0, False)
         self.assertEqual(self.observe(g, (1, 0, 0, 0), 4.0, True).suppress, 0)
 
@@ -554,9 +523,6 @@ class CameraSessionTest(SessionCase):
         return dict(zip(COUNTERS, struct.unpack_from('<7Q', raw.raw, 0)))
 
     def test_a_seat_toggle_resets_in_place_with_a_new_reset_epoch(self):
-        """A reset while the camera stays on is in place (the reference resets its controller on a toggle): no beat
-        without records, no re-acquire, a new reset epoch and the focus snapped to the party centre on the same
-        beat, even with the game's own focus far from the party (a guest more than 16 away would never re-acquire)."""
         actors = self.start_world()
         self.beat(8)
         before = self.pose().reset_epoch
@@ -580,7 +546,6 @@ class CameraSessionTest(SessionCase):
             self.assertIsNotNone(self.pose())
 
     def test_off_to_on_still_waits_for_three_ready_samples_after_a_reset(self):
-        """A reset while off changes nothing: the next off-to-on change still waits for three ready samples."""
         actors = self.start_world()
         self.beat(8)
         actors[1].set_status(ST_KO)
@@ -600,9 +565,6 @@ class CameraSessionTest(SessionCase):
         self.assertGreaterEqual(seen.index(1), 2, 'three ready samples before it is back')
 
     def test_an_f6_drop_out_resets_the_camera(self):
-        """The reset the seat toggles deferred to the camera: a seat toggle (here P2 dropping out with F6) resets the
-        shared camera. The switches read a drop-in/out key only as that seat's action edge (the action layer reads F6
-        for P2), so the press is written into the edge history."""
         from test_coop_control import SIGNATURES, TOGGLE_BIT, settings
         for name, (args, res) in SIGNATURES.items():
             fn = getattr(self.d, name)
@@ -738,8 +700,6 @@ class CameraHookTest(unittest.TestCase):
         self.assertEqual(self.d.ILCT_CamCall(7, ctypes.byref(other), EPOCH), RUN_ORIGINAL, 'not the primary rig')
 
     def test_the_collision_wrapper_fails_open_on_an_unreadable_stack(self):
-        """No trap anywhere in the wrapper: an unreadable return address or stack argument is the game's own call,
-        decided before any query runs."""
         p = PoseRecord(EPOCH, 1, 1, gt.NOW, (f32 * 3)(0, 0, 0), (f32 * 3)(0, 0, 0), 0.0, 3)
         self.d.ILCT_CamPublishPose(ctypes.byref(p))
         col = CollisionRecord(EPOCH, 1, 1, 5.3 ** 2, 0)
@@ -801,10 +761,6 @@ class CameraEmulationTest(unittest.TestCase):
     ARG6 = 0xA5A5_A5A5_0000_0000 | struct.unpack('<I', struct.pack('<f', 2.5))[0]
 
     def run_query(self, hits):
-        """Run CM-02's call with r8/r9 the ray (start (0,1.3,0), end (0,1.3,-20)); the emulated query answers
-        `hits` in turn ((x, y, z) or None for no hit), or `hits(asked_start)` when it is callable. Every call, the
-        game's and each of the wrapper's, must see the caller's stack arguments 5 (word, entry +0x28) and 6 (float,
-        entry +0x30). Returns (rax, list of the start points it was asked from, the callees entered)."""
         uc = self.emu.uc
         buf = pe.SCRATCH + 0x1000
         start, end, hit = buf, buf + 0x20, buf + 0x40
@@ -891,7 +847,6 @@ class CameraEmulationTest(unittest.TestCase):
         return c
 
     def test_retries_are_exhausted_after_24_and_give_no_hit(self):
-        """Every answer internal, each just past where it was asked: the first query plus 24 retries, then no hit."""
         self.arm(capsules=(self.ray_capsule(),))
         rax, asked, calls = self.run_query(lambda start: (0.0, 1.3, start[2] - 0.01))
         self.assertEqual((rax, len(asked), len(calls)), (0, 25, 25))
@@ -901,8 +856,6 @@ class CameraEmulationTest(unittest.TestCase):
         self.assertGreater(zs[-1], -20.0 * 0.98, 'the 98% limit was not what stopped it')
 
     def test_a_retry_never_starts_past_98_percent_of_the_ray(self):
-        """Ray length 20: an internal hit at 18.8 retries from 19.55 (97.75%); one at 19.0 would retry from 19.75
-        (98.75%), so it is no hit and the query is not asked again."""
         self.arm(capsules=(self.ray_capsule(),))
         rax, asked, _ = self.run_query([(0.0, 1.3, -18.8), None])
         self.assertEqual((rax, len(asked)), (0, 2))
@@ -940,8 +893,6 @@ class CameraEmulationTest(unittest.TestCase):
             return (state['xmm'][6] & ~0xFFFFFFFF) | struct.unpack('<I', struct.pack('<f', 3.0 * by))[0]
 
         def check_rest(out, xmm2, label):
-            """Every other GPR, the flags and XMM0-15 (except xmm6, and xmm2's low lane on the armed path) as the
-            game left them."""
             for name, value in state['gpr'].items():
                 self.assertEqual(out['gpr'][name], value, f'{label}: {name}')
             self.assertEqual(out['rflags'], state['rflags'] & pe.FLAG_MASK, f'{label}: flags')

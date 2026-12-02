@@ -1,9 +1,3 @@
-"""0.1.34 Proficiency side of the weapons release: counters pay only on a real swing (outcome 2/4), a completed fists Cadence
-streak is one counter, Detonate counts Disabled from I-1, Suppression scales with the weapon's charge time, and a measure
-buff spreads to a second ally.
-
-The runtime hunks are tested twice through the same harness: against the repo runtime, and against the deployable one that
-the compose script builds (deployed 0.1.31 bytes + these hunks). The second class runs only when IVALICE_LEGACY_COMPOSED names that file."""
 from pathlib import Path
 import os
 import unittest
@@ -178,7 +172,6 @@ class RuntimeTest(unittest.TestCase):
         self.lua.execute(HARNESS)
 
     def hit_by_foe(self, job1, job2, outcome, counter):
-        """A foe's attack on a party member whose blow was answered (or not): returns whether the member was healed."""
         self.lua.globals().case = self.lua.table_from(
             {'job1': job1, 'job2': job2, 'outcome': outcome, 'counter': counter})
         return self.lua.execute('''
@@ -201,9 +194,6 @@ class RuntimeTest(unittest.TestCase):
                 self.assertFalse(self.hit_by_foe(job1, job2, 0, 1), 'a roll on a landed blow: no swing, no pay')
 
     def test_a_roll_without_a_swing_keeps_the_hybrids_guard_stages(self):
-        # Riskbreaker I (Knight + Hunter) has a stage on any parry, block or dodge against an ailing foe: outcome 1 with a
-        # counter roll is a parry, so that stage hears it (it gives Lure). Decision 4A (2026-11-11): a counter swing is also a parry or block, so the guard stage
-        # hears it too (Counter gear no longer removes guard triggers).
         self.lua.execute('''
           reset()
           local me = unit({type=0, id=2, address=party(2), job1=4, job2=8})
@@ -295,8 +285,6 @@ class RuntimeTest(unittest.TestCase):
         ''')
 
     def test_a_foe_counter_does_not_refresh_the_suppression_budget(self):
-        # Review fix (0.1.35): a foe's counterattack lands mid-charge and does not restart the charge, so it must not hand
-        # the pusher a fresh 25%. A real foe action (its charge restarted) does.
         self.lua.execute('''
           keys[0x81F1], keys[0x81F2] = false, false                -- Writ I only: rank 1, gun CT 50 = 20% (6000) per hit
           handlers.load('C:/saves/LEGCY_000', {schema=1, campaign='LEGCY_000', claimedRank=1})
@@ -368,7 +356,6 @@ class RuntimeTest(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 class ComposedRuntimeTest(RuntimeTest):
-    """The same checks against the deployable runtime: the deployed 0.1.31 bytes plus this release's hunks."""
     RUNTIME = COMPOSED
 
     def test_composition_keeps_the_claim_and_drops_the_topic(self):

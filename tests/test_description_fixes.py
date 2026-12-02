@@ -1,4 +1,3 @@
-"""Description updates preserve shared metadata and fail without partial edits."""
 from pathlib import Path
 import unittest
 

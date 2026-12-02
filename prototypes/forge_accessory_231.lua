@@ -1,8 +1,5 @@
--- Forge config/functions/231.lua (Reflect): Ivalice Legacy 0.1.41.
--- Rubicante Ring (4437), Spellcatcher: when a FOE's spell bounces off a party wearer's Reflect (Forge sets outcome 8),
--- the wearer's next damage spell within 10 s deals +25% (accessory_effects.lua, through the Proficiency runtime).
--- Forge 231 has no caster check, so an ally's heal bouncing off the wearer sets outcome 8 too; the runtime arms nothing
--- for it. Forge's own function always runs first and decides the bounce; anything unreadable leaves it as it is.
+-- Forge 231 (Reflect): Rubicante Ring (4437) arms its Spellcatcher when a foe's spell bounces off a party wearer (outcome 8).
+-- Forge 231 has no caster check, so an ally's heal bouncing off also sets outcome 8; the runtime arms nothing for it.
 local N = 231
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/' .. N .. '.lua', 't', _ENV))()
 local R = rawget(_G, 'IvaliceLegacyProficiency')

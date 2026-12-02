@@ -1,20 +1,6 @@
--- Ivalice Legacy co-op: the Legacy script states for the HUD overlay (the script-to-screen channel).
---
--- Every PERIOD_MS, from a timer (never a sync hook), this reads the Legacy systems' own view of the states players
--- coordinate on (Broken with seconds left, Sunder's dent, guard fatigue, the party's Guard / Cadence / Flow, the
--- identity procs) and pushes one bounded record through the bridge (PUSH_HUD_STATES). The co-op module shows it on
--- Target Info, the party rows and the battle log while it is fresh; when this stops pushing, those pieces simply go
--- away. Nothing here changes a rule: it only reads.
---
--- Where the view comes from: the Family module (family_identities.lua) lives in the FORGE script's Lua state; this
--- script has its own state (the loader gives every scripts/*.lua one), so a global could never be seen from here. The
--- Forge side publishes the view into a small block of memory and registers its address as the global symbol
--- ilc_hud_share (family_identities.hudSharePublish, on a timer of its own); M.share_reader below resolves the symbol and
--- copies the block (a sequence word read before and after, and a checksum, so a half-written block is never used).
---
--- Fail closed: no bridge, no published block (the Forge side not running, or Legacy's Family files not installed), a
--- block older than STALE_US, no clock, or a refused push: nothing is shown and the next tick tries again; three
--- refusals in a row stop it for the session (one log line). A build or encode error never stops the timer.
+-- Pushes the Legacy script states players coordinate on (Broken, Sunder, Guard/Cadence/Flow, procs) to the co-op HUD.
+-- The Family module runs in the Forge script's Lua state, so it publishes a block at global symbol ilc_hud_share that
+-- this state copies (sequence word and checksum reject torn reads). Fail closed; three refused pushes stop it.
 local M = {}
 
 M.PERIOD_MS = 250
@@ -102,8 +88,7 @@ function M.create(opts)
   local P = {pushes = 0, refused = 0, errors = 0, generation = 0}
   local failures, stopped, armed, logged = 0, false, false, false
 
-  -- The family view -> the wire record (bounded by the schema's counts; unknown tags are dropped; every number is
-  -- clamped to a whole number in range, so the encoder never sees a value it would refuse).
+  -- family view -> wire record: bounded by the schema counts, unknown tags dropped, numbers clamped into range
   function P.record(view)
     local const = C.schema.const
     P.generation = (P.generation % 0xFFFFFFFF) + 1

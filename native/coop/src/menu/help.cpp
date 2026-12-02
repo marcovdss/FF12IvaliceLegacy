@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: an action's help line from the game's own help text (see help.h).
 #include "menu/help.h"
 
 #include "menu/menu_facts.h"
@@ -18,7 +17,7 @@ constexpr uint8_t TOKEN_COLOUR_RUN = 0x29;
 constexpr uint8_t TOKEN_COLOUR = 0x3C;
 constexpr uint8_t TOKEN_ICON = 0x3F;
 
-}  // namespace
+}
 
 uint32_t strip_help_tokens(const uint8_t* in, uint32_t n, uint8_t* out, uint32_t cap)
 {
@@ -36,7 +35,7 @@ uint32_t strip_help_tokens(const uint8_t* in, uint32_t n, uint8_t* out, uint32_t
             continue;
         }
         if (i + 1 >= n) {
-            break;   // a token cut off at the end: drop it
+            break;   // a token cut off at the end
         }
         const uint8_t kind = in[i + 1];
         uint32_t length;
@@ -47,7 +46,7 @@ uint32_t strip_help_tokens(const uint8_t* in, uint32_t n, uint8_t* out, uint32_t
             length = 4;
         } else {
             out[0] = 0;
-            return 0;   // not a token we know: the text is not used
+            return 0;   // unknown token: the text is not used
         }
         i += length;
     }
@@ -111,7 +110,7 @@ uint32_t read_help(session::game_reader& r, uintptr_t at, uint8_t* out, uint32_t
     uint32_t got = 0;
     for (; got + 1 < sizeof(raw); ++got) {
         if (!r.u8(at + got, &raw[got])) {
-            return 0;   // a text that does not end where it can be read is not used
+            return 0;   // a text without a readable end is not used
         }
         if (raw[got] == 0) {
             break;
@@ -168,4 +167,4 @@ uint32_t fit_text(const char* in, char* out, uint32_t cap)
     return cut + 3;
 }
 
-}  // namespace ilc::menu
+}

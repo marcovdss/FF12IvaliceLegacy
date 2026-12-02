@@ -1,9 +1,5 @@
--- Ivalice Legacy: the main-story bosses that always take Legacy's crown (scripts/IvaliceLegacy/story_bosses.lua).
--- Keys are unit name ids (foe.unit.name). A listed foe is crowned only when its own unit row carries the game's boss or
--- hunt flag, so ordinary units sharing a name stay ordinary (the plain "Judge" rows of Sky Fortress Bahamut and
--- Draklor's 68th floor have neither flag). Allies and Trial Mode are never crowned. Optional bosses (non-story Espers,
--- Omega, the Necrohol, Sochen's Hell Wyrm and Mandragoras, the Great Crystal, Feywood and Ridorana extras), marks and
--- rare games take no crown.
+-- Main-story bosses that take Legacy's crown, keyed by unit name id. A listed foe is crowned only when its unit row has
+-- the boss or hunt flag (the plain "Judge" rows share a name but have neither).
 local S = {}
 
 S.IDS = {

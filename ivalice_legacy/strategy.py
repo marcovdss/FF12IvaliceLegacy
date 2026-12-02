@@ -15,13 +15,8 @@ def conditions(values):
 
 def enrich(script, entry, target, action, trigger, target_conditions, flag, windup_flag=None, parameter=0,
            entry_index=0):
-    """Return a copy with a once-per-actor branch and its exact removal recipe.
-
-    Predicate evaluation stays at the branch entry. Once entered, changing HP/status
-    after the action cannot prevent the completion flag from being written. Separate
-    wind-up and completion flags prevent alternating idle/action loops on rescans.
-    Flags must already have been reserved against the actor's whole bank and map.
-    """
+    """Return a copy with a once-per-actor branch and its exact removal recipe."""
+    # Separate wind-up and completion flags prevent alternating idle/action loops on rescans; flags must be reserved beforehand.
     integer = lambda v, lo, hi: type(v) is int and lo <= v <= hi
     if not integer(entry, 0, 11) or not integer(target, 0, 11) or entry == target:
         raise ValueError('invalid branch groups')

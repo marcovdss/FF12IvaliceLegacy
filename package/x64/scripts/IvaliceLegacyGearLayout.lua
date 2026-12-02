@@ -1,5 +1,4 @@
--- Ivalice Legacy: weapon Hit/Amplify on the stats line (scripts/IvaliceLegacy/gear_layout.lua).
--- Loaded once by the FF12 LUA Loader. Uses Dynamic Description's public API; no game memory is written.
+-- Loads gear_layout.lua (weapon Hit/Amplify on the stats line) through Dynamic Description's public API.
 local chunk, err = loadfile('scripts/IvaliceLegacy/gear_layout.lua', 't', _ENV)
 if not chunk then
   print('Legacy gear layout: not loaded (' .. tostring(err) .. ')')

@@ -1,20 +1,3 @@
-"""Host tests for the per-frame cost of the co-op module (0.1.54, PLAYTEST-1 F1/F2: 60 -> 20-30 fps in 0.1.53).
-
-No game run, nothing deployed. What they prove:
-* the probe's hot-path reads (runtime/probe.h read_game, load_game, store_game): a read inside a region already probed
-  skips VirtualQuery; the same results as the fully checked copy (an unreadable address gives False, never a crash);
-  a region freed after it was cached fails the read and is probed afresh; a guard page that appears inside a cached
-  region fails the read and keeps its guard bit; a read spanning two regions is still correct; an invalidation (the
-  session's new epoch) probes again; with the cache off every read queries (the 0.1.53 behaviour);
-* VirtualQuery's own cost grows with the region it describes (why one query per read was a frame-rate problem);
-* the HUD frame hook (h0 + h0_after) on a Full HUD (all 13 elements, four open co-op menus, Target Info, an 8-line
-  battle log) on host memory with the game's draw functions stood in for: in steady state it makes no VirtualQuery
-  and no texture lookup, draws exactly what the 0.1.53 path draws, and costs less per frame (printed, not asserted);
-  a texture the registry re-registers is drawn with its new entry from the next frame on (0.1.55: the 0.1.54 atlas
-  cache across frames could keep the old one); replays whose sprites and bars add nothing to the render ring are
-  counted, and the boot turns that count into a hook.log warning and, with Developer options on, logs the frame
-  hook's readings every 30 s.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -229,7 +212,6 @@ class HotReadTest(unittest.TestCase):
         self.assertEqual(self.stats().queries - q, 10, 'the 0.1.53 path: one VirtualQuery per read')
 
     def test_virtualquery_cost_grows_with_the_region(self):
-        """Why: VirtualQuery sizes the region by walking it. Printed for the notes (not asserted: machine-dependent)."""
         m = MBI()
         rows = []
         for mib in (1, 16, 64):
@@ -343,9 +325,6 @@ class FrameHookBenchTest(unittest.TestCase):
                   f'{new.sprites // new.frames} sprites, {new.bars // new.frames} bars')
 
     def test_a_re_registered_texture_is_drawn_with_its_new_entry_at_once(self):
-        """0.1.55 regression: the registry names another entry while the old one stays valid (picture and magic intact).
-        0.1.54 kept the old entry for up to 2 s (its check only compared the old entry's own picture); every sprite of
-        the frames after the change must use the new one."""
         frames, at = 40, 20
         r = self.bench(False, 1, frames=frames, flags=BENCH_RING | at)
         per_frame = r.sprites // frames
@@ -355,9 +334,6 @@ class FrameHookBenchTest(unittest.TestCase):
                          'every sprite from the change on is drawn with the entry the registry names now')
 
     def test_the_hud_root_space_is_used_when_the_root_context_has_no_matrix(self):
-        """0.1.56 regression (in game, 0.1.55: "depth 2, matrix [0 0 / 0 0 / t 0 0]", nothing visible). The root's own
-        context has an all-zero matrix; the replay must draw in the matrix the root hands its children
-        (context+0xE0). 0.1.55 drew with the zero matrix."""
         r = self.bench(False, 1, frames=20)
         self.assertEqual(r.drawn, 20)
         self.assertEqual((r.child_space, r.declined_matrix), (20, 0))
@@ -367,16 +343,12 @@ class FrameHookBenchTest(unittest.TestCase):
         self.assertEqual((b.depth, b.source), (2, 1), 'depth 2, the root child space')
 
     def test_the_log_windows_clip_is_lifted_and_set_back(self):
-        """0.1.57: while the log manager draws, the render scissor is the log window's rect (0x2d8530, set by the window
-        draw), so 0.1.56 showed only what fell inside the log window. Each replay lifts it and sets the log manager's
-        back."""
         r = self.bench(False, 1, frames=20)
         self.assertEqual(r.drawn, 20)
         self.assertEqual(r.clip_lifts, 20, 'one lift per replayed frame')
         self.assertEqual(r.clip_last, r.manager_context, "the clip set back from the log manager's own context")
 
     def test_with_the_layer_off_nothing_is_drawn_and_the_native_log_runs(self):
-        """0.1.57 interim default: no co-op layer (vanilla command menu and log)."""
         r = self.bench(False, 1, frames=20, flags=BENCH_RING | BENCH_LAYER_OFF)
         self.assertEqual((r.drawn, r.texts, r.clip_lifts), (0, 0, 0))
         drv = self.thd.stats(self.d)
@@ -411,7 +383,6 @@ class FrameHookBenchTest(unittest.TestCase):
 
 
 class InterimLayerStaticTest(unittest.TestCase):
-    """0.1.57 interim: the shipped module draws no co-op layer unless Developer options and the HUD test draw are on."""
 
     def test_the_shipped_default_is_off_and_the_switch_is_the_experiment(self):
         from pathlib import Path
@@ -421,7 +392,7 @@ class InterimLayerStaticTest(unittest.TestCase):
         self.assertNotIn('ILC_LOOPBACK_CODEC', drv, 'no host-test switch in shipped code')
         self.assertIn('if (!layer_enabled()) {', drv)
         bh = (src / 'battle_hud.cpp').read_text(encoding='utf-8')
-        self.assertIn('driver::set_layer_enabled(false);', bh)   # the overlay replaced the old layer
+        self.assertIn('driver::set_layer_enabled(false);', bh)
         native = (src / 'native.cpp').read_text(encoding='utf-8')
         self.assertIn('driver::layer_enabled()', native, 'the reduced party list and circles off follow the layer')
 

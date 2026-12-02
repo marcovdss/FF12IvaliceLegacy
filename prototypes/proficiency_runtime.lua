@@ -1,25 +1,18 @@
--- Proficiency runtime shared by the Forge adapters (165 physical hits, 170 magick, 110 and 127 healing, 182 statuses,
--- 240 guard reactions, 22 evasion, 222 target initialization; 34, 94 and 231 for accessories). Loaded once and kept in _G so all adapters see one campaign state.
--- Montblanc hands out the ranks. Since 0.5.3 the party asks him: his menu's "About Proficiency." choice (rbn_a14.ebp,
--- ivalice_legacy/montblanc.py) sets a byte this runtime polls in the Clan hall (location 302), and the topic runs here
--- through the Lua loader dialog plugin: whether a new rank is waiting, where the party stands and what the next rank
--- needs, the Writs, and what Proficiency is. The rewarded rank is stored beside the Legacy save. Leaving the hall no longer hands anything out; with a
--- rank waiting he only calls after the party once per visit.
+-- Proficiency runtime shared by the Forge adapters; kept in _G so every adapter sees one campaign state.
 local R = {}
 local Proficiency = assert(loadfile('scripts/IvaliceLegacy/proficiency.lua', 't', _ENV))()
 local ClanRank = assert(loadfile('scripts/IvaliceLegacy/clan_rank.lua', 't', _ENV))()
 local P = Proficiency
--- The 66 hybrid lines: a character with two jobs uses its pair's line (ids 12-77) instead of either parent's.
+-- A character with two jobs uses its pair's hybrid line (ids 12-77) instead of either parent's.
 local Hybrid = assert(loadfile('scripts/IvaliceLegacy/hybrid_proficiency.lua', 't', _ENV))()
 Hybrid.attach(P)
 R.Hybrid = Hybrid
 R.Proficiency = P
--- MP economy (mp_economy.lua): one Magick cast hands back at most half of what it cost. Missing module = no cap.
+-- One Magick cast hands back at most half of what it cost. Missing module = no cap.
 local okEconomy, Economy = pcall(function() return assert(loadfile('scripts/IvaliceLegacy/mp_economy.lua', 't', _ENV))() end)
 if not okEconomy then Economy = nil end
 R.Economy = Economy
--- Accessory effects (accessory_effects.lua): wild cards outside Proficiency, dispatched from the same hooks. A missing or
--- broken module means no accessory effects; Proficiency is unaffected.
+-- Missing or broken module means no accessory effects; Proficiency is unaffected.
 local okAccessory, Accessory = pcall(function()
   return assert(loadfile('scripts/IvaliceLegacy/accessory_effects.lua', 't', _ENV))()
 end)
@@ -30,7 +23,7 @@ local CLAN_HALL = 302
 local LOCATION = 0x021654C4
 local SAVE_ID = 'IvaliceLegacyProficiency'
 local ELEMENTS = {'fire', 'lightning', 'ice', 'earth', 'water', 'wind', 'holy', 'dark'}
-local FOE_MEMORY = 30000000  -- clock units (microseconds, so 30 s) a foe stays "engaged" after its last hit
+local FOE_MEMORY = 30000000  -- microseconds a foe stays engaged after its last hit
 
 local function expected(address, text, wide)
   local count = #text * (wide and 2 or 1)
@@ -68,9 +61,8 @@ if Accessory then
   if not ok then Accessory = nil; R.Accessory = nil end
 end
 
--- Key items through the game's own inventory code: 0x2FD970 is the owned-bit getter (id, kind 0) and 0x2FD420 the
--- setter (id, amount, mode). Mode 1 sets the amount outright and never reads the setter's stack-only notify
--- argument; the setter updates the owned bit and the ordered key-item list (0x325F40) together.
+-- 0x2FD970 is the key-item owned-bit getter (id, kind 0), 0x2FD420 the setter (id, amount, mode).
+-- Mode 1 sets the amount outright; the setter updates the owned bit and the ordered key-item list (0x325F40) together.
 local KEY_GET, KEY_SET = 0x2FD970, 0x2FD420
 local function owns(id)
   local ok, v = pcall(memory.execute, KEY_GET, memory.arg.s32, memory.arg.u32, id, memory.arg.s32, 0)
@@ -80,9 +72,7 @@ local function grant(id)
   local ok = pcall(memory.execute, KEY_SET, memory.arg.s32, memory.arg.u32, id, memory.arg.s32, 1, memory.arg.s32, 1)
   return ok and owns(id)
 end
--- Montblanc hands the Writs over at ranks 1, 5 and 9, so a Writ in Key Items proves at least that rank was claimed.
--- This repairs a side file that lost the claimed rank (0.3.10 and earlier rejected a side file saved under another
--- slot's name, and the next save then wrote rank 0).
+-- Writs come at ranks 1, 5 and 9, so a Writ in Key Items proves at least that rank was claimed.
 local WRIT_FLOOR = {1, 5, 9}
 local function refreshWrits()
   for k = 1, 3 do writs[k] = owns(P.WRIT_IDS[k]) end
@@ -115,17 +105,14 @@ local function effective()
   return P.effective(claimed, writs)
 end
 function R.active() return effective() >= 1 end
--- A Legacy campaign is loaded, whatever its Clan rank. Rules that belong to the campaign rather than to Proficiency (the
--- MP economy's surcharge) use this, so a new campaign pays them before Montblanc's first reward.
+-- A Legacy campaign is loaded, whatever its Clan rank.
 function R.inCampaign() return (campaign ~= nil or freshGame) and legacyMode() end
 function R.claimed() return claimed end
 function R.effective() return effective() end
 
--- The Clan Primer tip "Clan Proficiency" (Traveler's Tips) waits on one flag bit of the menu-info block
--- ([0x20927C0] + 0x334C, 256 bits, read by the tip check 0x575E80 through 0x315620). No native tip check uses these
--- bits; the bit follows the Apprentice's Writ through the native setter 0x315A20(index, on).
+-- Tip flag bits: [0x20927C0] + 0x334C, 256 bits, read by tip check 0x575E80 via 0x315620; set via 0x315A20(index, on).
 local TIP_STATE_BASE, TIP_FLAGS, SET_TIP_FLAG = 0x020927C0, 0x334C, 0x315A20
-R.TIP_FLAG = 254  -- 255 (0xFF) means "no flag test" in a tip check; 0.3.1 used it by mistake
+R.TIP_FLAG = 254  -- 255 (0xFF) means "no flag test" in a tip check
 local STRAY_FLAG = 255
 local flagsLogged = false
 local function syncTip()
@@ -143,7 +130,7 @@ local function syncTip()
     end
     log('campaign=' .. campaign .. ' menu flags before Proficiency: ' .. table.concat(hex))
   end
-  -- 0.3.1 set bit 255 (no native or Legacy use): clear it once.
+  -- Bit 255 was set by an earlier build: clear it once.
   local stray = memory.u8[at + (STRAY_FLAG >> 3)]
   if type(stray) == 'number' and (stray >> (STRAY_FLAG & 7)) & 1 == 1 then
     local ok = pcall(memory.execute, SET_TIP_FLAG, memory.arg.void, memory.arg.u32, STRAY_FLAG, memory.arg.s32, 0)
@@ -179,9 +166,7 @@ local function callable(value)
   return ok and type(mt) == 'table' and type(rawget(mt, '__call')) == 'function'
 end
 
--- The dialog plugin's call target `kind` (dialog.aaske, dialog.amese) and its open function, or nil when the plugin is
--- not there. 0.1.50: any indexable target counts (a table or the plugin's userdata) when its open, read under pcall, is
--- callable.
+-- The dialog plugin's call target and its open function, or nil; any indexable target counts when its open is callable.
 local function dialogTarget(kind)
   if dialog == nil then return nil end
   local okService, service = pcall(function() return dialog[kind] end)
@@ -192,7 +177,7 @@ local function dialogTarget(kind)
 end
 
 local function speak(boxes)
-  local amese, openFn = dialogTarget('amese')   -- 0.1.50: the topic's own test; a target without open only logs
+  local amese, openFn = dialogTarget('amese')
   if not amese then
     for _, box in ipairs(boxes) do log('speech (no dialog service): ' .. box:gsub('\n', ' ')) end
     return
@@ -203,10 +188,8 @@ local function speak(boxes)
   end
 end
 
--- Asked for a new rank: hand over every Writ the rank calls for FIRST, then reward the rank. A Writ that cannot be
--- granted stops the claim, so a Proficiency never runs without its Writ. Returns how many boxes Montblanc spoke and why:
--- 'spoke', 'none' (nothing new), 'writ' (a Writ could not be granted), 'rank' (the Clan rank could not be read) or
--- 'off' (no Legacy campaign). Only 'none' means there is nothing to hand out.
+-- Hand over every Writ the rank calls for first, then reward the rank; a Writ that fails stops the claim.
+-- Returns boxes spoken and 'spoke', 'none', 'writ', 'rank' or 'off'. Only 'none' means nothing to hand out.
 local function claim()
   if not campaign or not legacyMode() then return 0, 'off' end
   local rank = clanRank()
@@ -241,10 +224,7 @@ local function claim()
   return #boxes, #boxes > 0 and 'spoke' or 'none'
 end
 
--- ---------- Montblanc's Proficiency topic ----------
--- The hall script's "About Proficiency." choice writes 1 to script variable class 4, offset 0x99: the byte at
--- 0x02099DF0 + 0x99 (Clan Centurio Equipment Progression uses the same byte for its own Montblanc talk; the two mods
--- replace the same script file, so they never run together). Polled only inside the hall.
+-- Montblanc's topic: the hall's "About Proficiency." choice writes 1 to script variable class 4 offset 0x99 (0x02099DF0 + 0x99).
 local TOPIC_FLAG = 0x02099DF0 + 0x99
 local TOPIC_POLL_MS, TOPIC_RETRY_MS, TOPIC_RETRIES, TOPIC_BUSY_MS = 250, 200, 25, 300
 local topicGeneration, topicBusy, reminded = 0, false, false
@@ -253,17 +233,12 @@ local function after(ms, fn)
   if type(event.executeAfterMs) == 'function' then event.executeAfterMs(ms, fn) else fn() end
 end
 
--- 0.1.51: a talk belongs to the topicGeneration it started in. watchTopic moves the generation on at every map change
--- and load, so a talk cut off by one is an older chain: its callbacks, steps, retries and next pages are dropped and
--- change nothing. Only the talk of the current generation ends itself, so an older chain never clears a newer talk's
--- topicBusy.
+-- A talk belongs to the topicGeneration it started in; map changes and loads advance it, so older chains do nothing.
 local function endTalk(generation)
   if generation == topicGeneration then topicBusy = false end
 end
 
--- 0.1.50: every later topic step (a window's close or failure, a retry, the next page, the menu's choice, the talk coming
--- back to the menu) runs under pcall: an error is logged and ends the talk, so topicBusy never stays set. 0.1.51: a step
--- of an older chain does not run.
+-- Every later topic step runs under pcall: an error ends the talk, so topicBusy never stays set.
 local function step(generation, name, fn, ...)
   if generation ~= topicGeneration then
     log('topic: ' .. name .. ' of an earlier talk dropped')
@@ -277,8 +252,7 @@ local function step(generation, name, fn, ...)
   return ok
 end
 
--- The dialog plugin's reasons for a window that could open a moment later: a dialogue still closing or owning the
--- native background, a busy slot, no free slot, or a game not taking windows yet (0.1.50).
+-- Plugin reasons for a window that could open a moment later.
 local BUSY_REASONS = {'is still closing', 'already owns the native background', 'is busy', 'no free window slot',
                       'will not accept a window now'}
 local function busy(reason)
@@ -287,13 +261,8 @@ local function busy(reason)
   return false
 end
 
--- Open one dialogue; if the previous window is still closing, try again shortly. `fail` runs if it never opens.
--- 0.1.49: an accepted window can still fail later on the game thread (the loader's onError); `fail` runs then too.
--- The window's onClose and onError share one settled flag: whichever comes first runs, the other is ignored, so the
--- next step never runs twice. 0.1.50: an onError that reports a busy or conflict reason opens the window once more after
--- TOPIC_BUSY_MS before failing (the settled flag still lets one step run); every callback body runs under step().
--- 0.1.51: the window belongs to the talk of `generation`; a close by the game ("gameClosed") ends the talk instead of
--- running the next step, and the busy retry does not open once the window has settled.
+-- Open one dialogue, retrying while the previous one closes. onClose and onError share one settled flag, so the next
+-- step runs once; "gameClosed" ends the talk.
 local function open(kind, options, fail, tries, generation)
   local service, openFn = dialogTarget(kind)
   if not service then
@@ -340,7 +309,7 @@ local function open(kind, options, fail, tries, generation)
   after(TOPIC_RETRY_MS, function() step(generation, 'window retry', open, kind, options, fail, tries, generation) end)
 end
 
--- Montblanc says the boxes one after another, then `done` runs. 0.1.51: the pages belong to the talk of `generation`.
+-- Montblanc says the boxes one after another, then `done` runs; pages belong to the talk of `generation`.
 local function pages(boxes, done, generation)
   local i = 0
   local function nextBox()
@@ -354,9 +323,7 @@ local function pages(boxes, done, generation)
 end
 
 local topic
--- What Montblanc's lines read (proficiency.lua: greeting, standing, nothingNew, writStatus): the Clan rank and the save's
--- points, marks and Sky Pirate's Den entries with the game's rank table (clan_rank.lua, no side effects), the next rank's
--- row, the rewarded rank and the Writs in the Key Items. Read when he speaks; nothing is written.
+-- Montblanc's lines read the Clan rank, save points, marks, Den entries and Writs; nothing is written.
 local function topicState()
   local clan = clanState()
   refreshWrits()
@@ -369,14 +336,10 @@ local function topicState()
 end
 
 topic = function()
-  -- 0.1.51: the talk carries the generation it started in; its windows, pages and steps are dropped once the
-  -- generation moves on (a map change or a load). A page's `done` re-enters here inside a step of the same talk.
   local generation = topicGeneration
-  -- 0.1.50: a game that is not Ivalice Legacy stays silent and claims nothing; this is tested first
   if not legacyMode() then endTalk(generation) return end
   if not campaign then
-    -- no Legacy campaign loaded (a new game, saved or not, until that save is loaded; or another save): one short line,
-    -- nothing claimed
+    -- no Legacy campaign loaded: one short line, nothing claimed
     log('topic: no Legacy campaign loaded')
     pages({P.NO_CAMPAIGN}, function() endTalk(generation) end, generation)
     return
@@ -413,7 +376,7 @@ local function topicTick(generation)
   if ok and value == 1 then
     pcall(function() memory.u8[TOPIC_FLAG] = 0 end)
     if not topicBusy and not (dialogTarget('aaske') and dialogTarget('amese')) then
-      -- 0.1.49: no dialog plugin, so no talk; the question still claims the rank (speak() logs his lines, as in 0.1.47)
+      -- no dialog plugin: the question still claims the rank
       log(string.format('campaign=%s Montblanc topic asked without the dialog plugin: claiming directly', tostring(campaign)))
       local okClaim, said, why = pcall(claim)
       if not okClaim then log('topic: claim failed: ' .. tostring(said))
@@ -423,7 +386,7 @@ local function topicTick(generation)
       log(string.format('campaign=%s Montblanc topic opened', tostring(campaign)))
       -- the hall script is closing its own menu: give it a moment before the first window
       after(300, function()
-        if generation ~= topicGeneration then return end   -- 0.1.51: the map changed before the talk began
+        if generation ~= topicGeneration then return end   -- the map changed before the talk began
         local okTopic, err = pcall(topic) if not okTopic then endTalk(generation) log('topic failed: ' .. tostring(err)) end
       end)
     end
@@ -449,21 +412,11 @@ local function remind()
   speak({P.REMINDER})
 end
 
--- ---------- gear descriptions ----------
--- The Equipment menu shows stage I on weapons, II on body armour and III on helmets for the selected character
--- (not shields, accessories or ammunition). It is added when the description is shown, so it always matches the character
--- on screen: the help-window updater copies the hovered item's description and stores the text pointer at
--- 0x29266C (mov [rdi+0x18], rbx; The Insurgent's Descriptive Inventory swaps rbx just before, at 0x292667). The
--- patch there appends a ready-made slot-specific suffix for the selected party member (menu slot [0x209AC30]+0xDE0 -> 0x282EA0
--- -> 0x31C4C0) to a copy of that text. Lua keeps one native-encoded suffix per party member, rebuilt only when a
--- member's job or the effective rank changes. Each item maps to one stage byte; each member has three suffix pointers.
--- Equipment only (0.3.8): every menu asks for its help text through 0x293110/0x293100 -> 0x293170, which sends it
--- synchronously to this handler: through 0x247510 (opener return 0x2932A4) or, the first time a menu shows help,
--- through window creation 0x244F50 -> init message -> 0x292AD9 (opener return 0x293286). Either way the text
--- (r14) is the opener's buffer at its rsp+0x60, so [r14-0x68] is the opener's return and [r14+0x228] the menu's
--- (0.3.9; 0.3.8 used fixed rsp offsets, which missed the first item). Only the Equipment menu's item calls pass:
--- 0x3FE2D5 (gear list, return 0x3FE2DA) and 0x3FF973 (equipped slots, return 0x3FF978). Inventory (0x563E42),
--- shops and every other caller keep the plain text. Any unexpected frame also keeps the plain text.
+-- Gear descriptions: the Equipment menu appends stage I/II/III (weapon, body, helmet) for the selected member.
+-- The help-window updater stores the text pointer at 0x29266C (mov [rdi+0x18], rbx; Descriptive Inventory swaps rbx at 0x292667).
+-- Selected member: [0x209AC30]+0xDE0 -> 0x282EA0 -> 0x31C4C0. Help text arrives via 0x293110/0x293100 -> 0x293170;
+-- r14 is the opener's buffer at its rsp+0x60, so [r14-0x68] is the opener's return and [r14+0x228] the menu's.
+-- Only Equipment's calls pass: 0x3FE2D5 (gear list, ret 0x3FE2DA) and 0x3FF973 (equipped slots, ret 0x3FF978).
 local GEAR_SITE = 0x0029266C
 local GEAR_ORIGINAL = {0x33, 0xC9, 0x48, 0x89, 0x5F, 0x18}  -- xor ecx,ecx ; mov [rdi+0x18],rbx
 local GEAR_PATCH = [[
@@ -592,7 +545,6 @@ local gear = {installed = false, failed = false, keys = {}, slots = {}, flip = {
 local function label(name, value)
   return '\n{scale:82}{rgb:90,90,90}' .. name .. ':{lowspace}{rgb:255,255,255}' .. value
 end
--- One added line per item: I on weapons, II on body armour, III on helmets. The effect remains job-based.
 local STAGES = {'I', 'II', 'III'}
 function R.gearStage(category)
   if type(category) ~= 'number' or category % 1 ~= 0 then return nil end
@@ -611,13 +563,8 @@ function R.gearSuffix(job, rank, stage)
   return label(head, lines[stage + 1] or 'Unlocks at a higher Clan rank')
 end
 
--- Help box position (0.3.13 for Equipment, 0.4.3 for every menu). Equipment (0x3FCEE0), Inventory (0x564430) and the
--- shop (0x57BEE0) build the help text of every owned item, and hand the widest to the help window (0x2932F0, window
--- +0xCC); the window's handler then slides the WHOLE box left until that widest text fits. One item with a long
--- description (1532 px, seen in game 2026-11-03) pushed every description of that menu off the left edge.
--- The handler's one read of the width is at 0x29244C; its comparison at 0x292452 is now xor eax,eax (the width counts
--- as 0, and the jle after it is always taken), so the box stays where the layout puts it, in every menu. A long line
--- runs further right, still on screen, as confirmed in play for Equipment. eax is reloaded at 0x29245F.
+-- The help handler slides the whole box left until the widest owned item's text fits (width read at 0x29244C);
+-- the compare at 0x292452 becomes xor eax,eax so the box stays put. eax is reloaded at 0x29245F.
 local WIDTH_SITE, WIDTH_ORIGINAL = 0x00292452, {0x3B, 0xC1}
 function R.installWidthFix()
   local raw = memory.readArray(WIDTH_SITE, 2)
@@ -663,7 +610,7 @@ local function installGear()
       end
     end
   end
-  -- The code block first; the site is patched only once the block and its data are in place.
+  -- The site is patched only once the block and its data are in place.
   local ok, err = pcall(memory.assemble, GEAR_CODE, GEAR_SYMBOLS)
   local slots = ok and {memory.getSymbol('legacy_prof_bits'), memory.getSymbol('legacy_prof_table'),
     memory.getSymbol('legacy_prof_buffer'), memory.getSymbol('legacy_prof_probe')} or {}
@@ -675,7 +622,6 @@ local function installGear()
   memory.u64[slots[1]] = bits
   memory.u64[slots[2]] = table_
   memory.u64[slots[3]] = buffer
-  -- Caller record (0.3.8): the three return addresses the gate checks, the item and a call count.
   local probe = memory.alloc(0x40)
   memory.writeArray(probe, {string.rep('\0', 0x40):byte(1, -1)})
   if slots[4] and slots[4] ~= 0 then memory.u64[slots[4]] = probe; gear.probe = probe end
@@ -691,7 +637,7 @@ local function installGear()
   return true
 end
 
--- Three suffixes per member; two buffers each so the hook never reads a half-written text.
+-- Two buffers per suffix so the hook never reads a half-written text.
 local function setSuffix(member, stage, text)
   local slot = member * 3 + stage - 1
   local at = gear.table + slot * 8
@@ -707,8 +653,7 @@ local function setSuffix(member, stage, text)
   memory.u64[at] = buf
 end
 
--- Logs each distinct description caller once (cap 20), so a menu that should or should not show the line can be
--- named from hook.log without a special test visit.
+-- Logs each distinct description caller once (cap 20).
 local EQUIPMENT_CALLERS = {[0x3FE2DA] = true, [0x3FF978] = true}
 local function probeTick()
   local at = gear.probe
@@ -751,23 +696,16 @@ local function gearTick()
   event.executeAfterMs(GEAR_POLL_MS, gearTick)
 end
 
--- ---------- solo scenes (lives here until the next main-package release) ----------
--- The Insurgent's Companions shows the whole party in towns (config partyInTowns; runtime byte pit_ot: 1 Full
--- Party, 0 Leader Only, read live by its patches). The Royal Palace counts as a town, and the solo-Vaan sneak-in
--- there (rrp_a02, "Now's your chance!") restarts forever while companions stand in its trigger. While the party
--- is in the palace (locations 567-572: the palace maps' own exits, named in The Planetary Age's zone list) the
--- byte is held at Leader Only; the configured value comes back on leaving. Without that mod nothing happens.
+-- Solo scenes: the solo-Vaan palace sneak-in (rrp_a02) restarts forever while companions stand in its trigger, so
+-- Companions' pit_ot byte (1 Full Party, 0 Leader Only) is held at Leader Only in locations 567-572.
 local PALACE_FIRST, PALACE_LAST = 567, 572
--- Another script's symbols are not visible here (0.3.9 found none in game), so the byte is found through the mod's
--- own patch: 0x2838CC holds "jmp pit3_code", and pit3_code starts "cmp byte ptr [pit_ot],0" (80 3D rel32 00, or
--- 80 3C 25 abs32 00). Anything else: the mod is absent or changed, and the guard stays idle.
+-- Symbols of another script do not resolve here, so pit_ot is found via its patch: 0x2838CC holds "jmp pit3_code",
+-- which starts "cmp byte ptr [pit_ot],0" (80 3D rel32 00, or 80 3C 25 abs32 00). Anything else: the guard stays idle.
 local PIT_SITE = 0x002838CC
 local function s32(a)
   local v = memory.u8[a] | (memory.u8[a + 1] << 8) | (memory.u8[a + 2] << 16) | (memory.u8[a + 3] << 24)
   return v >= 0x80000000 and v - 0x100000000 or v
 end
--- (0.1.23: no memory.getSymbol('pit_ot') first. It never resolves across scripts and the loader logged
--- "Symbol pit_ot is not registered" on every map jump.)
 local function companionsByte()
   if memory.u8[PIT_SITE] ~= 0xE9 then return nil end
   local code = PIT_SITE + 5 + s32(PIT_SITE + 1)
@@ -814,8 +752,7 @@ local function reset()
   if R.resetPushes then R.resetPushes() end
   writs, writsKnown, flagsLogged = {false, false, false}, false, false
   gear.keys = {}
-  -- The native text hook stays installed across save loads. Remove old campaign pointers immediately; a
-  -- non-Legacy save never enters gearTick's rebuild path, and must not inherit the previous character's text.
+  -- The native text hook survives save loads; drop old campaign pointers so a non-Legacy save inherits no text.
   if gear.table then
     for member = 0, MEMBERS - 1 do
       for stage = 1, 3 do setSuffix(member, stage, nil) end
@@ -825,10 +762,8 @@ local function reset()
   if Accessory then Accessory.reset() end
 end
 
--- ---------- session logs (lives here until the next main-package release) ----------
--- The loader rewrites hook.log at every launch, so a fight is lost once the game restarts. This keeps the last five
--- sessions beside it: at startup hook-previous-4.log -> 5, ..., hook-session.log -> hook-previous-1.log; then
--- hook.log is copied to hook-session.log every 30 seconds and on exit (a crash loses at most 30 seconds).
+-- Session logs: the loader rewrites hook.log each launch, so the last five sessions are rotated and hook.log is copied
+-- to hook-session.log every 30 s and on exit.
 local SESSION, PREVIOUS, KEEP, COPY_MS = 'hook-session.log', 'hook-previous-%d.log', 5, 30000
 local function readAll(path)
   local f = io.open(path, 'rb')
@@ -885,8 +820,7 @@ function R.register()
     local name = path:match('([^/\\]+)$')
     if not (name and name:match('^LEGCY_%d%d%d$') and legacyMode()) then return end
     campaign = name
-    -- The side file sits beside this save, so it is this save's data even when it was written while another slot's
-    -- campaign was loaded (saving into a new slot keeps the old name).
+    -- The side file sits beside this save, so it is this save's data even when written under another slot's campaign.
     if type(data) == 'table' and data.schema == 1 and type(data.claimedRank) == 'number'
         and data.claimedRank % 1 == 0 and data.claimedRank >= 0 and data.claimedRank <= P.MAX_RANK then
       claimed = data.claimedRank
@@ -909,11 +843,11 @@ function R.register()
     local from = location
     location = to
     foes = {}
-    -- Battle identifiers are reused by the next map. Old chains and Stop budgets must not follow those slots.
+    -- Battle identifiers are reused by the next map.
     P.reset()
     if Accessory then Accessory.reset() end
     pendingCharge = {}
-    writsKnown = false  -- the Writs are read again on the next use (a key item can come or go between maps)
+    writsKnown = false  -- a key item can come or go between maps
     if campaign and not rankLogged then
       rankLogged = true
       log(string.format('campaign=%s clan rank %s (claimed %d), location %d', campaign, tostring(clanRank()), claimed, to))
@@ -926,7 +860,6 @@ function R.register()
   return ok
 end
 
--- ---------- snapshots ----------
 local function statusSet(flags)
   local out = {}
   for name in pairs(P.STATUS) do if flags[name] == 1 then out[name] = true end end
@@ -935,8 +868,7 @@ local function statusSet(flags)
 end
 R.statusSet = statusSet
 
--- A foe's status snapshot (0.1.44, decision 3): the statuses, plus the pseudo-flag `broken` while a party member's cut on it
--- is under 10 s old, so every "foe has an ailment" test reads Broken too. `foe` is the foe's keep.
+-- A foe's statuses plus pseudo-flag `broken` while a party cut on it is under 10 s old. `foe` is the foe's keep.
 local function foeStatusSet(flags, foe, now)
   local out = statusSet(flags)
   if R.isBroken(foe, now) then out.broken = true end
@@ -946,12 +878,8 @@ R.foeStatusSet = foeStatusSet
 
 local function clock() return event.getClock and event.getClock() or 0 end
 
--- Casts. An area spell reaches its targets one after another, about a second apart (Cura on the party, logged
--- 2026-11-10), so a time window cannot tell "the next target" from "the next cast". Forge's onCastPre (222) runs
--- before each target's effects; the call for the spell's initial target starts a new cast for that caster. Every
--- target of that cast then shares its id. P.CAST_WINDOW stays only as the fallback when no id was seen.
--- Only Magicks (battle menu category 1) are casts here: 222 also runs in onHitPre, and a counter or weapon hit landing
--- between a spell's targets must not split that spell.
+-- An area spell reaches targets about a second apart, so casts are keyed by Forge's onCastPre (222) for the spell's
+-- initial target. Only Magicks (menu category 1): 222 also runs in onHitPre. P.CAST_WINDOW is the fallback.
 local castSeq = {}
 local function isMagick(action)
   if type(action) ~= 'number' or type(bpack) ~= 'table' then return false end
@@ -969,8 +897,7 @@ function R.castId(caster, action)
   return castSeq[caster.address]
 end
 
--- Per-cast MP return budget, keyed by the caster: every target's Proficiency MP comes out of the same budget.
--- Not a Magick (items, Technicks) = no budget, no cap.
+-- Per-cast MP return budget, keyed by the caster. Not a Magick = no cap.
 local budgets = {}
 function R.castBudget(caster, action, now)
   if not Economy or type(action) ~= 'number' or type(bpack) ~= 'table' then return nil end
@@ -981,8 +908,7 @@ function R.castBudget(caster, action, now)
     if id ~= nil and b.cast == id then return b end
     if id == nil and b.cast == nil and now - b.at < P.CAST_WINDOW then return b end
   end
-  -- The cap is half of what the cast really cost this caster (mp_economy 0.2.0: Channeling, Parsimony, Spellspring and
-  -- Offering lower what the game charges, so they lower the cap too).
+  -- The cap is half of what the game actually charged this caster.
   local paid = record.mpOrMistCost
   if type(Economy.paid) == 'function' then
     paid = Economy.paid(record.mpOrMistCost, Economy.reader({caster.permanentAugments, caster.temporaryAugments}))
@@ -1039,8 +965,7 @@ function R.foes(classes, except)
   return out
 end
 
--- Snapshot for one party member (`unit` = its battle unit keep, `flags` = its status flags).
--- The Proficiency line of a character: its job's, or its job pair's hybrid line (nil = an invalid pair).
+-- The Proficiency line of a character: its job's, or its pair's hybrid line (nil = an invalid pair).
 function R.lineOf(job1, job2)
   if job2 == nil or job2 == P.NO_JOB then return job1 end
   return Hybrid.id(job1, job2)
@@ -1051,12 +976,7 @@ function R.listens(job, event)
   return rule ~= nil and rule[event] ~= nil
 end
 
--- 2026-11-16 (Marco, "Haste is haste"): the Hermes Sandals and Pixie Shoes guards are gone. A status a unit wears
--- counts everywhere the game asks for it: Haste for the Zanshin and hybrid Hasted stages, Float for Highwind. Hermes
--- no longer wears Haste; it grants one at the start of a fight (accessory_effects.lua, the fightStart event).
--- Second Accessory (deployed with Legacy) keeps each party member's second accessory in its own memory: global symbol
--- sa_saveMem, a u16 per member (stride 4), indexed by the battle-unit keep's identifier byte (+0x04), as its own
--- assembly and Duplicate Augment Detector read it. Resolved once; anything missing means "no second accessory".
+-- Second Accessory's symbol sa_saveMem: a u16 per member (stride 4), indexed by the keep's identifier byte (+0x04).
 local secondAccessoryMem
 function R.secondAccessory(keep)
   if secondAccessoryMem == nil then
@@ -1110,9 +1030,7 @@ function R.element(action)
   return mask, rec.mpOrMistCost
 end
 
--- ---------- applying ----------
--- Forge's end-of-hit step and its add helper apply a status outright: the checks live in the on-hit functions 181/182.
--- So everything Proficiency adds passes the same checks here, or immune foes would be Stopped, Slowed and Immobilized.
+-- Forge's end-of-hit step applies statuses outright (checks live in 181/182), so Proficiency's statuses pass the same checks.
 function R.mayAdd(keep, id, flags, helpers)
   local record = bpack.section15[id]
   if keep.permanentStatusEffectImmunities[id] == 1 or keep.permanentStatusEffects[id] == 1 then return false end
@@ -1124,8 +1042,7 @@ function R.mayAdd(keep, id, flags, helpers)
   return not helpers.getStatusEffectsMatch(record.absentStatusEffects, flags)
 end
 
--- A formula may already have a longer grant queued before the status reaches the unit. Forge 323/324 resolves
--- a duration of -1 to the caster's full duration when it commits the formula; an unmarked slot is not a grant.
+-- Forge 323/324 resolves a duration of -1 to the caster's full duration when it commits the formula.
 local function queuedDuration(plus, source, id, helpers)
   if not plus or plus.addedStatusEffects[id] ~= 1 then return nil end
   local d = plus.statusEffectDurations[id]
@@ -1133,7 +1050,7 @@ local function queuedDuration(plus, source, id, helpers)
   return d
 end
 
--- The add helper overwrites the timer. Preserve a longer running OR queued status. nil = leave it.
+-- The add helper overwrites the timer. Preserve a longer running or queued status. nil = leave it.
 function R.duration(keep, source, id, scale, helpers, plus)
   local d = math.max(1, math.floor(helpers.getStatusEffectDuration(source, id) * scale))
   if keep.temporaryStatusEffects[id] == 1 and keep.statusEffectDurations[id] >= d then return nil end
@@ -1150,15 +1067,13 @@ local function grant(plus, keep, source, id, scale, helpers)
   plus.statusEffectDurations[id] = d
   return true
 end
--- A party member's effect landed status `id` on a foe: the accessory memory keeps who landed it.
 local function landed(keep, id, by)
   if Accessory and type(keep) == 'table' and keep.type == 1 then
     pcall(Accessory.noteAilment, keep.address, id, by, clock())
   end
 end
 
--- Black Mage: when a spell lands the caster's timer is already at its end and is reset afterwards, so the bonus waits
--- for the next charge to start (at most 10 s).
+-- When a spell lands the caster's timer is already at its end and is reset afterwards, so the bonus waits for the next charge.
 local CHARGE_POLL_MS, CHARGE_WAIT = 100, 10000000
 local chargePolling = false
 local function chargeTick()
@@ -1184,8 +1099,7 @@ end
 function R.armCharge(address, fraction, classes, helpers)
   local w = classes.getBattleUnitWork(helpers.getBattleUnitWork(address))
   if w.address == 0 then return end
-  -- A bonus already waiting for the same next action (a Proficiency stage and an accessory on one hit) is never cut:
-  -- the larger one stays.
+  -- A bonus already waiting for the same next action is never cut: the larger one stays.
   local waiting = pendingCharge[address]
   if waiting and clock() <= waiting.expires and waiting.fraction > fraction then fraction = waiting.fraction end
   pendingCharge[address] = {fraction = fraction, expires = clock() + CHARGE_WAIT, classes = classes, helpers = helpers,
@@ -1196,29 +1110,42 @@ function R.armCharge(address, fraction, classes, helpers)
   end
 end
 
--- Charge push-back budget per foe: every Proficiency push on one foe together removes at most PUSH_SHARE of its charge
--- per charge cycle (bosses, marks and Kings: PUSH_SHARE_TOUGH), so a party of pushers cannot keep it from ever acting.
--- A new cycle starts when the foe acts (its own hit or spell lands) or its charge is found below where we left it.
+-- All Proficiency pushes on one foe remove at most PUSH_SHARE of its charge per cycle (PUSH_SHARE_TOUGH for bosses).
+-- A new cycle starts when the foe acts or its charge is found below where it was left.
 R.PUSH_SHARE, R.PUSH_SHARE_TOUGH = 0.25, 0.125
 local okKinds, KINDS = pcall(function() return assert(loadfile('scripts/DynamicFoes/Foes.lua', 't', _ENV))() end)
 if not okKinds or type(KINDS) ~= 'table' then KINDS = {} end
 local TOUGH = {boss = true, mark = true, rare = true}
 local pushes = {}
--- `w` (the foe's battle unit work, when known) tells a real action from a counterattack: a counter lands while the charge
--- is still filling and does not restart it, so it must not hand out a fresh budget (0.1.35 review). A real action shows as
--- a full charge or a charge that fell below where the last push left it. Unreadable work resets, as before.
+local windows, windowSerial = {}, 0
+-- A counterattack lands while the charge is still filling and ends neither record; anything else, unreadable work included, ends both.
 function R.foeActed(address, w)
   local rec = pushes[address]
-  if rec and type(w) == 'table' then
+  if type(w) == 'table' then
     local cur, req = w.currentChargeTime, w.requiredChargeTime
-    if type(cur) == 'number' and type(req) == 'number' and req > 0 and cur > 0 and cur < req and cur >= rec.after then return end
+    if type(cur) == 'number' and type(req) == 'number' and req > 0 and cur > 0 and cur < req
+       and (rec == nil or cur >= rec.after) then return end
   end
   pushes[address] = nil
+  windows[address] = nil
 end
-function R.resetPushes() pushes = {} R.acting = {} end
--- 0.1.45: the push record also keeps the foe's fingerprint (maxHp, level), like the Broken, dent, cadence and lure tables,
--- so a foe at a recycled address in a later fight never inherits a spent budget. `foe` is the foe's battle unit keep; a
--- caller that cannot give one leaves the fingerprint nil and the address-only rule applies.
+function R.resetPushes() pushes = {} windows = {} R.acting = {} end
+-- A new wind-up id starts after the foe acts, when its charge drops without a push, or for another foe at the same address.
+function R.foeWindow(address, w, foe)
+  local hp, level = R.foePrint(foe)
+  local ok, cur = pcall(function() return w.currentChargeTime end)
+  if not ok or type(cur) ~= 'number' then cur = nil end
+  local rec, push = windows[address], pushes[address]
+  if not rec or not R.samePrint(rec, hp, level)
+     or (cur and rec.last and cur < rec.last and (push == nil or cur < push.after)) then
+    windowSerial = windowSerial + 1
+    rec = {id = windowSerial, hp = hp, level = level}
+    windows[address] = rec
+  end
+  if cur then rec.last = cur end
+  return rec.id
+end
+-- The fingerprint (maxHp, level) keeps a foe at a recycled address from inheriting a spent budget.
 function R.foePrint(foe)
   if type(foe) == 'table' and type(foe.maxHp) == 'number' then return foe.maxHp, foe.level end
   return nil, nil
@@ -1226,9 +1153,7 @@ end
 function R.samePrint(rec, hp, level)
   return hp == nil or rec.hp == nil or (rec.hp == hp and rec.level == level)
 end
--- 0.1.45: a foe's turn ends its Staggered record. Every foe action reaches one of the hooks that call this (165 and 170 as
--- before, now also 240 for an evaded or parried attack, 181 for a status or buff spell, 110 and 127 for a heal), so no
--- spent record survives to be read stale. R.foeActed still tells a counterattack from a real action by the charge.
+-- Every foe action reaches one of the hooks that call this (165, 170, 240, 181, 110, 127).
 function R.foeActs(caster, classes, helpers)
   local okWork, work = pcall(function()
     local w = classes.getBattleUnitWork(helpers.getBattleUnitWork(caster.address))
@@ -1255,10 +1180,7 @@ function R.pushAllowance(address, w, wanted, by, foe)
   return allowed
 end
 
--- Staggered (0.1.44): a foe whose push budget for its current turn is used up is Staggered until it acts (R.foeActed clears
--- the record; 0.1.45: on every foe turn). The budget itself does not change and pushes still stop at it. `w` is the foe's
--- battle unit work, `foe` (optional) its keep for the fingerprint. A charge found below where the last push left it is a
--- new cycle. Returns the state and who Staggered it (a keep address or nil).
+-- Staggered: a foe whose push budget for this turn is used up, until it acts. Returns the state and who Staggered it.
 function R.isStaggered(address, w, foe)
   local rec = pushes[address]
   if not rec or type(w) ~= 'table' then return false, nil end
@@ -1280,18 +1202,11 @@ function R.foeStaggered(address, classes, helpers)
   if not ok then return false, nil end
   return staggered == true, by
 end
--- 0.1.46: one foe action reaches hook 240 once for every target and every hit (an area attack, a multi-hit). The first call
--- of the action reads Staggered and ends the record (R.foeActs); the later calls of the same action reuse that reading, so
--- every target and every hit hears the state the action started with. The same action: the same foe (address and
--- fingerprint), the same action id and first target, each call within ACTION_WINDOW of the one before, and (0.1.47) the
--- foe's charge (current and required, as R.foeActed reads it) unchanged since the latch, so a quick counter, whose charge
--- has moved on, is read afresh. 0.1.47: a push record made mid-action (a guard push on an earlier target) does not undo
--- the action's reading: the call reads afresh, ends the record again and answers `last.staggered or fresh`; the charge may
--- then differ from the latch only by that push (it sits where the record's last push left it). Anything else, or no
--- clock, or a charge that cannot be read, reads afresh and ends the record again (the per-call rule of 0.1.45).
-R.ACTION_WINDOW = 1000000   -- 1 s between two calls of one action (event clock, microseconds)
+-- One foe action reaches hook 240 once per target and hit; the first call reads Staggered and ends the record, later
+-- calls of the same action (same foe, action id, first target, within ACTION_WINDOW, charge unchanged) reuse that reading.
+R.ACTION_WINDOW = 1000000  -- event clock, microseconds
 Hybrid.ACTION_WINDOW = R.ACTION_WINDOW   -- the same window groups the hits of one foe attack for the struck stages
-R.COUNTER_SWING_WINDOW = 3000000   -- 0.5.11: how long after a rolled counter its swing can land
+R.COUNTER_SWING_WINDOW = 3000000  -- how long after a rolled counter its swing can land
 R.counterSwing = {}                -- defender address -> clock of the rolled counter whose swing has not landed yet
 R.acting = {}
 function R.foeCharge(address, classes, helpers)
@@ -1323,8 +1238,7 @@ function R.foeAction(formula, caster, classes, helpers)
   local staggered, by = R.foeStaggered(address, classes, helpers)
   R.foeActs(caster, classes, helpers)
   if carried and last.staggered then staggered, by = true, last.by end
-  -- id: what one foe action is, for the struck and counter stages (a multi-hit attack is one blow). A fresh action takes a
-  -- new id; a carried one (the same action continuing after a push on it) keeps its id.
+  -- A multi-hit attack is one blow; an action continuing after a push on it keeps its id.
   R.actionSerial = (R.actionSerial or 0) + 1
   R.acting[address] = okA and {at = now, action = action, first = first, hp = hp, level = level, rec = pushes[address],
                                cur = cur, req = req, staggered = staggered, by = by,
@@ -1332,8 +1246,7 @@ function R.foeAction(formula, caster, classes, helpers)
   return staggered, by
 end
 
--- Push a foe's charge back by `fraction` of what it needs, inside the shared budget. Returns the charge before and after
--- when something moved. Only a foe that is charging, and whose charge sits where it was last seen, moves.
+-- Returns the charge before and after when something moved. Only a charging foe whose charge sits where it was last seen moves.
 function R.pushFoe(w, address, fraction, by, foe)
   local cur, req, last = w.currentChargeTime, w.requiredChargeTime, w.lastChargeTime
   if cur > 0 and cur < req and last == cur then
@@ -1361,10 +1274,8 @@ local function pushCharge(classes, helpers, unit, fraction, by)
   R.pushFoe(w, unit, fraction, by, okKeep and keep or nil)
 end
 
--- Forge's modifyHp/modifyMp change the pool silently; the game's own hits show their numbers through Forge 324's
--- showNumberText. Proficiency's heals, drains and MP returns call the same helper with what actually changed, so a
--- heal shows green and nothing shows at a full pool. Number types: 0 MP loss, 1 HP damage, 2 HP heal, 3 MP gain.
--- (Before 0.5.1 these effects happened without any number on screen; play report, 2026-11-10.)
+-- modifyHp/modifyMp change the pool silently; numbers go through Forge 324's showNumberText.
+-- Number types: 0 MP loss, 1 HP damage, 2 HP heal, 3 MP gain.
 function R.changeShown(classes, helpers, unit, field, amount, change)
   local okBefore, before = pcall(function() return classes.getBattleUnitKeep(unit)[field] end)
   change()
@@ -1379,11 +1290,9 @@ function R.changeShown(classes, helpers, unit, field, amount, change)
   end)
 end
 
--- Apply an action table for party member `member`. Formula fields are used only when `formula` is given and the
--- member is that formula's caster; everything in a.others goes through Forge helpers with the member as source.
+-- Formula fields are used only when `formula` is given and the member is its caster; a.others goes through Forge helpers.
 function R.apply(a, formula, member, classes, helpers, target)
-  -- A spell's drain from a foe is MP the spell hands back too: it comes out of the same budget (a foe's MP pool is
-  -- deep, so a drain per foe on an area spell paid for the spell many times over). Clamped before anything is written.
+  -- A spell's drain from a foe comes out of the same budget, clamped before anything is written.
   if a.mpBudget and a.drainMp then
     local paid = math.min(a.drainMp, math.max(0, a.mpBudget.left))
     a.mpBudget.left = a.mpBudget.left - paid
@@ -1397,11 +1306,10 @@ function R.apply(a, formula, member, classes, helpers, target)
     for id, scale in pairs(a.targetAdd or {}) do
       if grant(formula.target, target, member.address, id, scale, helpers) then landed(target, id, member.address) end
     end
-    -- Renewing restarts the timer: the helper writes it even when the status is already on.
+    -- The helper writes the timer even when the status is already on.
     for _, id in ipairs(a.targetRenew or {}) do
       if target.temporaryStatusEffects[id] == 1 then
         formula.target.addedStatusEffects[id] = 1
-        -- Pursuit II-3/4: the restarted timer runs a little longer than a normal one (renewScale, e.g. 1.10).
         if a.renewScale then
           local longer = math.max(1, math.floor(helpers.getStatusEffectDuration(member.address, id) * a.renewScale))
           local queued = queuedDuration(formula.target, member.address, id, helpers)
@@ -1423,8 +1331,7 @@ function R.apply(a, formula, member, classes, helpers, target)
     end
     for _, id in ipairs(a.casterRemove or {}) do formula.caster.removedStatusEffects[id] = 1 end
     for _, id in ipairs(a.targetRemove or {}) do formula.target.removedStatusEffects[id] = 1 end
-    -- MP moves ADD to whatever an earlier stage already queued on this formula (a native MP drain, another Legacy
-    -- stage), as Family Spellbreak does; replacing them would erase that stage's MP change.
+    -- MP moves add to whatever an earlier stage already queued on this formula.
     local function queued(side, field)
       return side.mpUpdateState == 1 and (side[field] or 0) or 0
     end
@@ -1437,7 +1344,7 @@ function R.apply(a, formula, member, classes, helpers, target)
       local lost = queued(formula.target, 'removedMp')
       formula.target.mpUpdateState, formula.target.addedMp, formula.target.removedMp = 1, queued(formula.target, 'addedMp'), lost + a.targetMpLoss
     end
-    -- A foe the drain really empties is Silenced: the drain may have been shortened by the cast's MP budget above.
+    -- A foe the drain really empties is Silenced.
     if a.leechSilence and (a.drainMp or 0) >= a.leechSilence.need then
       grant(formula.target, target, member.address, P.STATUS.silence, a.leechSilence.scale, helpers)
     end
@@ -1462,7 +1369,7 @@ function R.apply(a, formula, member, classes, helpers, target)
       pcall(family.noteBroken, target, clock(), member.address)
     end
   end
-  -- MP a spell hands back is capped by its cast's budget; MP taken from a foe's own pool by a reaction is free.
+  -- MP a spell hands back is capped by its cast's budget; MP a reaction takes from a foe is free.
   local freeMp = 0
   if a.mpBudget then
     for _, o in ipairs(a.others or {}) do
@@ -1513,11 +1420,9 @@ function R.report(kind, s, a)
     s.L[3], table.concat(keys, ',')))
 end
 
--- ---------- hooks (each Forge adapter calls one after its original function) ----------
+-- Hooks: each Forge adapter calls one after its original function.
 
--- 222 initializes the target in BOTH onCastPre and onHitPre, before formula effects. Watching the live flag
--- here clears an expired Stop's budget before a new Stop spell can hide that gap. A still-active Stop is untouched;
--- our own extensions therefore never reset their cap. No native statuses or timers are written here.
+-- 222 runs in both onCastPre and onHitPre, before formula effects; an expired Stop's budget is cleared here.
 function R.hook222(formula, caster, target)
   R.startCast(formula, caster, target)
   if target.type == 1 and target.address ~= 0 then
@@ -1525,7 +1430,7 @@ function R.hook222(formula, caster, target)
   end
 end
 
--- World distance between the formula's caster and target (Ultima's Seitengrat reads the same fields). nil = unknown.
+-- Same fields Ultima's Seitengrat reads. nil = unknown.
 function R.distance(formula)
   local function at(plus)
     local ok, p = pcall(function() return plus.battleUnitWork.battleActorWork.battleActorModel.battleActorKeep.currentPosition end)
@@ -1540,18 +1445,11 @@ function R.distance(formula)
   return math.sqrt((tx - cx) ^ 2 + (ty - cy) ^ 2 + (tz - cz) ^ 2)
 end
 
--- 165: every physical hit after damage. Party member hitting a foe gives 'hit'; a foe dropping a party member to
--- critical HP gives the Knight's 'ally' reaction.
--- Combo follow-ups: the same member hitting the same foe again within COMBO_WINDOW (logged combos land 0.13-0.2 s apart,
--- separate attacks 0.75 s or more).
+-- 165: every physical hit after damage. Combo follow-ups land 0.13-0.2 s apart, separate attacks 0.75 s or more.
 R.COMBO_WINDOW = 350000
 local lastHit = {}
 
--- Fists, Cadence (0.1.34, audit D2): Family tells us when a streak completes (Family.onFullCadence(caster, target), called
--- by family_identities after the 165 hook of the same hit), and the fighter's Counter line hears it as ONE counter.
--- Fists never parry, so without this a fists Mystic's Ki Flow, and every hybrid counter stage, would never pay once counters
--- pay only on a real swing. The caster owns fists by wielding them. The Forge classes and helpers are those of the 165 call
--- that completed the streak.
+-- Fists never parry, so a completed Cadence streak counts as one counter for the fighter's Counter line.
 local cadenceEnv = nil
 function R.fullCadence(caster, target)
   local env = cadenceEnv
@@ -1566,12 +1464,11 @@ function R.fullCadence(caster, target)
   s.attackerTough = R.isTough(target.address, env.classes, env.helpers)
   s.foes = R.foes(env.classes, target.address)
   s.outcome = 'counter'
-  s.now = clock()   -- 0.5.11: a Cadence counter arms the reaction memory with a clock
+  s.now = clock()
   local a = P.decide('guard', s, effective())
   if a then R.apply(a, nil, caster, env.classes, env.helpers); R.report('cadence-counter', s, a) end
 end
--- Broken (0.1.43): family_identities.lua keeps the clock; a missing or failing module means no foe is Broken. 0.1.44: the
--- argument is the foe's keep (the entry carries its maxHp and level), and brokenBy says who cut it.
+-- Broken: family_identities.lua keeps the clock; a missing module means no foe is Broken.
 function R.isBroken(target, now)
   local family = rawget(_G, 'IvaliceLegacyFamily')
   if type(family) ~= 'table' or type(family.isBroken) ~= 'function' then return false end
@@ -1584,7 +1481,7 @@ function R.brokenBy(target, now)
   local ok, by = pcall(family.brokenBy, target, now)
   return ok and by or nil
 end
--- Channel (staff, 0.1.44): a damage spell cast with Faith Breaks the foe. The family module decides and keeps the clock.
+-- Channel (staff): a damage spell cast with Faith Breaks the foe.
 function R.channel(formula, caster, target)
   local family = rawget(_G, 'IvaliceLegacyFamily')
   if type(family) ~= 'table' or type(family.channel) ~= 'function' then return end
@@ -1628,8 +1525,7 @@ function R.hook165(formula, caster, target, classes, helpers)
     s.weapon, s.weaponCt = caster.weapon, weaponCt
     local now, prev = clock(), lastHit[caster.address]
     s.comboFollow = prev ~= nil and prev.target == target.address and now - prev.at < R.COMBO_WINDOW
-    -- 0.5.11: a hit that answers the blow the defender just parried or blocked (their rolled counter) is the
-    -- reaction's own swing. One swing, one tagged hit.
+    -- A hit that answers the blow the defender just parried or blocked is the reaction's own swing.
     local swungAt = R.counterSwing[caster.address]
     if swungAt and now - swungAt <= R.COUNTER_SWING_WINDOW then
       s.counterSwing = true
@@ -1639,7 +1535,7 @@ function R.hook165(formula, caster, target, classes, helpers)
     lastHit[caster.address] = {at = now, target = target.address}
     s.kill, s.targetHp = damage >= target.currentHp, target.currentHp
     s.targetHpPct = target.maxHp > 0 and 100 * target.currentHp // target.maxHp or 100
-    s.now = now   -- 0.5.11: the "right after" memory stamps and reads the clock on every event
+    s.now = now   -- the "right after" memory stamps and reads the clock on every event
     s.distance = R.distance(formula)
     s.bystander = formula.initialTargetPointer ~= 0 and formula.initialTargetPointer ~= target.address
     s.category, s.targetStatus, s.targetMp = category, foeStatusSet(formula.target.statusEffects, target, now), target.currentMp
@@ -1649,10 +1545,14 @@ function R.hook165(formula, caster, target, classes, helpers)
     if work.address ~= 0 then
       s.charge = {current = work.currentChargeTime, required = work.requiredChargeTime, last = work.lastChargeTime}
       s.staggered = R.isStaggered(target.address, work, target)
+      s.foeWindow = R.foeWindow(target.address, work, target)
     end
     s.foes = R.foes(classes, target.address)
     local a = P.decide('hit', s, effective())
     if a then R.apply(a, formula, caster, classes, helpers, target); R.report('hit', s, a) end
+    if s.kill or (a and a.damage and type(s.damage) == 'number' and s.damage * a.damage >= target.currentHp) then
+      windows[target.address] = nil
+    end
   elseif caster.type == 1 and target.type == 0 and formula.target.removedHp ~= -1 and target.maxHp > 0 then
     local quarter = target.maxHp // 4
     local dropped = target.currentHp > quarter and target.currentHp - formula.target.removedHp <= quarter
@@ -1691,17 +1591,12 @@ function R.hook165(formula, caster, target, classes, helpers)
   end
 end
 
--- 240: after the hit/dodge/parry/block/counter decision. A party member attacked by a foe gives 'guard'.
--- Forge 41-43 roll shield (outcomes 3/4), then the weapon's evade (1/2), then the body's evade (5); 2 and 4 carry a
--- counter. The weapon roll is the parry: an Invisible attacker cancels shield and weapon evade (Forge 33), and a
--- sword's evade sits in evadeWeapon (play log 2026-11-10: Basch's sword evadeWeapon=28). The body roll is the dodge:
--- Immobilize cancels evadeParry. Before Proficiency 0.5.1 this map had parry and dodge the wrong way round.
+-- 240: Forge 41-43 roll shield (outcomes 3/4), weapon evade = parry (1/2), body evade = dodge (5); 2 and 4 carry a counter.
+-- An Invisible attacker cancels shield and weapon evade (Forge 33); Immobilize cancels evadeParry.
 local OUTCOME = {[1] = 'parry', [2] = 'parry', [3] = 'block', [4] = 'block', [5] = 'dodge'}
 function R.hook240(formula, caster, target, classes, helpers)
   if caster.type == 1 then R.seeFoe(caster.address) end
-  -- 0.1.45: every foe attack reaches 240, hit or evaded, so it ends the foe's Staggered record here. 0.1.46: once per foe
-  -- action (R.foeAction): the state is read at the action's first call, before the record ends, and every target and every
-  -- hit of that action hears the same reading (Hex Round I). The early exits below still end the record.
+  -- Every foe attack reaches 240, hit or evaded, so it ends the foe's Staggered record here, once per action.
   local staggered = false
   if caster.type == 1 then staggered = R.foeAction(formula, caster, classes, helpers) end
   if not R.active() or caster.type ~= 1 or target.type ~= 0 then return end
@@ -1718,18 +1613,15 @@ function R.hook240(formula, caster, target, classes, helpers)
   local record = R.acting[caster.address]
   s.actionId = record and record.id or nil
   s.foes = R.foes(classes, caster.address)
-  -- A counter pays only when the blow was answered with a swing (0.1.34, audit B2/D1b): Forge 41-43 write outcome 2 (weapon
-  -- parry + counter) or 4 (shield block + counter). A counter roll without a parry or block does nothing visible.
+  -- A counter pays only with a swing: outcome 2 (parry + counter) or 4 (block + counter).
   local swing = formula.outcomeType == 2 or formula.outcomeType == 4
-  -- 0.5.11: the defender's counter swing is the next hit they land, within COUNTER_SWING_WINDOW. hook165 tags it
-  -- s.counterSwing so the hybrid memory keeps the reaction its own answer used to erase (Omniscience III and
-  -- Runeguard III never paid once counters paid only on a real swing).
+  -- The counter swing is the defender's next hit within COUNTER_SWING_WINDOW; hook165 tags it s.counterSwing.
   if swing then R.counterSwing[target.address] = clock() end
   if s.job == P.JOB.mystic then
     if not swing then return end
     s.outcome = 'counter'
   elseif s.job >= Hybrid.FIRST_ID and swing then
-    -- The parry or block the counter rode on (outcome 2 = parry, 4 = block): hybrid guard stages hear it too.
+    -- outcome 2 = parry, 4 = block
     s.outcome, s.guardOutcome = 'counter', OUTCOME[formula.outcomeType]
   else
     s.outcome = OUTCOME[formula.outcomeType]
@@ -1739,9 +1631,9 @@ function R.hook240(formula, caster, target, classes, helpers)
   if a then R.apply(a, nil, target, classes, helpers); R.report('guard', s, a) end
 end
 
--- 110: healing amount. A party White Mage healing an ally past full HP gives 'heal'.
+-- 110: healing amount.
 function R.hook110(formula, caster, target, classes, helpers, _, item)
-  if caster.type == 1 then R.foeActs(caster, classes, helpers) end   -- 0.1.45: a foe's heal is its turn
+  if caster.type == 1 then R.foeActs(caster, classes, helpers) end  -- a foe's heal is its turn
   if not R.active() or caster.type ~= 0 or target.type ~= 0 or formula.target.addedHp == -1 then return end
   local s = R.base(caster, formula.caster.statusEffects, classes, helpers)
   if not s or not R.listens(s.job, 'heal') then return end
@@ -1752,19 +1644,19 @@ function R.hook110(formula, caster, target, classes, helpers, _, item)
   s.targetStatus = statusSet(target.temporaryStatusEffects)
   s.targetHpPct = target.maxHp > 0 and 100 * target.currentHp // target.maxHp or 100
   s.foes = R.foes(classes)
-  s.now = clock()   -- 0.5.11: a heal arms "your first hit after a heal" with a clock, so it expires
+  s.now = clock()   -- a heal arms "your first hit after a heal" with a clock, so it expires
   if not item then s.castId, s.action = R.castId(caster, formula.action), formula.action end
   local a = P.decide('heal', s, effective())
   if a and not item then a.mpBudget = R.castBudget(caster, formula.action, clock()) end
   if a then R.apply(a, formula, caster, classes, helpers, target); R.report('heal', s, a) end
 end
 
--- 127: the Potion family, same reaction from White Mage I-2.
+-- 127: the Potion family.
 function R.hook127(formula, caster, target, classes, helpers)
   R.hook110(formula, caster, target, classes, helpers, nil, true)
 end
 
--- 170: magick damage (after the damage is known). A party Black Mage gives 'magick'.
+-- 170: magick damage, after the damage is known.
 function R.hook170(formula, caster, target, classes, helpers)
   if target.type == 1 then R.seeFoe(target.address) end
   if caster.type == 1 then R.seeFoe(caster.address); R.foeActed(caster.address) end
@@ -1789,7 +1681,7 @@ function R.hook170(formula, caster, target, classes, helpers)
   s.targetHpPct = target.maxHp > 0 and 100 * target.currentHp // target.maxHp or 100
   s.now = clock()
   s.targetStatus = foeStatusSet(formula.target.statusEffects, target, s.now)
-  -- Resonance I (decision 10): another member's hit or spell of this element on the foe in the last 5 s
+  -- another member's hit or spell of this element on the foe in the last 5 s
   s.partyElement = Accessory ~= nil and Accessory.partyElement(target.address, caster.address, s.element, s.now) == true
   s.foes = R.foes(classes, target.address)
   local a = P.decide('magick', s, effective())
@@ -1804,9 +1696,8 @@ local function categoryOf(unit)
   if type(unit.weapon) ~= 'number' or unit.weapon < 0x1000 or unit.weapon - 0x1000 >= bpack.section13.count then return nil end
   return bpack.section13[unit.weapon - 0x1000].category
 end
--- The Chemist's measure lands a buff on an ally: it can spread to a second ally (0.1.34, audit D12). Forge formula 27
--- (measures) runs 182 for the ally target like any other hit.
-local ATTACK_ACTION = 150   -- the Attack command: only the measure's own hit counts, not an item or spell it carries
+-- Forge formula 27 (measures) runs 182 for the ally target like any other hit.
+local ATTACK_ACTION = 150  -- the Attack command: only the measure's own hit counts
 function R.measureBuff(formula, caster, target, classes, helpers, before)
   if formula.action ~= ATTACK_ACTION then return end
   if not R.listens(R.lineOf(caster.job1, caster.job2), 'buff') or categoryOf(caster) ~= MEASURE then return end
@@ -1834,7 +1725,6 @@ function R.hook182(formula, caster, target, classes, helpers, before)
     local id = P.STATUS[name] or (name == 'disease' and DISEASE or nil)
     if id and formula.target.addedStatusEffects[id] == 1 and not before[id] then s.landed[#s.landed + 1] = id end
   end
-  -- Hybrid status stages hear the wider set (Stop, Sleep, Confuse too), the same as on the spell route.
   for _, name in ipairs(P.LANDED) do
     local id = P.STATUS[name]
     if id and formula.target.addedStatusEffects[id] == 1 and not before[id] then s.landedFull[#s.landedFull + 1] = id end
@@ -1846,17 +1736,16 @@ function R.hook182(formula, caster, target, classes, helpers, before)
   s.targetStatus, s.targetMp = foeStatusSet(formula.target.statusEffects, target, clock()), target.currentMp
   s.staggered = R.foeStaggered(target.address, classes, helpers)
   s.foes = R.foes(classes, target.address)
-  -- Damage spells run 182 after 170 for their status riders (Bio, Dark...): one cast, one budget.
+  -- Damage spells run 182 after 170 for their status riders: one cast, one budget.
   s.castId, s.action, s.now = R.castId(caster, formula.action), formula.action, clock()
   local a = P.decide('status', s, effective())
   if a then a.mpBudget = R.castBudget(caster, formula.action, s.now) end
   if a then R.apply(a, formula, caster, classes, helpers, target); R.report('status', s, a) end
 end
 
--- 181: status spells (formulas 2, 3, 44 end here; Legacy's Magicks adapter wraps it for Decoy first). A party member's
--- status spell that newly lands statuses gives 'cast' (on a foe or an ally). `before` = added flags before it ran.
+-- 181: status spells (formulas 2, 3, 44). `before` = added flags before it ran.
 function R.hook181(formula, caster, target, classes, helpers, before)
-  if caster.type == 1 then R.foeActs(caster, classes, helpers) end   -- 0.1.45: a foe's status or buff spell is its turn
+  if caster.type == 1 then R.foeActs(caster, classes, helpers) end  -- a foe's status or buff spell is its turn
   if not R.active() or caster.type ~= 0 or (target.type ~= 0 and target.type ~= 1) then return end
   if not R.listens(R.lineOf(caster.job1, caster.job2), 'cast') then return end
   local s = R.base(caster, formula.caster.statusEffects, classes, helpers)
@@ -1882,7 +1771,7 @@ function R.hook181(formula, caster, target, classes, helpers, before)
   if a then R.apply(a, formula, caster, classes, helpers, target); R.report('cast', s, a) end
 end
 
--- 22: evasion setup of a physical attack. A party Samurai's attack during Haste gives 'aim'.
+-- 22: evasion setup of a physical attack.
 function R.hook22(formula, caster, target, classes, helpers)
   if not R.active() or caster.type ~= 0 or target.type ~= 1 then return end
   local s = R.base(caster, formula.caster.statusEffects, classes, helpers)
@@ -1895,8 +1784,7 @@ function R.hook22(formula, caster, target, classes, helpers)
   end
 end
 
--- ---------- accessories (accessory_effects.lua) ----------
--- A party member's accessory snapshot: no job, no Clan rank; nil when it wears nothing with an effect.
+-- Accessories: a party member's snapshot; nil when it wears nothing with an effect.
 function R.accessoryBase(unit, flags, classes, helpers)
   if not Accessory or unit.type ~= 0 or not R.inCampaign() then return nil end
   local worn = R.worn(unit, classes)
@@ -1931,7 +1819,7 @@ local function decideAccessory(ev, s, formula, member, classes, helpers, target)
   if a then R.apply(a, formula, member, classes, helpers, target); accessoryReport(ev, s, a) end
 end
 
--- The element of a weapon hit, as Forge 99 picks it: the ammunition's row for bows, crossbows, guns and hand-bombs.
+-- The ammunition's row picks the element for bows, crossbows, guns and hand-bombs (as Forge 99).
 function R.weaponElement(unit)
   local ok, mask = pcall(function()
     local function row(id)
@@ -1948,10 +1836,7 @@ function R.weaponElement(unit)
   return ok and type(mask) == 'number' and mask or 0
 end
 
--- The first foe contact of a new fight (accessory_effects.lua keeps the fight clock, a 30 s gap starts a new one): every
--- living party member's accessory stages hear 'fightStart' once, the same loop the 'ally' event uses. Hermes Sandals'
--- opening Haste is the only stage that listens. Sent from 165 and 170 (a party hit or spell, a foe's damaging blow) and
--- from 222 (any foe action on the party).
+-- A 30 s gap starts a new fight; every living member's accessory stages hear 'fightStart' once.
 local function fightStart(classes, helpers)
   if not Accessory.fightStarted() then return end
   for _, p in ipairs(R.party(classes, helpers)) do
@@ -1961,8 +1846,6 @@ local function fightStart(classes, helpers)
   end
 end
 
--- 165: a party member's hit on a foe ('hit'); a foe's physical hit that drops a party member to critical HP ('struck'
--- for that member, 'ally' for the others).
 function R.accessory165(formula, caster, target, classes, helpers)
   if not Accessory or not R.inCampaign() then return end
   local now = clock()
@@ -1972,7 +1855,6 @@ function R.accessory165(formula, caster, target, classes, helpers)
     fightStart(classes, helpers)
     local status = statusSet(formula.target.statusEffects)
     Accessory.noteStatus(target.address, status)
-    -- Spotter reads a combo follow-up or a critical hit; the memory lives in the accessory module (every party hit counts)
     local follow = Accessory.noteHit(caster.address, target.address, now, R.COMBO_WINDOW)
     local s = R.accessoryBase(caster, formula.caster.statusEffects, classes, helpers)
     if s then
@@ -1989,7 +1871,6 @@ function R.accessory165(formula, caster, target, classes, helpers)
     Accessory.touch(now)
     fightStart(classes, helpers)
     local quarter = target.maxHp // 4
-    -- dropped to critical HP and still standing: a killing blow is not a rescue moment and spends no Vanish
     if not (target.currentHp > quarter and target.currentHp - removed <= quarter and target.currentHp - removed > 0) then return end
     local attackerStatus = statusSet(caster.temporaryStatusEffects)
     local mine = R.accessoryBase(target, formula.target.statusEffects, classes, helpers)
@@ -2010,17 +1891,13 @@ function R.accessory165(formula, caster, target, classes, helpers)
   end
 end
 
--- 222: the first foe action on the party opens the fight, whatever it is (a damage or status spell, a hit that misses or is
--- blocked, an item effect). 165 only hears a physical hit that deals damage, 170 and 181 only a party caster, so a fight
--- opened by a foe's spell would otherwise leave a Hermes Sandals wearer un-Hasted until someone landed a hit. Forge 222
--- runs for every target of every action before its effects; Accessory.fightStarted() makes the dispatch once per fight.
+-- Forge 222 runs for every target of every action, so a fight opened by a foe's spell is also seen.
 function R.accessory222(formula, caster, target, classes, helpers)
   if not Accessory or caster.type ~= 1 or target.type ~= 0 or target.address == 0 or not R.inCampaign() then return end
   Accessory.touch(clock())
   fightStart(classes, helpers)
 end
 
--- 170: a party member's damage spell on a foe ('magick'): Burst and Spellcatcher's payoff; its element is remembered.
 function R.accessory170(formula, caster, target, classes, helpers)
   if not Accessory or caster.type ~= 0 or target.type ~= 1 or not R.inCampaign() then return end
   local damage = formula.target.removedHp
@@ -2057,7 +1934,6 @@ function R.accessory110(formula, caster, target, classes, helpers)
 end
 R.accessory127 = R.accessory110
 
--- The ailments a party member's status spell or on-hit status newly landed on a foe (`before` = flags before Forge).
 local function newlyLanded(formula, before)
   local out = {}
   for _, name in ipairs(P.LANDED) do
@@ -2067,10 +1943,7 @@ local function newlyLanded(formula, before)
   return out
 end
 
--- 181: status spells (and reversed status items). The lander of each ailment is remembered. An Indigo Pendant wearer's
--- Vitality-checked spells (formulas 3 and 72, the ones Saboteur lifts) land ailments that last half as long; a status the
--- foe already holds for longer, or a longer one a Proficiency stage queued, keeps its time. Every other formula that ends
--- here (reversed items among them) keeps Forge's duration.
+-- Vitality-checked spells (formulas 3 and 72) from an Indigo Pendant wearer land ailments for half as long.
 R.INDIGO_FORMULAS = {[3] = true, [72] = true}
 function R.accessory181(formula, caster, target, classes, helpers, before)
   if not Accessory or caster.type ~= 0 or target.type ~= 1 or not R.inCampaign() then return end
@@ -2088,11 +1961,7 @@ function R.accessory181(formula, caster, target, classes, helpers, before)
   log(string.format('accessory indigo actor=%s statuses=%d half duration', tostring(R.partyActor(caster)), #ids))
 end
 
--- 181, before Proficiency hears it: a reversed cure (formula 34, Nihopalaoa's Medicine Reverse) lands its statuses with
--- no Vitality check. On a boss, mark, rare game or King it now rolls like a Vitality-checked spell: the item's accuracy
--- + the caster's Magick - the target's Vitality (100 with Saboteur), hit when the 0-99 roll is below it (Forge 40). A
--- miss takes back every status the cure would have added (any bit, Petrify, Doom and Berserk included) and shows as
--- a miss, as Forge 181's own. Ordinary foes keep the native sure hit.
+-- A reversed cure (formula 34) has no Vitality check; on tough foes it rolls accuracy + Magick - Vitality against 0-99 (Forge 40).
 R.REVERSED_CURE, R.KING_FIRST, R.KING_LAST, R.HP_CRITICAL = 34, 293, 372, 29
 function R.reversedCure181(formula, caster, target, classes, helpers, before)
   if formula.identifier ~= R.REVERSED_CURE or caster.type ~= 0 or target.type ~= 1 or not R.inCampaign() then return end
@@ -2120,16 +1989,13 @@ function R.reversedCure181(formula, caster, target, classes, helpers, before)
   log(string.format('reversed cure resisted: actor=%s accuracy=%d statuses=%d', tostring(R.partyActor(caster)), accuracy, #ids))
 end
 
--- 182: on-hit statuses. The lander of each ailment is remembered.
 function R.accessory182(formula, caster, target, classes, helpers, before)
   if not Accessory or caster.type ~= 0 or target.type ~= 1 or not R.inCampaign() then return end
   local now = clock()
   for _, id in ipairs(newlyLanded(formula, before or {})) do Accessory.noteAilment(target.address, id, caster.address, now) end
 end
 
--- Forge 34 (Cameo Belt, Spotter): true when another party member marked this foe and this attack rolls a dodge; the
--- mark is spent. Formula 26 crossbows, guns and measures (27) and anything else that never reads the dodge leave the
--- mark alone (the few crossbows on formula 25 do roll a dodge, so they spend it).
+-- Forge 34: formula 26 crossbows, guns and measures (27) never read the dodge and leave the mark; formula 25 crossbows spend it.
 R.DODGE_FORMULAS = {[20] = true, [21] = true, [22] = true, [23] = true, [24] = true, [25] = true, [28] = true,
                     [29] = true, [64] = true, [65] = true, [66] = true, [103] = true, [104] = true}
 function R.spotter34(formula, caster, target, classes, helpers)
@@ -2138,8 +2004,7 @@ function R.spotter34(formula, caster, target, classes, helpers)
   return Accessory.spotted(target.address, caster.address, clock())
 end
 
--- Forge 231 (Rubicante Ring, Spellcatcher): a FOE's spell bounced off a party wearer (Forge 231 has no caster check, so
--- an ally's heal bouncing off the wearer also sets outcome 8; it arms nothing).
+-- Forge 231 has no caster check: an ally's heal bouncing off the wearer also sets outcome 8.
 function R.reflect231(formula, caster, target, classes, helpers)
   if not Accessory or formula.outcomeType ~= 8 or caster.type ~= 1 or target.type ~= 0 or not R.inCampaign() then return end
   local s = R.accessoryBase(target, target.temporaryStatusEffects, classes, helpers)
@@ -2162,7 +2027,7 @@ function R.weather94(formula, caster, target, classes, helpers)
   if factor > 1 then formula.power = formula.power * factor end
 end
 
--- Wrap one Forge function: the original always runs first; the hook can never stop Forge.
+-- The original always runs first; the hook can never stop Forge.
 function R.wrap(n, original)
   local hook = R['hook' .. n]
   return function(formula, caster, target, functions, classes, helpers)

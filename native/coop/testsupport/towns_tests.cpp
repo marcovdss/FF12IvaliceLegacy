@@ -1,8 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: exports for town visibility (src/towns).
-//
-// The rules and the planner are pure and passed through unchanged. The handler, the operation and the co-op-thread
-// step run natively on synthetic memory the test builds (and, in the emulator tests, on the image twin). The game's
-// re-materialize function is never executed natively: the operation's call goes to a stub chosen here.
+// Host tests only: town visibility. The game's re-materialize function never runs natively: its call goes to a stub.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -22,10 +18,9 @@ namespace {
 volatile uint32_t g_remat_calls = 0;
 uint64_t g_task_value = 0;   // what the "task created" stub stores into the task pointer
 uintptr_t g_task_address = 0;
-uintptr_t g_bind_layouts = 0;  // != 0: the stub also runs the builder's layout step there (see ILCT_TownRebuildBinds)
+uintptr_t g_bind_layouts = 0;  // != 0: the stub also runs the builder's layout step there
 
-// The layout builder's part that matters here: default -> current and HUD (slots 0..3; 4..8 cleared), then the real
-// TW-01 handler on that block, with the registers the builder holds at the join point.
+// Default -> current and HUD (slots 0..3; 4..8 cleared), then the real TW-01 handler with the builder's join registers.
 void bind_layouts()
 {
     uint16_t layouts[facts::L_UI / 2 + 9];
@@ -65,7 +60,7 @@ void remat_pool_full()
     __atomic_add_fetch(&g_remat_calls, 1u, __ATOMIC_RELAXED);
 }
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -202,8 +197,7 @@ void ILCT_TownSetImageBase(uint64_t base)
     test_set_image_base(static_cast<uintptr_t>(base));
 }
 
-// mode 0: the game's function (emulator tests only); 1: a stub that stores `task` at `task_address` (a task was
-// created); 2: a stub that creates nothing (the game's task pool was full).
+// mode 0: the game's function (emulator only); 1: stores `task` at `task_address`; 2: creates nothing (pool full).
 void ILCT_TownSetRematerialize(uint32_t mode, uint64_t task_address, uint64_t task)
 {
     g_task_address = static_cast<uintptr_t>(task_address);
@@ -216,8 +210,7 @@ uint32_t ILCT_TownRematerializeCalls(void)
     return g_remat_calls;
 }
 
-// The "task created" stub also rebuilds the layouts at `layouts` (party block + 0x5A48) and runs TW-01 on them, as the
-// game's immediate rebuild would (0 = off).
+// Layouts at party block + 0x5A48 rebuilt and run through TW-01, as the game's immediate rebuild would (0 = off).
 void ILCT_TownRebuildBinds(uint64_t layouts)
 {
     g_bind_layouts = static_cast<uintptr_t>(layouts);

@@ -1,6 +1,5 @@
-// Ivalice Legacy co-op overlay: the HUD elements (see hud_scene.h). Pure: reads only its arguments and the active theme,
-// no game memory, no C runtime call; the module runs it on the render thread inside the fault guard, the host tests call
-// it directly.
+// HUD elements (see hud_scene.h). Pure: reads only its arguments and the active theme, no game memory, no CRT call;
+// runs on the render thread inside the fault guard.
 #include "overlay/hud_scene.h"
 
 #include "hud/snapshot_facts.h"
@@ -21,8 +20,7 @@ using font::FACE_BODY;
 using font::FACE_NUMERALS;
 using font::FACE_TITLE;
 
-// Element sizes the theme has no field for (authoring units). Labels are the title face (small caps) with the theme's
-// label tracking.
+// Sizes the theme has no field for (authoring units).
 constexpr float LABEL_EM = 15.0f;            // Lv, MP, Weak / Half / Null, Steal, tags
 constexpr float TEXT_EM = 19.0f;             // Target Info's lines
 constexpr float NUMERAL_EM = 14.0f;          // the numeral in a seat diamond
@@ -68,7 +66,6 @@ constexpr element_token ELEMENT_TOKENS[8] = {
     {"Holy", rgba(255, 250, 220, 255)}, {"Dark", rgba(150, 110, 200, 255)},
 };
 
-// A short text built in place (no snprintf).
 struct line {
     char s[96];
     uint32_t n = 0;
@@ -141,7 +138,6 @@ text_style label(const text_style& s)
     return h;
 }
 
-// The seat diamond with its numeral centred in it.
 void seat_mark(batch& b, float x, float y, float size, uint32_t colour, uint32_t seat, float numeral_em)
 {
     marks::diamond(b, x, y, size, colour);
@@ -150,9 +146,8 @@ void seat_mark(batch& b, float x, float y, float size, uint32_t colour, uint32_t
     text(b, FACE_BODY, x + size * 0.5f, y + (size - lh) * 0.5f, numeral_em, num, 1, theme::active().numeral, 0.0f, 2);
 }
 
-// A status icon and its seconds; returns the width used. The Status icons option: a set (vanilla or
-// improved vanilla, its cell at the level nearest the box's pixels, greyed when immune), else the theme's own icon
-// (OURS only), else the stand-in token.
+// A status icon and its seconds; returns the width used. The active icon set, else the theme's icon (OURS only),
+// else the stand-in token.
 float draw_status(batch& b, const input& in, float x, float y, uint32_t id, int32_t seconds, bool immune, float size)
 {
     const theme::tokens& T = theme::active();
@@ -184,7 +179,6 @@ float draw_status(batch& b, const input& in, float x, float y, uint32_t id, int3
     return w;
 }
 
-// An element: a small diamond in the element's colour and its name; returns the width used.
 float draw_element(batch& b, float x, float y, uint32_t element, float em)
 {
     const element_token& tok = ELEMENT_TOKENS[element & 7u];
@@ -213,7 +207,6 @@ float steps(batch& b, float x, float y, float em, uint32_t worn, uint32_t total,
     return w;
 }
 
-// The separator between the parts of a line (a middle dot); returns the width used.
 float separator(batch& b, float x, float y, float em, const text_style& st)
 {
     return text(b, FACE_BODY, x + 6.0f, y, em, DOT_SEP, 2, st) + 12.0f;
@@ -249,7 +242,7 @@ const feed::row* feed_row(const feed::record* f, uint16_t member)
     return nullptr;
 }
 
-// Thousands grouped with a thin gap ("1 834", as the mockup); the numerals face has no comma rule of its own.
+// Thousands grouped with a thin gap ("1 834"); the numerals face has no comma.
 float grouped(batch& b, float x, float y, float em, uint32_t v, const text_style& st, uint32_t align)
 {
     line digits;
@@ -269,14 +262,14 @@ float grouped(batch& b, float x, float y, float em, uint32_t v, const text_style
 }
 
 // ---- the party list ----------------------------------------------------------------------------------------------------
-void party_row(batch& b, const input& in, const hud::hud_unit& u, float top)
+void party_row(batch& b, const input& in, const hud::hud_unit& u, float top, bool banded)
 {
     const theme::tokens& T = theme::active();
     const float x0 = PARTY_X;
     const feed::row* fr = feed_row(in.feed, u.member);
     const bool seated = u.seat >= 1 && u.seat <= 4;
     const uint32_t colour = seated ? seat_rgba(in.rows, u.seat) : T.gambit_ally;
-    if ((u.flags & hud::UNIT_LEADER) != 0) {
+    if (banded) {
         gradient_h(b, x0 + ROW_EDGE_X, top + 1.0f, PARTY_W * 0.18f, 34.0f, set_alpha(T.leader_band, 0), T.leader_band);
         solid(b, x0 + ROW_EDGE_X + PARTY_W * 0.18f, top + 1.0f, PARTY_W * 0.64f, 34.0f, T.leader_band, false);
         gradient_h(b, x0 + ROW_EDGE_X + PARTY_W * 0.82f, top + 1.0f, PARTY_W * 0.18f, 34.0f, T.leader_band,
@@ -289,9 +282,8 @@ void party_row(batch& b, const input& in, const hud::hud_unit& u, float top)
     if (fr != nullptr && (fr->flags & feed::RF_GAMBITS_ON) != 0) {
         text(b, FACE_TITLE, x0 + ROW_G_X, top + 6.0f, 21.0f, "G", 1, hud(T.gambit_g));
     }
-    // HP big (right-aligned, the numerals face), the max small after it. Warning steps: hp_warn at half or less (number
-    // and gauge), hp_critical with the pulsing glow at the game's critical state (and still at 0 HP / KO). One
-    // effective max everywhere: doubled under Bubble.
+    // HP big, max small after it: hp_warn at half or less, hp_critical with the pulsing glow at the game's critical
+    // state. The effective max is doubled under Bubble.
     const uint32_t status = u.status_timed | u.status_lasting;
     const uint32_t max = effective_max(u.hp_max, status);
     const uint8_t step = hp_step_of(u.hp, u.hp_max, status);
@@ -312,9 +304,7 @@ void party_row(batch& b, const input& in, const hud::hud_unit& u, float top)
     line mx;
     mx.t("/").u(max);
     text(b, FACE_NUMERALS, x0 + ROW_MAX_X, top + 8.0f, T.max_em, mx.s, sizeof(mx.s), hud(T.party_max));
-    // The name: what is left left of the HP number. Red while a foe targets this member (the native party list does
-    // this). 0.1.64: the snapshot marks the row from a walk of every hostile unit; the targets list held only the units
-    // the party itself aims at (a second foe on the healer stayed white) and allies (an ally's aim turned a name red).
+    // Red while a foe targets this member; the snapshot marks the row from a walk of every hostile unit.
     const float name_room = (x0 + ROW_HP_RIGHT - hp_w - 10.0f) - (x0 + ROW_NAME_X);
     if (fr != nullptr && fr->name[0] != '\0') {
         const bool targeted = (u.flags & hud::UNIT_FOE_TARGETED) != 0;
@@ -360,10 +350,11 @@ void party_row(batch& b, const input& in, const hud::hud_unit& u, float top)
         }
         x += 10.0f;
     }
-    // Status icons with seconds left (beneficial first, then the soonest to run out).
-    pr::status_pick picks[ROW_STATUSES];
+    // Status icons, ailments first; an overflow cycles through the last slot.
+    pr::status_pick picks[hud::SNAP_STATUS_IDS];
     const uint32_t tick = in.snap->tick_scale;
-    const uint32_t n = pr::pick_statuses(u, tick, picks, ROW_STATUSES);
+    const uint32_t n = pr::cycle_overflow(picks, pr::pick_statuses(u, tick, picks, hud::SNAP_STATUS_IDS),
+                                          ROW_STATUSES, in.now);
     const float limit = x0 + ROW_WORD_X - 4.0f;
     for (uint32_t k = 0; k < n; ++k) {
         if (x + STATUS_BOX > limit) {
@@ -456,7 +447,6 @@ bool is_tag_tone(uint8_t tone)
     return tone >= bl::TONE_CRIT && tone <= bl::TONE_HOLDING;
 }
 
-// One log line at row y; returns false if the batch refused a quad.
 void log_line(batch& b, const input& in, const bl::view& v, const bl::line& l, float y)
 {
     const theme::tokens& T = theme::active();
@@ -546,7 +536,7 @@ uint32_t tone_rgba(const bl::view& v, uint8_t tone)
     case bl::TONE_DAMAGE: return T.log_dealt;
     case bl::TONE_HURT: return T.dmg;
     case bl::TONE_HEAL: return T.heal;
-    case bl::TONE_REWARD: return T.gold;      // loot, gil, EXP and level-ups (0.1.64: gold, so healing stays apart)
+    case bl::TONE_REWARD: return T.gold;      // loot, gil, EXP and level-ups (gold, so healing stays apart)
     case bl::TONE_FOE: return T.log_foe;
     case bl::TONE_GAMBIT: return T.gambit_ally;
     case bl::TONE_BUFF: return T.log_buff;
@@ -613,14 +603,32 @@ bool party_list(batch& b, const input& in, uint32_t budget)
     }
     scope sc(b, budget);
     const uint32_t rows = in.snap->member_count < hud::SNAP_MEMBERS ? in.snap->member_count : hud::SNAP_MEMBERS;
+    // Under the stock leader picker the band follows its cursor (the row the pick would make leader).
+    const int32_t picked = in.picker_handle != 0 ? picker_row(in.snap, in.picker_handle) : -1;
     for (uint32_t k = 0; k < rows; ++k) {
         const hud::hud_unit& u = *member_of(*in.snap, k);
         if ((u.flags & hud::UNIT_PRESENT) == 0 || u.member == hud::snapfacts::MEMBER_NONE) {
             continue;
         }
-        party_row(b, in, u, party_row_top(k, rows));
+        const bool banded = picked >= 0 ? static_cast<int32_t>(k) == picked : (u.flags & hud::UNIT_LEADER) != 0;
+        party_row(b, in, u, party_row_top(k, rows), banded);
     }
     return sc.close();
+}
+
+int32_t picker_row(const hud::hud_snapshot* snap, uint32_t handle)
+{
+    if (snap == nullptr || handle == 0 || (snap->head.flags & hud::SNAP_PARTY) == 0) {
+        return -1;
+    }
+    const uint32_t rows = snap->member_count < hud::SNAP_MEMBERS ? snap->member_count : hud::SNAP_MEMBERS;
+    for (uint32_t k = 0; k < rows; ++k) {
+        const hud::hud_unit& u = *member_of(*snap, k);
+        if ((u.flags & hud::UNIT_PRESENT) != 0 && (u.flags & hud::UNIT_ACTOR) != 0 && u.handle == handle) {
+            return static_cast<int32_t>(k);
+        }
+    }
+    return -1;
 }
 
 bool target_info(batch& b, const input& in, uint32_t budget)
@@ -653,7 +661,6 @@ bool target_info(batch& b, const input& in, uint32_t budget)
         text(b, FACE_TITLE, x + TI_W, y + 3.0f, T.panel_head - 4.0f, "Libra", 6, badge, 0.0f, 1);
     }
     y += 40.0f;
-    // Lv and name (red when dangerous), the tag.
     const float name_lh = font::line_height(FACE_BODY, T.target_em);
     const float lab_y = y + name_lh - font::line_height(FACE_TITLE, LABEL_EM) - 4.0f;
     float nx = x;
@@ -701,7 +708,6 @@ bool target_info(batch& b, const input& in, uint32_t budget)
         }
         y += TI_LINE;
     }
-    // Weak / Half / Null (Libra).
     if ((v.head.flags & ti::VIEW_REVEAL) != 0 && (v.weakness != 0 || (v.head.flags & ti::VIEW_ELEMENTS_EXT) != 0)) {
         float ex = x;
         const uint8_t masks[3] = {v.weakness, v.half, v.null_};
@@ -776,7 +782,6 @@ bool target_info(batch& b, const input& in, uint32_t budget)
         }
         y += TI_LINE;
     }
-    // The seat edge, down the whole block.
     if (seat_c != 0) {
         solid(b, TI_EDGE_X, TI_TOP + dy, TI_EDGE_W, y - (TI_TOP + dy), seat_c);
     }
@@ -786,8 +791,7 @@ bool target_info(batch& b, const input& in, uint32_t budget)
 
 bool battle_log(batch& b, const input& in, uint32_t budget)
 {
-    // The chain header replaces the native chain counter: drawn whenever the chain is above 0, with or
-    // without log lines (0.1.59 drew it only while the log had lines, so the blocked native counter left a gap).
+    // Replaces the native chain counter (which is blocked): drawn whenever the chain is above 0.
     const bool chain_on = in.feed != nullptr && in.feed->chain_known != 0 && in.feed->chain != 0;
     if (in.log == nullptr && !chain_on) {
         return false;
@@ -802,7 +806,6 @@ bool battle_log(batch& b, const input& in, uint32_t budget)
     scope sc(b, budget);
     const float dy = in.boss_gauge != 0 ? BOSS_DY : 0.0f;
     const float w = LOG_RIGHT - LOG_X;
-    // "Battle Log" on the left, the chain on the right ("Chain 12 . Lv 2"), as the mockup.
     corner_header(b, LOG_X, LOG_TOP + dy, w, "Battle Log", false);
     if (chain_on) {
         line t;
@@ -815,9 +818,14 @@ bool battle_log(batch& b, const input& in, uint32_t budget)
         return sc.close();
     }
     const bl::view& v = *in.log;
-    // The lines, newest first from the bottom row up, each kept only while the element stays within its budget: an
-    // expanded log too long for the budget drops its oldest lines, never the whole element. The kept lines
-    // then move up to start at the first row.
+    // A line born within SLIDE_MS fades in at the bottom; when the log is full the others slide up one row with it.
+    const uint64_t born = v.lines[index[n - 1]].born_ms;
+    const uint64_t age = in.now > born ? in.now - born : 0;
+    const float born_t = born != 0 && age < SLIDE_MS ? static_cast<float>(age) / static_cast<float>(SLIDE_MS) : 1.0f;
+    const uint32_t rows = (v.head.flags & bl::VIEW_EXPANDED) != 0 ? bl::expanded_lines(v) : bl::compact_lines(v);
+    const float slide_dy = n >= rows && n > 1 ? (1.0f - born_t) * LOG_PITCH : 0.0f;
+    // Newest first from the bottom row up, kept while the element stays within budget: a long log drops its oldest
+    // lines, never the whole element.
     const float a0 = b.alpha;
     const uint32_t lines_from = b.count();
     const uint32_t refused = b.refused();
@@ -829,8 +837,8 @@ bool battle_log(batch& b, const input& in, uint32_t budget)
             continue;
         }
         const uint32_t before = b.count();
-        b.alpha = a0 * (static_cast<float>(alpha[k]) / 128.0f);
-        log_line(b, in, v, v.lines[index[k]], LOG_LINES_Y + dy + static_cast<float>(k) * LOG_PITCH);
+        b.alpha = a0 * (static_cast<float>(alpha[k]) / 128.0f) * (k == n - 1 ? born_t : 1.0f);
+        log_line(b, in, v, v.lines[index[k]], LOG_LINES_Y + dy + static_cast<float>(k) * LOG_PITCH + slide_dy);
         if (b.refused() != refused || b.count() - sc.start > budget) {
             b.truncate(before);
             b.forgive(refused);
@@ -864,6 +872,32 @@ output compose(batch& b, const input& in)
     run(EL_TARGET, target_info, BUDGET_TARGET);
     run(EL_PARTY, party_list, BUDGET_PARTY);
     return out;
+}
+
+text_style hud_text(uint32_t core)
+{
+    return hud(core);
+}
+
+text_style hud_label(uint32_t core)
+{
+    text_style st = label(theme::active().row);
+    st.core = core;
+    return st;
+}
+
+float status_mark(batch& b, const icons::set* set, uint8_t theme_icons, float x, float y, uint32_t id, int32_t seconds,
+                  float size)
+{
+    input in = {};
+    in.icon_set = set;
+    in.theme_icons = theme_icons;
+    return draw_status(b, in, x, y, id, seconds, false, size);
+}
+
+float grouped_number(batch& b, float x, float y, float em, uint32_t v, const text_style& st, uint32_t align)
+{
+    return grouped(b, x, y, em, v, st, align);
 }
 
 }  // namespace ilc::overlay::hud_scene

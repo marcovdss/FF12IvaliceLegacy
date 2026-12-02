@@ -1,22 +1,3 @@
-"""Host tests for the Wait engine (native/coop/src/wait). No game run, nothing deployed; the exe is only read
-(IVALICE_LEGACY_GAME, a copy) for the image twin and the unicorn classes.
-
-* the rule: the installed reference's 216-case Wait matrix (three seats, modes CLOSED/LIST/TARGET, participating or
-  not) restated, then the same rule over four seats with a benched role (9^4 cases): a pause only when at least one
-  seat participates and every participating seat's menu is open; benched and absent seats never count;
-* the frontend id -> pause reason table, restated from the decoded jump table and checked against the stock function
-  0x255290 itself, run in unicorn for every id in both battle modes;
-* the game-thread decision: named cases (acquire, borrow, revalidate and re-acquire, hand over, release, another
-  frontend's reason, Active mode, not in play, the WAIT bit off) and invariants over every input combination;
-* the engine on a synthetic image with doubles of the four game functions: acquire/aggregate, release/lock clear/
-  aggregate in that order, the request's epoch and age (stale = released), Active never pauses and a reason taken in
-  Wait is released with the lock clear after a switch to Active, hand-over to a stock reason-0 frontend, borrowing
-  a stock-held reason, revalidation after a stock release, the kill switch (WAIT off) and a non-play game mode;
-  attach fails closed on foreign bytes;
-* unicorn on the hooked twin: the UT-01 tick calls 0x226BE0 with ECX/EDX/R8D/R9D = 0 and both stack arguments -1 on
-  a Win64-aligned stack, then 0x226280, then the stock UI tick; a release calls 0x225CD0(0, -1), 0x182DA0, 0x226280;
-  hand-over and borrow call nothing but the stock tick.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -113,7 +94,6 @@ def declare(d):
 
 
 class WaitWorld:
-    """The patch layer installed on the twin (subsystem_live needs it), the UT-01 tick attached."""
 
     def __init__(self):
         self.w = gt.world()
@@ -217,8 +197,6 @@ class WaitMatrixTest(unittest.TestCase):
         return bool(self.d.ILCT_WaitPauseWanted(views(*seats)))
 
     def test_the_216_case_reference_matrix(self):
-        # The installed reference's offline table: three seats, each CLOSED/LIST/TARGET, participating or not.
-        # Restated: a pause exactly when some seat participates and every participating menu is not CLOSED.
         cases, paused = 0, 0
         for modes in itertools.product((CLOSED, LIST, TARGET), repeat=3):
             for enabled in itertools.product((False, True), repeat=3):
@@ -268,7 +246,6 @@ class ReasonTableTest(unittest.TestCase):
 @unittest.skipUnless(NATIVE and GAME and pe.unicorn is not None and pe.capstone is not None,
                      'requires the pinned MSYS2 g++, IVALICE_LEGACY_GAME, unicorn and capstone')
 class ReasonOracleTest(unittest.TestCase):
-    """0x255290 itself, run in unicorn on the twin for ids 0..0x1A in both modes, agrees with our copy."""
 
     def test_the_stock_function_agrees(self):
         ww = wait_world()
@@ -301,7 +278,6 @@ class ReasonOracleTest(unittest.TestCase):
             ww.twin.reset()
 
 
-# ---- the decision ------------------------------------------------------------------------------------------------------
 @native_test
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
 class DecisionTest(unittest.TestCase):
@@ -369,7 +345,6 @@ class DecisionTest(unittest.TestCase):
 
 # ---- the engine with doubles ---------------------------------------------------------------------------------------------
 class FakeGame:
-    """The four functions, recorded; acquire/release set and clear reason 0's bit in the synthetic image."""
 
     def __init__(self, img):
         self.img, self.calls = img, []
@@ -576,8 +551,6 @@ class EngineTest(unittest.TestCase):
 @unittest.skipUnless(NATIVE and GAME and pe.unicorn is not None and pe.capstone is not None,
                      'requires the pinned MSYS2 g++, IVALICE_LEGACY_GAME, unicorn and capstone')
 class Ut01WaitEmulationTest(unittest.TestCase):
-    """The engine runs first in the UT-01 tick: the pause-reason calls, their arguments, the stack alignment, and the
-    hand-over and borrow rules, on the hooked twin."""
 
     @classmethod
     def setUpClass(cls):
@@ -697,8 +670,6 @@ class Ut01WaitEmulationTest(unittest.TestCase):
 
     def test_stale_liveness_gives_back_an_owned_pause(self):
         self.prepare(requested=True, owned=True)
-        # A request published at the stale moment would keep the pause if the normal handler ran (see the instrument
-        # below); with the liveness record stale only the stale handler runs, and it trusts no request.
         self.ww.d.ILCT_WaitPublish(EPOCH, GEN, 1, self.STALE)
         b = self.run_tick(held=1, clock=self.STALE)
         self.assertEqual(b['calls'], [FN_RELEASE, FN_CLEAR_LOCK, FN_AGGREGATE, UI_TICK])

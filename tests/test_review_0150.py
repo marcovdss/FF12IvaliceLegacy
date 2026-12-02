@@ -1,10 +1,3 @@
-"""Review fixes of Ivalice Legacy 0.1.50: Montblanc's no-campaign line is true after a new game that was saved but not
-loaded again (it asks you to save and load); a game that is not Ivalice Legacy stays silent; every later step of the topic
-(a window's close or failure, a retry, the next page, the menu's choice, the talk coming back to the menu) runs under pcall,
-so an error is logged and the talk ends; any indexable dialog target whose open is callable counts, and the reward boxes use
-the same test; a topic window that reports a busy or conflict reason after it was accepted is opened once more. Every change
-carries a control. Static: the prototypes with mocked dialogue windows whose callbacks arrive later; nothing here touches a
-game or a save."""
 import re
 import unittest
 from pathlib import Path
@@ -116,10 +109,6 @@ class Review0150Tests(unittest.TestCase):
             return w
 
 
-        # The dialogue world with three more window modes ('busy', 'conflict': accepted, then onError with the plugin's busy or conflict
-        # reason, no onClose; 'busy-close': that onError, then a late onClose from the same handle) and two helpers: topicBusyNow()
-        # reads the runtime's topicBusy (an upvalue of watchTopic, through debug.getupvalue), notLegacy()/legacyAgain() make the exe
-        # check fail or pass.
         TOPIC_WORLD_H = TOPIC_WORLD
         _old = "    if mode == 'error' then later(function() if t.onError then t.onError('late failure') end end)\n"
         assert TOPIC_WORLD_H.count(_old) == 1
@@ -159,7 +148,7 @@ class Review0150Tests(unittest.TestCase):
             return w
 
 
-        # ---- M1: a new game that has been saved but not loaded again still has no campaign: the line asks for both, claims nothing
+        # ---- a new game that has been saved but not loaded again still has no campaign: the line asks for both, claims nothing
         got = topic_world_h().execute(r'''
           local o = {}
           handlers.onNewGameStart()
@@ -196,7 +185,7 @@ class Review0150Tests(unittest.TestCase):
               and "event.registerEventSync('onNewGameStart', function() reset(); freshGame = true return true end)" in RT50
               and [x.strip() for x in re.findall(r'\n\s*campaign = [^\n]*', RT50)] == ['campaign = name'])
 
-        # ---- L1: legacyMode() first (silent under a game that is not Ivalice Legacy), then no campaign gives the line
+        # ---- legacyMode() first (silent under a game that is not Ivalice Legacy), then no campaign gives the line
         got = topic_world_h().execute(r'''
           local o = {}
           handlers.onNewGameStart()
@@ -228,7 +217,7 @@ class Review0150Tests(unittest.TestCase):
         check('L1: topic() tests legacyMode() before the campaign (0.1.51 shape: the talk ends through endTalk)',
               0 <= topic_src.find('if not legacyMode() then endTalk(generation) return end') < topic_src.find('if not campaign then'))
 
-        # ---- L3: every later topic step runs under pcall; an error is logged and clears topicBusy
+        # ---- every later topic step runs under pcall; an error is logged and clears topicBusy
         got = topic_world_h().execute(r'''
           local o = {}
           campaign(3); handlers.load('C:/saves/LEGCY_000', {schema=1, campaign='LEGCY_000', claimedRank=2})
@@ -299,7 +288,7 @@ class Review0150Tests(unittest.TestCase):
               and "after(TOPIC_RETRY_MS, function() step(generation, 'window retry', open, kind, options, fail, tries, generation) end)" in RT50
               and "step(generation, 'window retry', open, kind, options, fail, 1, generation)" in RT50)
 
-        # ---- L4: dialogTarget accepts any indexable value whose open (read under pcall) is callable; speak() uses it
+        # ---- dialogTarget accepts any indexable value whose open (read under pcall) is callable; speak() uses it
         got = topic_world_h().execute(r'''
           local o = {}
           campaign(3); handlers.load('C:/saves/LEGCY_000', {schema=1, campaign='LEGCY_000', claimedRank=2})
@@ -350,8 +339,6 @@ class Review0150Tests(unittest.TestCase):
                  and not logged('claim failed') and not logged('menu choice failed') and topicBusyNow() == false
         ''')
         got = tuple(got[:3]) + (got_r,) + tuple(got[3:])
-        # a real userdata plugin: Python objects reach Lua as userdata (lupa); a missing attribute raises when indexed, as a
-        # userdata without that field may
         class _PyTarget:
             def __init__(self, fn=None):
                 if fn is not None:

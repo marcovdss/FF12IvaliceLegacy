@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op overlay: the Legacy script states (see states.h).
+// Legacy script states (see states.h).
 #include "overlay/states.h"
 
 #include "control/control.h"
@@ -14,8 +14,7 @@ namespace {
 
 namespace sf = hud::snapfacts;
 
-// The bridge's latest push (any thread writes through ingest: the bridge runs on the Lua script thread), with when it
-// arrived. A seqlock of its own: ilc_hud_states is 296 bytes (a record_slot would do; kept explicit for the pair).
+// The bridge's latest push and its arrival time, under its own seqlock (ilc_hud_states is 296 bytes).
 struct pushed_slot {
     volatile uint32_t seq;
     volatile uint32_t valid;
@@ -231,7 +230,7 @@ uint8_t proc_for(const record& r, uint32_t actor, uint64_t since, uint64_t now)
 void ingest(const ilc_hud_states& pushed, uint64_t now_ms)
 {
     while (__atomic_exchange_n(&g_ingest_lock, 1u, __ATOMIC_ACQUIRE) != 0) {
-        // two pushes at once from two Lua threads: the later waits for a copy of 296 bytes
+        // Two Lua threads may push at once: the later waits for the 296-byte copy.
     }
     const uint32_t odd = __atomic_add_fetch(&g_pushed.seq, 1u, __ATOMIC_ACQ_REL);
     __atomic_thread_fence(__ATOMIC_RELEASE);
@@ -258,7 +257,7 @@ void step(uint64_t now_ms)
                        control::current_state() == control::STATE_ON && patch::subsystem_live(ILC_SUBSYS_RENDER) &&
                        hud::snapshot::read(snap) && snap.head.epoch == srec.head.epoch;
     // The push is stamped on the script thread, the beat's clock was read before it: a push stamped a little after
-    // `now_ms` is fresh too (review: no one-beat blink), at most SKEW_MS ahead.
+    // `now_ms` is fresh too (no one-beat blink), at most SKEW_MS ahead.
     const bool fresh = world && read_pushed(&pushed, &at) &&
                        (now_ms >= at ? now_ms - at <= STALE_MS : at - now_ms <= SKEW_MS);
     if (!fresh) {

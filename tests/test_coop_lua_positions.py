@@ -1,6 +1,3 @@
-"""The co-op settings store addresses bridge record fields by position in the schema (field order is part of the ABI).
-This checks the kind and range at each position, so a reordered or retyped field fails here instead of silently
-writing the wrong byte."""
 import unittest
 from pathlib import Path
 
@@ -25,7 +22,8 @@ EXPECT = {  # (schema struct, POSITIONS key): name -> (kind, min, max); containe
         'hudElements': ('VAL', 0, 0x1FFF), 'sharedCamera': ('VAL', 0, 1), 'guestInteractions': ('VAL', 0, 1),
         'townView': ('VAL', 0, 1), 'waitPause': ('VAL', 0, 1), 'guestPause': ('VAL', 0, 1),
         'logLinesCompact': ('VAL', 1, 8), 'logLinesExpanded': ('VAL', 5, 20), 'logFadeSeconds': ('VAL', 3, 15),
-        'hudTheme': ('BYTES',), 'hudStatusIcons': ('VAL', 0, 2)},
+        'hudTheme': ('BYTES',), 'hudStatusIcons': ('VAL', 0, 2), 'mainMenu': ('VAL', 0, 1), 'vanillaHud': ('VAL', 0, 1),
+        'menuBackdrop': ('VAL', 0, 2), 'menuFocus': ('VAL', 0, 1), 'menuAa': ('VAL', 0, 1)},
     ('ilc_seat_settings', 'seat'): {
         'character': ('VAL', 0, 255), 'colour': ('VAL', 0, 6), 'uiSounds': ('VAL', 0, 1), 'parked': ('VAL', 0, 1),
         'device': ('REC',), 'bindings': ('RECS',)},
@@ -124,7 +122,6 @@ class ViewPositions(unittest.TestCase):
                 self.assertTrue(0 <= index < count, f'{key}.{name}')
 
     def test_view_names_resolve_to_the_schema_names_we_expect(self):
-        """A renamed native field is allowed (the page does not use names); this documents today's names."""
         names = {('status', 'reason'): 'reason', ('status', 'reasonDetail'): 'reason_detail',
                  ('seatView', 'flags'): 'flags', ('entry', 'ownerSeat'): 'owner_seat', ('event', 'generation'): 'generation'}
         for (key, name), want in names.items():
@@ -134,7 +131,6 @@ class ViewPositions(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 class KillSwitchStatusRow(unittest.TestCase):
-    """The Status row shows the module's kill-switch state (status coop_switch) while the module is otherwise fine."""
 
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
@@ -165,9 +161,6 @@ class KillSwitchStatusRow(unittest.TestCase):
         self.assertEqual(blocked.kind, 'blocked')
 
     def test_live_and_dry_armed_reasons(self):
-        """The module reports DRY_ARMED while nothing beyond the CORE rows can act and LIVE once an armed subsystem may
-        act. The page shows "Ready (developer override: parts off)" and "Ready"; before FF12HinitDone (state ARMED) both read "Starting";
-        the kill switch's text still wins over either."""
         dry, live = self.C.enums.reason.DRY_ARMED, self.C.enums.reason.LIVE
         self.assertEqual(live, 17)
         ready_dry = self.classify(0, reason=dry)
@@ -184,8 +177,6 @@ class KillSwitchStatusRow(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 class GuestInteractionsDiagnostics(unittest.TestCase):
-    """Boot flag INTERACTIONS_FAILED: the status view reports it, and the page's Diagnostics row "Guest interactions"
-    is shown only while it is set. The page runs with the real modules and a recording Mod Menu."""
 
     HARNESS = MENU_DOUBLE + r"""
 local load, S, C, V, B, ST, D, F, page = ...
@@ -237,7 +228,6 @@ return P, calls
         return None
 
     def visibility(self, row_id):
-        """The last visibility the page sent for the row, or None when it sent none."""
         out = None
         for k in range(1, len(self.calls.visible) + 1):
             v = self.calls.visible[k][row_id]

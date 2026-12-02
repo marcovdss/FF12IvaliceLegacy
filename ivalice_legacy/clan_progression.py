@@ -1,8 +1,4 @@
-"""Offline Clan progression contract. No game hooks, stats, payments or save I/O.
-
-Callers supply the current campaign's ledger on every load (None means empty).
-Fixture rules are deliberately kept out of the shipped catalogue.
-"""
+"""Offline Clan progression contract. No game hooks, stats, payments or save I/O."""
 from dataclasses import dataclass
 import re
 
@@ -142,11 +138,7 @@ class Ledger:
 
 
 def resolve(ledger, actor, identity, equipment, rules):
-    """Return applicable owned rule IDs, without applying any numerical effect.
-
-    Unknown owned IDs remain in the ledger but confer nothing. All catalogue
-    IDs must be unique. Native selected-board state is intentionally no input.
-    """
+    """Return applicable owned rule IDs without applying any effect; unknown owned IDs confer nothing."""
     rules = tuple(rules)
     if len({r.rule_id for r in rules}) != len(rules):
         raise ValueError('Duplicate catalogue rule ID')

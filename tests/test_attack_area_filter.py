@@ -1,4 +1,3 @@
-"""No-game contracts for the greatsword-only cleave filter and its Forge 228 adapter."""
 from pathlib import Path
 import unittest
 
@@ -58,7 +57,6 @@ class AttackAreaFilterTests(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires Lupa Lua5.5')
 class Forge228AdapterTests(unittest.TestCase):
-    """Runs the adapter against a stand-in for Forge's 228 (the real one is checked in the lab, not shipped here)."""
 
     def load(self, with_filter=True):
         lua = LuaRuntime(unpack_returned_tuples=True)

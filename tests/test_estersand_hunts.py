@@ -1,4 +1,3 @@
-"""Exact checks for the Estersand hunts battle-logic overlay (dst_a section 3) in the main package's area AI."""
 from pathlib import Path
 import copy
 import json

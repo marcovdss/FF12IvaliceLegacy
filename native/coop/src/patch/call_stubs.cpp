@@ -1,39 +1,17 @@
-// Ivalice Legacy co-op module: the call-row stubs (see call_island.h).
-//
-// Per call row k (0..24):
-//
-//   ilc_call_entry_k   jmp qword [ilc_call_slot + 8k]. No unwind data: a single jump at a call boundary, so an
-//                      unwinder treats it as a leaf and finds site+5 at [rsp]. Touches no register, flag or
-//                      stack slot: the closed gate is stock bit for bit.
-//   ilc_call_slow_k    the open gate. Frame (C = RSP after the prolog, E = RSP at entry, [E] = site+5):
-//                        C+0x000  shadow space for the call below
-//                        C+0x020  patch::ctx (0x100 bytes)
-//                        C+0x120  RFLAGS as pushed by the prolog; later the tail continuation
-//                        C+0x128  the return address (site+5); in RETURN mode the resume address
-//                      Prolog `pushfq; lea rsp,[rsp-0x120]` is described by two UWOP_ALLOC_SMALL codes, so every
-//                      instruction after the prolog unwinds to E with RIP = [E]. It saves RCX and k, calls
-//                      ilc_call_common, restores every general register, XMM0-5 and RFLAGS from the ctx and leaves
-//                      by `lea rsp,[rsp+0x120]; ret` (TAIL: into the continuation, the original return address
-//                      still on the stack) or `lea rsp,[rsp+0x128]; ret` (RETURN: as if the callee had returned).
-//                      The only instructions whose RSP differs from the unwind data are the two that restore
-//                      RFLAGS (push [ctx.rflags]; popfq); neither can fault.
-//   ilc_call_common    one function with its own unwind data (`lea rsp,[rsp-0x78]`): saves the rest of the
-//                      machine state, calls ilc_call_dispatch, and either stores the continuation (TAIL/RETURN)
-//                      or, for CALL_AROUND, calls the callee from inside its own frame (shadow space and ten
-//                      stack-argument qwords copied from the game's frame), saves what it returned and calls
-//                      ilc_call_after. A walk from inside the callee then goes callee -> ilc_call_common ->
-//                      ilc_call_slow_k -> site+5.
-//
-// The ctx offsets are patch::ctx's (static_asserts in patch_engine.h); ctx.reserved at 0x68 carries the exit mode
-// the dispatcher chose (0 TAIL, 1 RETURN, 2 AROUND).
+// entry_k: jmp [ilc_call_slot + 8k], no unwind data, touches nothing: a closed gate is stock bit for bit.
+// slow_k: `pushfq; lea rsp,[rsp-0x120]` (two UWOP_ALLOC_SMALL) so every later instruction unwinds to entry RSP.
+// Frame: C+0 shadow, C+0x20 ctx (0x100), C+0x120 RFLAGS then the tail continuation, C+0x128 return address or resume.
+// Leaves by `lea rsp,[rsp+0x120]; ret` (TAIL) or `+0x128` (RETURN). Only the RFLAGS restore disagrees with the unwind
+// data, and it cannot fault. ilc_call_common (`lea rsp,[rsp-0x78]`) calls the callee itself for CALL_AROUND.
+// ctx.reserved at 0x68: 0 TAIL, 1 RETURN, 2 AROUND.
 #include "patch/call_island.h"
 
-static_assert(ilc::patch::island::ROWS == 25, "the .irp lists below name 25 call rows");
+static_assert(ilc::patch::island::ROWS == 33, "the .irp lists below name 33 call rows");
 
-#define ILC_CALL_K "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24"
+#define ILC_CALL_K "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32"
 
 asm(".text\n"
-    // ---- entries (leaf jumps) ----
+    // Leaf jumps.
     ".irp k," ILC_CALL_K "\n"
     "    .p2align 4\n"
     "    .globl ilc_call_entry_\\k\n"
@@ -41,7 +19,7 @@ asm(".text\n"
     "    jmpq *ilc_call_slot+8*\\k(%rip)\n"
     ".endr\n"
 
-    // ---- slow paths (one per row, static unwind data) ----
+    // One slow path per row, static unwind data.
     ".irp k," ILC_CALL_K "\n"
     "    .p2align 4\n"
     "    .globl ilc_call_slow_\\k\n"
@@ -54,7 +32,7 @@ asm(".text\n"
     "    .seh_stackalloc 0x120\n"
     "    .seh_endprologue\n"
     "    movq %rcx, 0x98(%rsp)\n"          // ctx.rcx
-    "    movq $\\k, 0x118(%rsp)\n"         // ctx.index = k (the dispatcher turns it into the row)
+    "    movq $\\k, 0x118(%rsp)\n"         // ctx.index = k; the dispatcher turns it into the row
     "    leaq 0x20(%rsp), %rcx\n"
     "    call ilc_call_common\n"
     "    movdqu 0x20(%rsp), %xmm0\n"
@@ -92,7 +70,6 @@ asm(".text\n"
     "    .seh_endproc\n"
     ".endr\n"
 
-    // ---- shared body ----
     "    .p2align 4\n"
     "    .globl ilc_call_common\n"
     "    .def ilc_call_common; .scl 2; .type 32; .endef\n"
@@ -205,7 +182,6 @@ asm(".text\n"
     "    ret\n"
     "    .seh_endproc\n"
 
-    // ---- tables for the C++ side ----
     "    .section .rdata,\"dr\"\n"
     "    .p2align 3\n"
     "    .globl ilc_call_entry_table\n"

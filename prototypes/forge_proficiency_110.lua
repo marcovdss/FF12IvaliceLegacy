@@ -1,5 +1,4 @@
--- Forge config/functions/110.lua: Proficiency (prototypes/proficiency_runtime.lua). The original always runs first;
--- the shared runtime is loaded once for all Proficiency adapters.
+-- Forge 110: Proficiency. The original always runs first.
 local N = 110
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/' .. N .. '.lua', 't', _ENV))()
 local R = rawget(_G, 'IvaliceLegacyProficiency')
@@ -14,8 +13,7 @@ if not R then
   rawset(_G, 'IvaliceLegacyProficiency', R)
   print('Legacy Proficiency: ' .. R.Proficiency.version .. ' ready')
 end
--- Family Mend (prototypes/family_identities.lua): a rod boosts the wielder's healing spells, inside
--- Proficiency so its overflow logic judges the boosted amount.
+-- Family Mend runs inside Proficiency so its overflow logic judges the boosted heal.
 local Family = rawget(_G, 'IvaliceLegacyFamily')
 if not Family then
   local chunk = loadfile('scripts/IvaliceLegacy/family_identities.lua', 't', _ENV)

@@ -116,7 +116,6 @@ class Plan(unittest.TestCase):
         self.assertFalse(rows & {('mic_a', 0), ('mic_b', 0)}, 'Battery Mimic machinery')
 
     def test_offensive_steps_aim_at_a_foe(self):
-        """Ram, Gnaw, Lunge, Leech 2, Choco-Comet, Screwtail, fangs, breaths, spells and Attack must never pick an ally."""
         offensive = {150, 427, 428, 429, 415, 426, 406, 340, 377, 369, 367, 296, 370, 371, 385, 60}
         for family in self.PLAN['families']:
             for row in family['scripts']:
@@ -134,7 +133,6 @@ class Plan(unittest.TestCase):
                             self.assertNotEqual(conditions[0][0], 1, (family['family'], row['area'], row['script'], action))
 
     def test_every_one_shot_step_cannot_loop(self):
-        """Each action or move is guarded by a flag the next step enables, so a rescan of the group cannot repeat it."""
         for family in self.PLAN['families']:
             for row in family['scripts']:
                 for op in row['ops']:

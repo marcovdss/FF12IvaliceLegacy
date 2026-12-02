@@ -1,8 +1,3 @@
-"""Tests for the patch appliers.
-
-Synthetic tests need no game data. The full build test runs only when IVALICE_LEGACY_GAME points at an
-installed game:  python -m unittest discover -s tests
-"""
 from pathlib import Path
 import json
 import os
@@ -17,7 +12,6 @@ from ivalice_legacy import patches
 
 
 def synthetic_shops(shops):
-    """Build a shop-table section: shops = [[(condition, threshold, [items]), ...], ...]."""
     out = bytearray(b'\x64\x00\x00\x00\x08\x00' + struct.pack('<HI', len(shops), 12))
     shop_rows = len(out)
     out += bytes(8 * len(shops))
@@ -133,7 +127,6 @@ class StoryStockTest(unittest.TestCase):
 
 
 def synthetic_area(stats_rows, unit_rows):
-    """AR03 file with section 4 (units: stats row index at +34) and section 7 (56-byte stats rows)."""
     def st2e(rows, stride):
         return b'st2e' + struct.pack('<III', len(rows), stride, 16) + b''.join(rows)
     units = st2e([bytes(34) + struct.pack('<H', r) + bytes(14) for r in unit_rows], 50)
@@ -246,7 +239,6 @@ GILT_MEASURE = 4244
 
 
 class GiltMeasureRecipeTest(unittest.TestCase):
-    """Weapons pillar (0.1.34): the Chemist's measure is sold from P3 in Rabanastre; a single stock change."""
 
     def test_recipe_places_it_once_per_shop(self):
         recipe = json.loads((Path(__file__).resolve().parents[1] / 'patches/story_stock.json').read_text())
@@ -282,7 +274,6 @@ if __name__ == '__main__':
 
 
 class LootMovesTest(unittest.TestCase):
-    """Synthetic EBP chest section and AR03 unit table."""
 
     def ebp(self):
         record = struct.pack('<Ihh4B6H', 7, 0, 0, 0, 0, 100, 0, 4211, 1, 4274, 4274, 0, 0)

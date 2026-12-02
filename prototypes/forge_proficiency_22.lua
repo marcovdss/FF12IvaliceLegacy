@@ -1,5 +1,4 @@
--- Forge config/functions/22.lua: Proficiency (prototypes/proficiency_runtime.lua). The original always runs first;
--- the shared runtime is loaded once for all Proficiency adapters.
+-- Forge 22: Proficiency. The original always runs first.
 local N = 22
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/' .. N .. '.lua', 't', _ENV))()
 local R = rawget(_G, 'IvaliceLegacyProficiency')
@@ -14,8 +13,7 @@ if not R then
   rawset(_G, 'IvaliceLegacyProficiency', R)
   print('Legacy Proficiency: ' .. R.Proficiency.version .. ' ready')
 end
--- Family Unseen (prototypes/family_identities.lua): ninja swords ignore weapon and shield evasion.
--- Outside Proficiency, so the Samurai's aim stays its own decision. (Guns: True aim is on Forge 44.)
+-- Family Unseen, outside Proficiency so the Samurai's aim stays its own decision.
 local Family = rawget(_G, 'IvaliceLegacyFamily')
 if not Family then
   local chunk = loadfile('scripts/IvaliceLegacy/family_identities.lua', 't', _ENV)

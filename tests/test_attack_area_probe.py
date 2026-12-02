@@ -1,4 +1,3 @@
-"""No-game contracts for the read-only Attack area probe."""
 from pathlib import Path
 import unittest
 

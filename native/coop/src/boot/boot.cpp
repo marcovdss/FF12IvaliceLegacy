@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: start-up, readiness and shutdown (see boot.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -32,14 +31,25 @@
 #include "hud/party_rows.h"
 #include "hud/rings.h"
 #include "hud/snapshot.h"
+#include "hud/target_circle.h"
 #include "hud/target_info.h"
 #include "hud/world_marks.h"
 #include "frontend/frontend.h"
 #include "interaction/interaction.h"
 #include "interaction/prompt.h"
+#include "interaction/treasure_log.h"
 #include "isolation/isolation.h"
 #include "overlay/feed.h"
+#include "overlay/diorama.h"
+#include "overlay/map_build.h"
+#include "overlay/backdrop.h"
+#include "overlay/backdrop_pack.h"
+#include "overlay/backdrop_scene.h"
+#include "overlay/menu_aa.h"
+#include "overlay/diorama_input.h"
+#include "overlay/diorama_stage.h"
 #include "overlay/hide.h"
+#include "overlay/never_draw.h"
 #include "overlay/icons.h"
 #include "overlay/overlay.h"
 #include "overlay/theme.h"
@@ -55,22 +65,20 @@ namespace ilc::boot {
 namespace {
 
 constexpr DWORD INIT_THREAD_STACK = 256 * 1024;
-constexpr uint32_t PATCH_BUSY_ATTEMPTS = 4;   // installs tried while a thread sits in a site (each probes 8 times)
+constexpr uint32_t PATCH_BUSY_ATTEMPTS = 4;   // each probes 8 times
 constexpr uint32_t PATCH_BUSY_WAIT_MS = 100;
 constexpr uint32_t STEP_BEFORE_ARM = 0x80;
 constexpr uint32_t EVENT_CAP = 32;
 constexpr uint32_t DETAIL_INPUT_TIMEOUT = 0x100;
-constexpr uint32_t SETTINGS_EVERY = 5;        // co-op beats between looks at the applied settings and live park
-constexpr uint64_t REAP_AFTER_MS = 100;       // the game thread has not ticked for this long: reap its queue
+constexpr uint32_t SETTINGS_EVERY = 5;        // co-op beats between settings and live park checks
+constexpr uint64_t REAP_AFTER_MS = 100;       // game thread silent this long: reap its queue
 constexpr wchar_t GUARD_PREFIX[] = L"Local\\IvaliceLegacyCoop_";
 
-// Status: written by the FF12Hinit thread, the init thread, the watcher thread and the cleanup thread; read by
-// bridge calls. Held only to copy four words.
+// Written by the FF12Hinit, init, watcher and cleanup threads; read by bridge calls.
 SRWLOCK g_status_lock = SRWLOCK_INIT;
 status g_status = {ILC_STATE_INERT, ILC_REASON_NONE, 0, 0};
 
-// Arming and stopping exclude each other: the init thread arms only if cleanup has not begun, and cleanup disarms
-// after taking this lock, so a late install can never re-arm a module that is shutting down.
+// Arming and cleanup exclude each other, so a late install can never re-arm a module that is shutting down.
 SRWLOCK g_arm_lock = SRWLOCK_INIT;
 volatile uint32_t g_stopping = 0;
 
@@ -82,7 +90,7 @@ HANDLE g_guard = nullptr;     // held for the life of the process
 HANDLE g_thread = nullptr;
 HANDLE g_stop = nullptr;
 HANDLE g_settled_event = nullptr;
-host g_host;                  // resolved once in on_init
+host g_host;
 const host* volatile g_test_host = nullptr;
 host g_test_host_copy;
 step_hook_fn volatile g_step_hook = nullptr;
@@ -129,7 +137,7 @@ uint32_t flags_now()
     return f;
 }
 
-// Once cleanup has begun, a step changes nothing: it must not overwrite INERT / SHUT_DOWN or BOOT_ABORTED.
+// After cleanup began, INERT / SHUT_DOWN or BOOT_ABORTED must not be overwritten.
 void step(uint32_t s)
 {
     if (stopping()) {
@@ -144,10 +152,8 @@ void step(uint32_t s)
     }
 }
 
-void init_steps();   // FF12Hinit's checks (defined after on_init)
+void init_steps();
 
-// ---- hook.log ----------------------------------------------------------------------------------------------------
-// Names from the schema's own tables, so a line reads "state READY, reason LIVE" without a lookup.
 #define ILC_NAME_CASE(prefix, name, value, doc) \
     case value:                                 \
         return #name;
@@ -200,7 +206,6 @@ void log_status(const char* what)
     log::post(trouble ? log::ERR : log::INFO, l);
 }
 
-// After the boot's attach step: what runs and what does not.
 void log_attach()
 {
     const uint32_t faulted = patch::faulted_mask();
@@ -216,7 +221,6 @@ void log_attach()
     }
 }
 
-// Every applied settings record (verbose): its generation, the arm mask it asks for and the player options.
 void log_applied(const ilc_settings& s)
 {
     const uint32_t mask = options::effective_subsystems(s);
@@ -232,7 +236,6 @@ void log_applied(const ilc_settings& s)
     log::post(log::INFO, l, log::VERBOSE);
 }
 
-// Once per beat on the co-op thread: changes worth a line, then the queue goes to hook.log.
 struct log_watch {
     uint32_t faulted;
     uint32_t coop_switch;
@@ -240,16 +243,16 @@ struct log_watch {
     uint32_t reason;
     uint64_t toggles;
     bool seen;
-    bool live_logged;   // the first DRY_ARMED -> LIVE is a normal line; later reason changes are verbose
-    bool prompt_logged; // the guests' prompt state (IX-21) was written once, at the first live beat with co-op on
-    uint64_t zero_output;     // hud zero_output already reported
-    uint64_t zero_warned_ms;  // module clock of the last HUD warning (0 = none yet)
-    uint64_t dump_ms;         // module clock of the last developer HUD dump (0 = none yet)
-    uint64_t declined_matrix; // hud declined_matrix already reported
+    bool live_logged;   // the first DRY_ARMED -> LIVE is a normal line; later changes are verbose
+    bool prompt_logged; // IX-21, logged once
+    uint64_t zero_output;
+    uint64_t zero_warned_ms;  // 0 = none yet
+    uint64_t dump_ms;         // 0 = none yet
+    uint64_t declined_matrix;
     uint64_t matrix_warned_ms;
 };
 
-// diagnostics.developer of the applied settings (co-op thread): the HUD readings below are logged only while it is on.
+// Co-op thread only.
 bool g_developer = false;
 constexpr uint64_t HUD_LOG_MS = 30000;
 
@@ -258,10 +261,6 @@ int64_t milli(float f)
     return static_cast<int64_t>(f * 1000.0f);
 }
 
-// The HUD lines of a beat. A warning (normal level, at most one per HUD_LOG_MS) when replays drew sprites or bars but
-// the game's draws added nothing to the render ring; with Developer options on, every HUD_LOG_MS, the frame hook's
-// readings (its cost, why frames were not drawn, what the last frame drew, the draw space and the probe), so a
-// playtest's hook.log answers "is the co-op HUD drawing, where, and at what cost" without a counters dump.
 void hud_lines(log_watch& w, uint64_t now)
 {
     const hud::counters* cv = hud::stats();
@@ -297,8 +296,7 @@ void hud_lines(log_watch& w, uint64_t now)
     const hud::budget_view bv = hud::budget();
     log::line z;
     z.s(hud::driver::layer_enabled() ? "HUD layer: ON (experiment: Developer options + HUD test draw)"
-                                     : "HUD layer: off (0.1.57 interim: the game's own command menu, battle log, Target "
-                                       "Info and party list; seat lines, diamonds and the low-HP glow stay)")
+                                     : "HUD layer: off (the overlay draws the HUD; this native replay layer is unused)")
         .s("; refused frames ").u(hud::driver::stats()->layer_off);
     log::post(log::INFO, z);
     log::line a;
@@ -323,8 +321,7 @@ void hud_lines(log_watch& w, uint64_t now)
         .s(", refused ").u(c.probe_hot_failed).s("; child-space frames ").u(c.canvas_child_space)
         .s(", no-matrix frames ").u(c.canvas_declined_matrix);
     log::post(log::INFO, g);
-    // The probe's busiest call sites (module offsets: name them with the build's .map, image base 0x180000000).
-    // The guests' prompt (IX-21): its arming, its gate and what the drawer did (the "!" over a guest).
+    // Probe hot spots are module offsets (image base 0x180000000 in the .map).
     {
         const interaction::prompt::status_view ps = interaction::prompt::status();
         const interaction::prompt::counters* pc = interaction::prompt::stats();
@@ -337,6 +334,82 @@ void hud_lines(log_watch& w, uint64_t now)
             .s("; guest finds ").u(interaction::stats()->private_finds).s(", menu opens ")
             .u(interaction::stats()->menu_opens);
         log::post(log::INFO, p);
+    }
+    {
+        const hud::battle_log::counters* bc = hud::battle_log::stats();
+        const hud::battle_log::ring_view rv = hud::battle_log::ring_stats();
+        const interaction::treasure_log::counters* tc = interaction::treasure_log::stats();
+        const auto u = [](const volatile uint64_t& c) { return __atomic_load_n(&c, __ATOMIC_RELAXED); };
+        log::line b;
+        b.s("battle log: pushed ").u(u(bc->pushed)).s(", drained ").u(u(bc->drained)).s(", lines ").u(u(bc->lines))
+            .s(", held beats ").u(u(bc->held)).s(", discarded ").u(u(bc->discarded)).s(", aged ").u(u(bc->aged))
+            .s(", lost ").u(rv.lost).s("; treasure: TL-01 notices ").u(u(tc->log_notices)).s(", TL-02 opens ")
+            .u(u(tc->no_pause_opens)).s(", stock in flight ").u(u(tc->stock_in_flight)).s(", stock other ")
+            .u(u(tc->stock_other));
+        log::post(log::INFO, b);
+    }
+    {
+        const overlay::backdrop::counters* kc = overlay::backdrop::stats();
+        const overlay::backdrop::status_view ks = overlay::backdrop::status();
+        const auto u = [](const volatile uint64_t& c) { return __atomic_load_n(&c, __ATOMIC_RELAXED); };
+        log::line k;
+        k.s("menu backdrop: ").s(ks.choice == ILC_MENU_BACKDROP_SCENE ? "scene" : ks.choice != 0 ? "test card" : "black")
+            .s(", pins ").u(ks.pins).s(", state ").u(ks.state)
+            .s(ks.ready != 0 ? (ks.kind == 2 ? " (scene ready)" : " (card ready)") : "").s("; acquired ")
+            .u(u(kc->acquired)).s(", released ")
+            .u(u(kc->released)).s(" (forced ").u(u(kc->forced)).s("), rendered ").u(u(kc->rendered)).s(", refused ")
+            .u(u(kc->render_failed)).s(" (why ").u(ks.why).s("), waited resource ").u(u(kc->wait_resource))
+            .s(" / overlay ").u(u(kc->wait_overlay)).s(", creates ").u(u(kc->creates)).s(" (failed ")
+            .u(u(kc->create_failed)).s(", code ").u(ks.create_code).s("), copies ").u(u(kc->composited))
+            .s(", pool refusals ").u(u(kc->acquire_failed)).s("; pool texture ").u(ks.pool_w).s(" x ").u(ks.pool_h)
+            .s(", buffers ").u(ks.pool_buffers).s(", flags ").x(ks.pool_flags).s(", bound ").u(ks.pool_created)
+            .s(", resource ").u(ks.pool_resource).s("; drawn ").u(ks.width).s(" x ").u(ks.height).s(" format ")
+            .u(ks.format).s(" (gpu ").i(ks.gpu).s(", scene ").i(ks.scene).s(")");
+        log::post(log::INFO, k);
+        const overlay::backdrop::pack::counters* pc = overlay::backdrop::pack::stats();
+        const overlay::backdrop::pack::status_view ps = overlay::backdrop::pack::status();
+        const overlay::backdrop::scene::status_view ss = overlay::backdrop::scene::status();
+        log::line q;
+        q.s("menu backdrop scene: pack ").s(ps.map).s(" state ").u(ps.state).s(" (why ").u(ps.why).s(" detail ")
+            .u(ps.detail).s("), wanted ").u(u(pc->wanted)).s(", dropped ").u(u(pc->dropped)).s(", read ")
+            .u(u(pc->started)).s(", loaded ").u(u(pc->loaded)).s(", refused ").u(u(pc->refused)).s(", discarded ")
+            .u(u(pc->discarded)).s(", freed ").u(u(pc->freed)).s("; last read ").u(ps.ms).s(" ms ").u(ps.size)
+            .s(" bytes; gpu phase ").u(ss.phase).s(", textures ").u(ss.textures).s("/").u(ss.texture_count)
+            .s(", upload ").u(ss.upload_frames).s(" frames ").u(ss.upload_ms).s(" ms, failed object ")
+            .u(ss.failed_object).s(" hr ").x(static_cast<uint32_t>(ss.failed_hr)).s("; scenes ").u(ss.scenes)
+            .s(" (").u(ss.draws).s(" draw calls), waits ").u(u(kc->scene_waits)).s(", area drops ")
+            .u(u(kc->area_drops));
+        log::post(log::INFO, q);
+        log::line im;
+        im.s("menu backdrop image: option ").s(overlay::backdrop::focus() != 0 ? "soft" : "sharp").s("; last draw ")
+            .u(ss.scale).s("x ").u(ss.ss_w).s(" x ").u(ss.ss_h).s(", anisotropy ").u(ss.anisotropy).s(", fallbacks ")
+            .u(ss.fallbacks).s(", uploaded ").u(ss.bytes).s(" bytes");
+        log::post(log::INFO, im);
+        log::line co;
+        co.s("menu backdrop compose: ").s(ss.soft != 0 ? "soft" : "normal").s(" blur (sigma ").u(ss.sigma_x100).s("/100 px, ")
+            .u(ss.taps).s(" taps), ").s(ss.graded != 0 ? "graded" : "plain").s(", ovals ").u(ss.ovals)
+            .s(" (generation ").u(ks.oval_drawn).s(" of ").u(ks.oval_gen).s(", composed again ").u(u(kc->composes))
+            .s("), last ").u(ss.compose_us).s(" us, blur target ").u(ss.blur_held);
+        log::post(log::INFO, co);
+        log::line ca;
+        ca.s("menu backdrop cache: image ");
+        if (ss.cache_zone != overlay::backdrop::scene::NO_ZONE) {
+            ca.s(overlay::map_build::zone_key(ss.cache_zone)).s(" ").u(ss.cache_w).s(" x ").u(ss.cache_h).s(" format ")
+                .u(ss.cache_format).s(", oval flat ").u(ss.cache_flat_x1000).s("/1000 (").u(ss.cache_bytes).s(" bytes)");
+        } else {
+            ca.s("none");
+        }
+        ca.s("; made ").u(ss.bakes).s(", copies ").u(ss.copies).s(", drops ").u(ss.drops).s("; opens ready ")
+            .u(u(kc->opens_ready)).s(" late ").u(u(kc->opens_late)).s(", fades ").u(u(kc->fades)).s("; prebuilds ")
+            .u(u(kc->prebuilds)).s(" (refused ").u(u(kc->prebuild_refused)).s("); last draw ").u(ss.bake_us)
+            .s(" us, gpu ").u(ss.bake_gpu_us).s(" us (timer ").u(ss.timer).s(")");
+        log::post(log::INFO, ca);
+        const overlay::menu_aa::counters* ac = overlay::menu_aa::stats();
+        log::line aa;
+        aa.s("menu anti-aliasing: ").s(overlay::menu_aa::choice() != 0 ? "game" : "off").s(", pins ")
+            .u(overlay::menu_aa::status().pins).s("; enqueued ").u(u(ac->enqueued)).s(", refused pins ")
+            .u(u(ac->refused_pins)).s(" gates ").u(u(ac->refused_gates)).s(", opens ").u(u(ac->opens));
+        log::post(log::INFO, aa);
     }
     probe_site sites[5];
     const uint32_t n = probe_sites(sites, 5);
@@ -380,7 +453,7 @@ void log_beat(log_watch& w)
             l.s("co-op switch ").s(switch_name(sw));
             log::post(log::INFO, l, log::VERBOSE);
         }
-        // The HUD report while co-op is on and live (switching co-op off clears RENDER on purpose: no line for that).
+        // Switching co-op off clears RENDER on purpose.
         if (report != w.hud_report && patch::current_mode() == patch::MODE_LIVE && sw == ILC_COOP_SWITCH_ON) {
             log::line l;
             l.s("battle HUD report ").x(report);
@@ -407,7 +480,6 @@ void log_beat(log_watch& w)
     w.reason = reason;
     w.toggles = toggles;
     w.seen = true;
-    // Once, at the first live beat with co-op on: whether the guests' "!" (IX-21) can draw at all, and why not.
     if (!w.prompt_logged && patch::current_mode() == patch::MODE_LIVE && sw == ILC_COOP_SWITCH_ON) {
         w.prompt_logged = true;
         const interaction::prompt::status_view ps = interaction::prompt::status();
@@ -421,8 +493,6 @@ void log_beat(log_watch& w)
     hud_lines(w, patch::now_ms());
     log::drain();
 }
-
-// ---- host ---------------------------------------------------------------------------------------------------
 
 bool resolve_host()
 {
@@ -480,7 +550,6 @@ uint32_t probe_image(uintptr_t base)
     return 0;
 }
 
-// 0 = this copy now holds the guard; else the reason.
 uint32_t take_guard(uint32_t* detail)
 {
     wchar_t name[96];
@@ -515,8 +584,6 @@ uint32_t take_guard(uint32_t* detail)
     return ILC_REASON_NONE;
 }
 
-// ---- the init thread ----------------------------------------------------------------------------------------
-
 void stop_input()
 {
     if (__atomic_exchange_n(&g_input_started, 0u, __ATOMIC_ACQ_REL) != 0) {
@@ -542,15 +609,14 @@ uint32_t patch_reason(int32_t result)
     }
 }
 
-// Step a: false with the status set (or on a stop request).
+// False with the status set, or on a stop request.
 bool start_input()
 {
     step(ILC_BOOT_STEP_INPUT);
     if (stopping()) {
         return false;
     }
-    // The service starts from the applied settings (native defaults until Lua pushes); later records reach it at
-    // the settings safe point.
+    // Native defaults until Lua pushes.
     static ilc_settings applied;
     bridge_copy_applied(&applied);
     input::configure_from_settings(applied);
@@ -569,7 +635,7 @@ bool start_input()
     }
     const ULONGLONG deadline = GetTickCount64() + INPUT_START_TIMEOUT_MS;
     for (;;) {
-        static input::snapshot s;  // init thread only; 8 KiB stays off the stack
+        static input::snapshot s;  // 8 KiB off the stack
         if (input::snapshot_read(&s)) {
             if (s.state == input::RUN_RUNNING) {
                 break;
@@ -614,8 +680,7 @@ bool run_steps()
     }
 
     step(ILC_BOOT_STEP_PATCH);
-    // DRY: every non-CORE detour runs stock whatever else is set. The arm bits start closed; only an applied
-    // settings record (at the safe point) opens them.
+    // Only an applied settings record opens the arm bits.
     patch::set_mode(patch::MODE_DRY);
     patch::apply_subsystems(0);
     patch::report r;
@@ -656,8 +721,7 @@ bool run_steps()
         set_status(ILC_STATE_FAULT, ILC_REASON_PATCH_FAILED, 0);
         return false;
     }
-    // Subsystem handlers and game-thread operations, then the operation table is sealed. A subsystem that cannot
-    // attach is latched as faulted: its detours stay stock and its jobs are refused, the rest of the module runs.
+    // A subsystem that cannot attach is latched faulted: its detours stay stock and its jobs are refused.
     if (!movement::attach()) {
         patch::fault_subsystem(ILC_SUBSYS_MOVEMENT);
     }
@@ -673,55 +737,42 @@ bool run_steps()
     if (!party::attach()) {
         patch::fault_subsystem(ILC_SUBSYS_PARTY);
     }
-    // Guest interactions arm all their rows or none (the rows belong to MOVEMENT and PARTY, which keep running).
-    // A failure is latched in the boot flags, so the Mod Menu's diagnostics can say guests cannot interact.
+    // All rows or none.
     if (!interaction::attach()) {
         set_flags(ILC_BOOTF_INTERACTIONS_FAILED);
     }
     if (!firewall::attach()) {
         patch::fault_subsystem(ILC_SUBSYS_FIREWALL_MENUS);
     }
-    // Keep running in background: its rows stay stock if it cannot attach (no fault bit: the rest is unaffected).
+    // Its rows stay stock if it cannot attach; no fault bit.
     focus::attach();
-    // The co-op HUD canvas: the frame hook's native draw functions must start with the pinned bytes and the draw
-    // guard must be installed, else RENDER is latched faulted (the hook stays stock; nothing else depends on it).
+    // RENDER is latched faulted unless the frame hook's draw functions hold the pinned bytes.
     if (!hud::attach(g_host.image_base)) {
         patch::fault_subsystem(ILC_SUBSYS_RENDER);
     }
-    // Our own overlay (OV-01): our D3D11 drawing inside the game's frame. If it cannot attach, nothing is drawn and
-    // the guests' menus stay idle (no presenter); its step() logs why. RENDER is not latched for it.
-    // The HUD theme first: the built-in default made active (its atlas is what the overlay's texture is made from) and
-    // the player themes folder under x64/scripts/config/IvaliceLegacy/themes, scanned later on the co-op thread.
+    // Player themes are scanned later on the co-op thread.
     overlay::theme::attach(g_host.x64_dir[0] != 0 ? g_host.x64_dir : nullptr);
+    overlay::backdrop::attach_files(g_host.x64_dir[0] != 0 ? g_host.x64_dir : nullptr);
     overlay::icons::attach(g_host.x64_dir[0] != 0 ? g_host.x64_dir : nullptr, g_host.image_base);
     overlay::attach(g_host.image_base);
-    // The vanilla HUD pieces the overlay's elements replace (draw-bit hides behind the HH-V rows), the elements' feed
-    // and the Legacy script states (PUSH_HUD_STATES): data only, nothing to arm.
     overlay::hide::attach(g_host.image_base);
-    // The native HUD changes (reduced party list, target circles off): a RENDER game-thread job; without it the
-    // stock HUD stays as it is.
+    overlay::diorama::attach(g_host.image_base);
+    overlay::never_draw::attach(g_host.image_base);   // DN-01
+    overlay::diorama_stage::attach(g_host.image_base);   // LM-12, RI-01..RI-03
+    overlay::diorama_input::attach(g_host.image_base);   // IN-G, HN-1
     hud::native::attach();
-    // The party list row additions: the low-HP glow's two call rows stay stock if their handlers cannot be set.
     hud::party_rows::attach(g_host.image_base);
-    // The expanded Target Info: TI-01 (the native window's open call) stays stock if its handler cannot be set.
     hud::target_info::attach(g_host.image_base);
-    // The battle log: its feed LG-01 stays stock if its handler cannot be set (lines then come from the HP and status
-    // diffs alone).
+    // Without LG-01, lines come from HP and status diffs alone.
     hud::battle_log::attach(g_host.image_base);
-    // Seat marks in the world and the AoE-only ring rule: each row (and the ring operation) stays stock on its own if
-    // its handler or its pinned game functions are missing.
     hud::world_marks::attach(g_host.image_base);
     hud::rings::attach(g_host.image_base);
-    // The Battle HUD page's report reads the frame hook's call bytes (fault-safe, from the co-op thread).
+    hud::target_circle::attach(g_host.image_base);
     hud::battle_hud::attach(g_host.image_base);
-    // Battle-menu requests: the game functions they call must start with the pinned bytes, else no operation is
-    // registered and every menu request is refused (the firewall and the rest keep running).
     submit::attach(g_host.image_base);
-    // The Wait engine calls four game functions from the UI tick: their first bytes must be the pinned ones, else it
-    // never calls anything (co-op Wait just never pauses; everything else runs).
     wait::attach(g_host.image_base);
     gtq::seal();
-    // The session core owns the epoch from here on: FIRST_EPOCH until a world exists, a new one at every boundary.
+    // FIRST_EPOCH until a world exists, a new one at every boundary.
     static ilc_settings applied_now;
     bridge_copy_applied(&applied_now);
     options::configure_from_settings(applied_now);   // first: the subsystems below read the player options
@@ -767,6 +818,23 @@ bool run_steps()
     return true;
 }
 
+// A high-resolution timer keeps menu beats at 20 ms instead of the scheduler's ~31 ms. False once stop is set.
+bool wait_beat(HANDLE timer)
+{
+    if (timer != nullptr && frontend::menus_open()) {
+        LARGE_INTEGER due;
+        due.QuadPart = -static_cast<LONGLONG>(HEARTBEAT_MS) * 10000;
+        if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+            HANDLE handles[2] = {g_stop, timer};
+            const DWORD r = WaitForMultipleObjects(2, handles, FALSE, HEARTBEAT_MS * 4);
+            if (r != WAIT_FAILED) {
+                return r != WAIT_OBJECT_0;
+            }
+        }
+    }
+    return WaitForSingleObject(g_stop, HEARTBEAT_MS) == WAIT_TIMEOUT;
+}
+
 DWORD WINAPI init_main(void*)
 {
     __atomic_store_n(&g_init_tid, GetCurrentThreadId(), __ATOMIC_RELEASE);
@@ -782,13 +850,12 @@ DWORD WINAPI init_main(void*)
     SetEvent(g_settled_event);
     if (armed) {
         log_watch watch = {};
-        // The co-op thread: one session step per beat, then the liveness heartbeat with the session's epoch.
-        // Every detour falls back to stock if this stops for more than 2 s.
+        // Every detour falls back to stock if this loop stops beating for more than 2 s.
         uint32_t beat = 0;
         diag::loop_begin();
-        while (WaitForSingleObject(g_stop, HEARTBEAT_MS) == WAIT_TIMEOUT) {
-            // The developer stall (diag.h): one sleep on the stop event, so a shutdown still ends it at once. Nothing
-            // heartbeats meanwhile: past the stale threshold every detour runs stock. The beat after it carries on.
+        HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        while (wait_beat(timer)) {
+            // Sleeps on the stop event so shutdown still ends it; nothing heartbeats meanwhile.
             uint32_t stall_request = 0;
             const uint32_t stall_ms = diag::take_stall(&stall_request);
             if (stall_ms != 0) {
@@ -830,47 +897,50 @@ DWORD WINAPI init_main(void*)
                 }
             }
             const uint64_t now = patch::now_ms();
-            // Kill switch, seat toggles and the ordered disarm, before the session step: their effect is in this
-            // beat's records. It also hands the session the live park bits (the input service's and the toggles').
+            // Before the session step, so kill switch and seat toggles apply this beat.
             control::step(now);
             session::step(now);
-            // The liveness epoch moves right after the session step, before any subsystem publishes for it.
+            // Before any subsystem publishes for the new epoch.
             patch::heartbeat(session::epoch());
-            // The co-op battle menus: players' menu input, external frontends, the Party request, the recovery
-            // policy, the report the firewall composes from and the Wait request. Before interaction (a guest's
-            // CONFIRM in an open menu is not an interaction) and before the firewall (the report of this beat).
+            // Before interaction (CONFIRM in an open menu is not an interaction) and the firewall report.
             frontend::step(now);
-            hud::step(now);       // the canvas frame (Diagnostics test draw) for the frame hook
-            hud::native::step(now);   // the reduced party list and circles off, as a game-thread job while wanted
-            hud::snapshot::step(now);  // the HUD snapshot the frame driver's passes draw from (after the menus)
-            hud::party_rows::step(now);  // what the party pass adds to the snapshot (after it)
-            hud::target_info::step(now);  // the Target Info's view (after the snapshot)
-            hud::menus_draw::step(now);  // the co-op menus as the menu pass draws them (after the snapshot)
-            hud::battle_log::step(now);  // the battle log's view (after the snapshot and the menus' names)
-            overlay::states::step(now);  // the Legacy script states, resolved to handles (after the snapshot)
-            overlay::feed::step(now);    // the overlay's party list, Wait and chain feed (after the log and party rows)
-            overlay::hide::sample(now);  // the HH-V rows compared (first beat, then every 5 s)
-            overlay::hide::watch(now);   // the UI tick stopped with pieces hidden: give them back (interlocked)
-            hud::battle_hud::step(now);  // Identify presses (before the diamonds' beat) and the page's report
-            hud::world_marks::step(now);  // seat lines and diamonds (after the snapshot)
-            hud::rings::step(now);  // the AoE rings the seats' target pages want (after the snapshot and the menus)
-            overlay::step(now);     // the overlay's hook.log lines (what the render thread recorded)
-            interaction::step(now);   // guest interactions: record, requests, the hold and its menu driver
-            isolation::publish(now);  // after the heartbeat: this epoch; refills the keyboard lease
-            firewall::step(now);      // after isolation (P1's device) and interaction (the menu driver)
-            movement::step(now);  // reads the record the session step just published
-            camera::step(now);    // the shared camera: the same record
-            towns::step(now);     // town visibility: the same record
-            party::step(now);     // seat changes; retires a steering remap once movement has caught up
-            submit::step(now);    // battle-menu requests: results, summon owner, combat indicator, menu sounds
-            // Jobs the game thread cannot reach (stalled frames, disarmed or faulted subsystems) get their terminal
-            // result here instead of staying PENDING.
+            hud::step(now);
+            hud::native::step(now);
+            hud::snapshot::step(now);  // after the menus
+            hud::party_rows::step(now);  // after the snapshot
+            hud::target_info::step(now);
+            hud::menus_draw::step(now);
+            hud::battle_log::step(now);  // after the snapshot and the menus' names
+            overlay::states::step(now);
+            overlay::feed::step(now);    // after the log and party rows
+            overlay::hide::sample(now);  // first beat, then every 5 s
+            overlay::hide::watch(now);   // UI tick stopped with pieces hidden: give them back
+            overlay::diorama::step(now);
+            overlay::diorama_stage::step(now);
+            overlay::diorama_input::step(now);
+            hud::battle_hud::step(now);  // before world_marks
+            hud::world_marks::step(now);
+            hud::rings::step(now);
+            hud::target_circle::step(now);
+            overlay::step(now);
+            interaction::step(now);
+            isolation::publish(now);  // after the heartbeat
+            firewall::step(now);      // after isolation and interaction
+            movement::step(now);
+            camera::step(now);
+            towns::step(now);
+            party::step(now);     // retires a steering remap once movement caught up
+            submit::step(now);
+            // Jobs the game thread cannot reach get a terminal result instead of staying PENDING.
             const uint64_t last_tick = tick::stats()->last_tick_ms;
             if (now > last_tick + REAP_AFTER_MS) {
                 gtq::reap();
             }
-            log_beat(watch);   // state changes worth a line, then the queued lines go to hook.log
+            log_beat(watch);
             diag::beat_end(beat_started);
+        }
+        if (timer != nullptr) {
+            CloseHandle(timer);
         }
         frontend::stop();
         hud::stop();
@@ -881,9 +951,12 @@ DWORD WINAPI init_main(void*)
         hud::battle_log::stop();
         hud::world_marks::stop();
         hud::rings::stop();
+        hud::target_circle::stop();
         hud::battle_hud::stop();
         hud::native::stop();
         overlay::feed::stop();
+        overlay::diorama::stop();
+        overlay::diorama_stage::stop();
         overlay::states::stop();
         overlay::stop();
         submit::stop();
@@ -895,15 +968,14 @@ DWORD WINAPI init_main(void*)
         party::stop();
         isolation::withdraw();
         session::stop();
-        // Cleanup disarmed before it stopped this loop; its own reap may have found the game thread draining.
-        // Nothing can run any more, so whatever is still queued gets DISARMED here.
+        // Cleanup disarmed first, so anything still queued gets DISARMED here.
         gtq::reap();
     }
     record(EV_THREAD_EXIT);
     return 0;
 }
 
-}  // namespace
+}
 
 void on_init()
 {
@@ -911,7 +983,7 @@ void on_init()
         return;  // a second FF12Hinit in this copy changes nothing
     }
     init_steps();
-    // FF12Hinit runs on the game's main thread with the loader's own lines; the init thread logs the rest.
+    // FF12Hinit runs on the game's main thread; the init thread logs the rest.
     log_status("start-up");
     log::drain();
 }
@@ -926,13 +998,11 @@ void init_steps()
     resolve_host();
     set_status(ILC_STATE_STARTING, ILC_REASON_BOOTING, ILC_BOOT_STEP_CHECKS);
 
-    // 1. host probe
     const uint32_t build = probe_image(g_host.image_base);
     if (build != 0) {
         set_status(ILC_STATE_INERT, ILC_REASON_UNSUPPORTED_BUILD, build);
         return;
     }
-    // 2. instance guard
     uint32_t detail = 0;
     const uint32_t guard = take_guard(&detail);
     if (guard != ILC_REASON_NONE) {
@@ -940,7 +1010,6 @@ void init_steps()
         return;
     }
     set_flags(ILC_BOOTF_GUARD_HELD);
-    // 3. Ivalice Together
     const uint32_t markers = detect_together(g_host.x64_dir[0] != L'\0' ? g_host.x64_dir : nullptr, g_host.pid);
     if ((markers & TOGETHER_RESIDUE) != 0) {
         set_flags(ILC_BOOTF_TOGETHER_RESIDUE);
@@ -949,7 +1018,7 @@ void init_steps()
         set_status(ILC_STATE_BLOCKED, ILC_REASON_TOGETHER_PRESENT, markers);
         return;
     }
-    // 4. the Co-op module switch (read-only; the Lua store owns the file)
+    // Read-only: the Lua store owns the settings file.
     constexpr bool default_on = default_settings().module_enabled_at_start != 0;
     const settings_switch sw =
         read_module_switch(g_host.x64_dir[0] != L'\0' ? g_host.x64_dir : nullptr, default_on);
@@ -969,7 +1038,6 @@ void init_steps()
         set_status(ILC_STATE_DISABLED, ILC_REASON_SETTINGS_INVALID, sw.detail);
         return;
     }
-    // 5. the init thread
     g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_settled_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (g_stop == nullptr || g_settled_event == nullptr) {
@@ -985,7 +1053,7 @@ void init_steps()
     set_flags(ILC_BOOTF_THREAD_STARTED);
 }
 
-}  // namespace
+}
 
 void on_init_done()
 {
@@ -1006,11 +1074,11 @@ void on_cleanup()
     }
     record(EV_CLEANUP_BEGIN);
     if (g_thread == nullptr) {
-        set_flags(ILC_BOOTF_CLEANUP_DONE);  // nothing was started: status stays as it was
+        set_flags(ILC_BOOTF_CLEANUP_DONE);  // nothing was started
         record(EV_CLEANUP_END);
         return;
     }
-    // 1. disarm: every detour runs stock from here on, and the init thread can no longer arm.
+    // From here every detour runs stock and the init thread can no longer arm.
     AcquireSRWLockExclusive(&g_arm_lock);
     __atomic_store_n(&g_stopping, 1u, __ATOMIC_RELEASE);
     const bool was_armed = (flags_now() & ILC_BOOTF_ARMED) != 0;
@@ -1018,23 +1086,22 @@ void on_cleanup()
     set_flags(0, ILC_BOOTF_ARMED);
     ReleaseSRWLockExclusive(&g_arm_lock);
     record(EV_DISARMED);
-    // Disarmed: nothing queued for the game thread can run any more; give every waiting job its result.
     gtq::reap();
-    // 2. the init / co-op thread
     SetEvent(g_stop);
     if (WaitForSingleObject(g_thread, CLEANUP_JOIN_MS) == WAIT_OBJECT_0) {
         CloseHandle(g_thread);
         g_thread = nullptr;
         record(EV_THREAD_JOINED);
     } else {
-        record(EV_JOIN_TIMEOUT);  // exit goes on; the thread sees the stop flag at its next step
+        record(EV_JOIN_TIMEOUT);  // the thread sees the stop flag at its next step
     }
-    // 3. the input service (after the init thread, so it cannot be started again behind our back)
+    // After the init thread, so the service cannot be restarted.
     stop_input();
-    // The native HUD changes go back to stock (the UI tick no longer runs our code once disarmed).
     hud::native::restore_at_exit();
-    overlay::hide::restore_at_exit();   // the vanilla party list, help line, Target Info and log window drawn again
-    // 4. the hooks stay installed: disarmed, they run stock until the process ends.
+    overlay::hide::restore_at_exit();
+    overlay::diorama::restore_at_exit();
+    overlay::diorama_stage::restore_at_exit();
+    // The hooks stay installed; disarmed, they run stock until the process ends.
     set_status(ILC_STATE_INERT, was_armed ? ILC_REASON_SHUT_DOWN : ILC_REASON_BOOT_ABORTED, 0);
     set_flags(ILC_BOOTF_CLEANUP_DONE);
     record(EV_CLEANUP_END);
@@ -1045,8 +1112,7 @@ status current()
     AcquireSRWLockShared(&g_status_lock);
     status s = g_status;
     ReleaseSRWLockShared(&g_status_lock);
-    // An armed module reports DRY_ARMED while nothing beyond the CORE rows can act: the layer is still DRY, or the
-    // arm gates hold no subsystem that is not faulted (none armed, or co-op switched off). Otherwise LIVE.
+    // DRY_ARMED while nothing beyond CORE can act; otherwise LIVE.
     if (s.reason == ILC_REASON_DRY_ARMED && patch::current_mode() == patch::MODE_LIVE &&
         (patch::subsystems_mask() & ~patch::faulted_mask()) != 0) {
         s.reason = ILC_REASON_LIVE;
@@ -1098,4 +1164,4 @@ bool test_wait_settled(uint32_t timeout_ms)
     return WaitForSingleObject(g_settled_event, timeout_ms) == WAIT_OBJECT_0;
 }
 
-}  // namespace ilc::boot
+}

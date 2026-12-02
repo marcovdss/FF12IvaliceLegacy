@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the native party list, reduced (see relayout.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -35,20 +34,20 @@ struct field {
 
 struct layout {
     uint64_t base;
-    uint64_t panel;          // address of the selection panel's rect
+    uint64_t panel;          // the selection panel's rect
     int16_t panel_rect[4];
     uint32_t count;
     field fields[nf::FIELDS_MAX];
 };
 
-// Game-thread state (one caller at a time: g_busy).
-layout g_look;                      // the last full read
-layout g_check;                     // re-reads (before writing, after writing, before restoring)
-field g_target[nf::FIELDS_MAX];     // the reduced values computed from g_look
-field g_stock[nf::FIELDS_MAX];      // the stock values of the allocation we own
+// Game-thread state; g_busy admits one caller at a time.
+layout g_look;
+layout g_check;                     // before writing, after writing, before restoring
+field g_target[nf::FIELDS_MAX];
+field g_stock[nf::FIELDS_MAX];      // stock values of the owned allocation
 uint32_t g_stock_count = 0;
 uint64_t g_owned_base = 0;
-uint64_t g_guard_address = 0;       // group 40's rect in the allocation we own
+uint64_t g_guard_address = 0;       // group 40's rect in the owned allocation
 uint8_t g_guard_value[8];
 bool g_candidate = false;
 uint64_t g_candidate_base = 0;
@@ -57,7 +56,7 @@ uint64_t g_failed_base = 0;
 uint64_t g_slot_override = 0;
 uint8_t g_hash_input[nf::FIELDS_MAX * 8];
 
-// Published for the status view (written under g_busy, read anywhere).
+// Written under g_busy, read anywhere.
 volatile uint32_t g_state = LAYOUT_UNKNOWN;
 volatile uint32_t g_fields = 0;
 volatile uint64_t g_base = 0;
@@ -91,7 +90,7 @@ uint64_t slot_address()
     return g_slot_override != 0 ? g_slot_override : nf::MRP_FIELD_SLOT;
 }
 
-// 0 = no live pointer (or unreadable).
+// 0 = no live pointer, or unreadable.
 uint64_t read_slot()
 {
     uint64_t base = 0;
@@ -149,7 +148,7 @@ bool add(layout& l, uint64_t address, uint8_t kind, uint32_t group, uint8_t entr
     return true;
 }
 
-// Reads every field of groups 40..51 and the panel rect. READ_OK, LAYOUT_UNLOADED or LAYOUT_INVALID.
+// Groups 40..51 and the panel rect. READ_OK, LAYOUT_UNLOADED or LAYOUT_INVALID.
 uint32_t collect(layout& l, uint64_t base)
 {
     l.base = base;
@@ -231,8 +230,6 @@ bool same_fields(const layout& a, const layout& b)
     }
     return true;
 }
-
-// ---- the transform (stock -> reduced) ----------------------------------------------------------------------------
 
 int32_t scaled(int32_t v)
 {
@@ -383,7 +380,7 @@ bool reduce_field(const field& from, field& to)
     }
 }
 
-// The reduced values for a stock layout; false if its shape is not the one the reduced layout was reviewed on.
+// False if the stock layout's shape is not the one the reduced layout was built for.
 bool reduce(const layout& from, field* to)
 {
     uint32_t action = 0;
@@ -396,10 +393,7 @@ bool reduce(const layout& from, field* to)
     return action == nf::ACTION_FIELDS;
 }
 
-// ---- writes -------------------------------------------------------------------------------------------------------
-
-// Writes `to` over `from` at `address` only while the allocation is still the one at the slot and the bytes there are
-// still `from`; then reads them back.
+// Only while the slot still holds this allocation and the bytes are still `from`; then reads them back.
 bool write_checked(uint64_t base, uint64_t address, const uint8_t* from, const uint8_t* to, uint32_t length)
 {
     uint8_t now[8];
@@ -416,7 +410,7 @@ bool write_checked(uint64_t base, uint64_t address, const uint8_t* from, const u
     return true;
 }
 
-// Puts `stock` back wherever the live bytes are still `ours` (used after a partial or unverified apply).
+// After a partial or unverified apply.
 void roll_back(uint64_t base, const field* stock, const field* ours, uint32_t count, uint64_t panel)
 {
     for (uint32_t i = 0; i < count; ++i) {
@@ -453,9 +447,9 @@ void drop_ownership()
 uint32_t apply(uint64_t base, uint64_t now_ms)
 {
     if (g_owned_base != 0 && g_owned_base != base) {
-        drop_ownership();  // the allocation we edited was replaced
+        drop_ownership();  // the edited allocation was replaced
     }
-    // Still ours: the three-read guard (slot, group 40's rect, the panel).
+    // Three-read guard: slot, group 40's rect, the panel.
     if (g_owned_base == base && g_guard_address != 0) {
         uint8_t guard[8];
         int16_t panel[4];
@@ -489,7 +483,7 @@ uint32_t apply(uint64_t base, uint64_t now_ms)
 
     if (digest_is(digest, nf::FINGERPRINT_REDUCED)) {
         if (g_owned_base == base && (reduced_panel || stock_panel)) {
-            // Ours. A panel the game put back to stock (it is only a rect) is moved again.
+            // The game may put the panel rect back to stock.
             if (stock_panel && !write_checked(base, g_look.panel, reinterpret_cast<const uint8_t*>(nf::PANEL_STOCK),
                                               reinterpret_cast<const uint8_t*>(nf::PANEL_REDUCED), 8)) {
                 publish(LAYOUT_REDUCED, &g_look, digest);
@@ -501,7 +495,7 @@ uint32_t apply(uint64_t base, uint64_t now_ms)
             return LAYOUT_REDUCED;
         }
         if (g_owned_base == base) {
-            drop_ownership();  // the panel was moved by someone else: the layout is no longer only ours
+            drop_ownership();  // someone else moved the panel
         }
         bump(g_counters.foreign);
         g_candidate = false;
@@ -522,7 +516,7 @@ uint32_t apply(uint64_t base, uint64_t now_ms)
         publish(LAYOUT_FOREIGN, &g_look, digest);
         return LAYOUT_FOREIGN;
     }
-    // Stock. Let a freshly loaded allocation settle first.
+    // Let a freshly loaded allocation settle first.
     if (!g_candidate || g_candidate_base != base) {
         g_candidate = true;
         g_candidate_base = base;
@@ -541,7 +535,6 @@ uint32_t apply(uint64_t base, uint64_t now_ms)
         publish(LAYOUT_FAILED, &g_look, digest);
         return LAYOUT_FAILED;
     }
-    // The allocation must still be exactly what was read, right before the first write.
     if (read_slot() != base || collect(g_check, base) != READ_OK || !same_fields(g_check, g_look)) {
         bump(g_counters.raced);
         g_candidate = false;
@@ -638,7 +631,7 @@ int32_t give_back()
     return RESTORE_DONE;
 }
 
-}  // namespace
+}
 
 uint32_t ensure_reduced(uint64_t now_ms)
 {
@@ -743,4 +736,4 @@ bool test_hold(bool hold)
     return true;
 }
 
-}  // namespace ilc::hud::relayout
+}

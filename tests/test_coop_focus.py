@@ -1,26 +1,3 @@
-"""Host tests for "Keep running in background" (native/coop/src/focus and its Mod Menu setting). No game run, nothing
-deployed; the exe is only read (IVALICE_LEGACY_GAME, a copy) for the image twin the patch layer installs on.
-
-* the site rows: FP-01/03/04 are CORE detours with no subsystem bit, FP-V1 gates FP-01, FP-I1/FP-I2 report only, the
-  pad focus gate (IN-06) is CORE, the focus-event rewrite (IN-07) is dropped, and the CORE PATCH rows are exactly the
-  UI tick and the four background rows;
-* arming: after an install the background rows' gates open while the module is dry-armed, with every subsystem bit
-  clear (the co-op switch off) and with no guest; a rewritten app writer (FP-V1) skips FP-01; IN-06 unhooked (another
-  mod rewrote its approach) makes FP-01 refuse to act (the game never runs in the background with a stale stick);
-* the handlers, called directly: FP-01 over every screen state x setting x readiness x active byte x focus (dl forced
-  to 1, the state's own byte held at 1 only while focused); IN-06 unfocused takes the game's focused path (the real
-  pad is interpreted: no frozen pads on alt-tab); FP-03/FP-04 give the neutral pad block and mouse state only while
-  another window has the foreground (a foreground-only DirectInput device has nothing real to pass);
-* unicorn on the hooked twin: the ApplyActive detour (the application's active byte stays 1 for Window/Borderless,
-  every other state equals the original bytes), the screen states' own updates with another window in the foreground
-  (windowed and borderless keep running, exclusive fullscreen and its lose-focus state pause as stock; borderless
-  pauses on the first loop FP-01 stops acting on: setting off or a stale heartbeat), and the game's own XInput poll
-  through IN-06 (a pad released while unfocused reads released, not latched; stock keeps the last state);
-* isolation's substitution host (P1 on SDL, a guest driving the native menus) keeps playing while the game runs
-  unfocused, and a tap made meanwhile reaches the game then (never replayed later);
-* the setting: off until a settings record from Lua is applied (a saved "Off" holds from boot), the schema default is
-  on, the Lua store reads, writes and repairs it, the Mod Menu row and its help text exist.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -127,7 +104,6 @@ class SiteRowsTest(unittest.TestCase):
 
 # ---- the handlers, the arming and the setting on the installed twin -----------------------------------------------------
 class Focus:
-    """The test DLL's background exports on the installed image twin (isolation's world, which installs the hooks)."""
     _instance = None
 
     @classmethod
@@ -238,8 +214,6 @@ class HandlerTest(unittest.TestCase):
         return frame
 
     def test_in06_takes_the_focused_path_while_unfocused(self):
-        """No frozen pads on alt-tab: unfocused with the setting on, the update takes the game's
-        own focused path (the branch not taken), so the real state XInput returned is interpreted; nothing is written."""
         self.f.twin.poke(FOCUS_FLAG, b'\0')
         for zf, keep, acts in ((0x40, 1, False), (0, 0, False), (0, 1, True)):
             with self.subTest(focused=bool(zf), keep=keep):
@@ -387,7 +361,6 @@ class ArmingTest(unittest.TestCase):
 
 # ---- unicorn on the hooked twin ------------------------------------------------------------------------------------------
 class FocusEmulator(iso.IsoEmulator):
-    """The isolation emulator, answering the window message the ApplyActive function posts."""
 
     def __init__(self, twin):
         super().__init__(twin)
@@ -521,9 +494,6 @@ class FocusEmulationTest(unittest.TestCase):
         self.assertEqual(self.emu.exe_unknown - {'PostMessageA'}, set())
 
     def test_borderless_unfocused_pauses_on_the_first_loop_fp01_does_not_act_on(self):
-        """Borderless, unfocused: one loop with the setting on keeps the application active without holding the
-        state's own byte, so the next loop pauses as stock when FP-01 stops acting (the setting off, or a stale
-        heartbeat that sends the detour to the trampoline): never a game running unfocused with a stale stick."""
         fn, mode = UPDATE[VT_BORDERLESS]
         for label in ('setting off', 'stale heartbeat'):
             with self.subTest(label):
@@ -547,7 +517,6 @@ class FocusEmulationTest(unittest.TestCase):
 
     # ---- IN-06 through the game's own XInput poll ----
     def make_pad(self):
-        """An XInput object built by the game's constructor, bound like any pad (stick nodes, button nodes)."""
         self.emu.uc.mem_write(iso.DEVLIST, struct.pack('<QQ', iso.DEVLIST, iso.DEVLIST))
         self.di_inst = self.__class__.di_inst
         dev = iso.IsolationEmulationTest.make(self, 'XI', 0)
@@ -565,7 +534,6 @@ class FocusEmulationTest(unittest.TestCase):
 
     @staticmethod
     def level(snap):
-        """The device as the game reads it, without the one-poll press edges (byte 1 of each button node)."""
         return dict(snap, buttons=[b[0] for b in snap['buttons']])
 
     def test_the_pad_keeps_playing_unfocused(self):
@@ -594,9 +562,6 @@ class FocusEmulationTest(unittest.TestCase):
 # ---- isolation's substitution host while the game runs unfocused ------------------------------------------------------
 @unittest.skipUnless(NATIVE and GAME, 'requires the pinned MSYS2 g++ and IVALICE_LEGACY_GAME (exe read-only)')
 class BackgroundHostTest(unittest.TestCase):
-    """The substitution host (P1 on SDL, or a guest driving the native menus) keeps playing while the setting is on and
-    another window has the foreground (no frozen pads on alt-tab); a tap made meanwhile reaches the
-    game then and is never replayed later."""
     A = 1  # ilc_pad_bit(ILC_PAD_A): edge bit 0
     ISO_DRIVER = 0x80
 

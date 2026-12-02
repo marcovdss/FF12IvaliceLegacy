@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: per-consumer edge cursors (see edge_history.h).
 #include "input/edge_history.h"
 
 #include <string.h>
@@ -29,10 +28,9 @@ struct entry {
 
 entry g_ring[HISTORY];
 volatile uint32_t g_run = 0;
-volatile uint32_t g_newest = 0;  // seq of the newest complete entry, 0 = none
+volatile uint32_t g_newest = 0;  // 0 = none
 
-// A coherent copy of the entry for `seq` in `run`. 1 = copied; 0 = no tick with that number (gap); -1 = lost
-// (overwritten by a newer tick or being overwritten now).
+// 1 = copied; 0 = gap; -1 = lost (overwritten, or being overwritten now).
 int copy_entry(uint32_t run, uint32_t seq, entry* out)
 {
     const entry& e = g_ring[seq & MASK];
@@ -57,7 +55,7 @@ int copy_entry(uint32_t run, uint32_t seq, entry* out)
     return age > 0 ? -1 : 0;
 }
 
-}  // namespace
+}
 
 void reset(uint32_t run)
 {
@@ -105,7 +103,7 @@ bool since(edge_cursor& cursor, uint32_t seat, edge_delta* out)
     const uint32_t s = seat - 1;
     entry top;
     if (copy_entry(run, newest, &top) != 1) {
-        return false;  // the service restarted between the two loads; try again next time
+        return false;  // the service restarted between the two loads
     }
     out->to_seq = newest;
     out->pad_held = top.seat[s].pad_held;
@@ -117,7 +115,7 @@ bool since(edge_cursor& cursor, uint32_t seat, edge_delta* out)
     const uint32_t last = cursor.seq[s];
     cursor.seq[s] = newest;
     if (last == 0 || static_cast<int32_t>(newest - last) < 0) {
-        out->reseeded = 1;  // first use (or a number from before a restart): no edges, never a replay
+        out->reseeded = 1;  // first use or a stale number: no edges, never a replay
         return true;
     }
     uint32_t first = last + 1;
@@ -129,7 +127,7 @@ bool since(edge_cursor& cursor, uint32_t seat, edge_delta* out)
         entry e;
         const int got = copy_entry(run, k, &e);
         if (got < 0) {
-            out->overrun = 1;  // overwritten while we were behind
+            out->overrun = 1;  // overwritten while this cursor lagged
             continue;
         }
         if (got == 0) {
@@ -166,4 +164,4 @@ void test_reset()
     __atomic_store_n(&g_run, 0u, __ATOMIC_RELEASE);
 }
 
-}  // namespace ilc::edges
+}

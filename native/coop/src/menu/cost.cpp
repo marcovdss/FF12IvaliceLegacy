@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: action costs as the game charges them, and Legacy's MP economy (see cost.h).
 #include "menu/cost.h"
 
 #include "menu/menu_facts.h"
@@ -16,10 +15,10 @@ bool quickening_or_esper(uint32_t action)
     return (action >= facts::QUICKENING_FIRST && action <= facts::QUICKENING_LAST) ||
            (action >= facts::ESPER_FIRST && action <= facts::ESPER_LAST);
 }
-// The caster pays in gil: the game's 0x2F9820 (Offering, unless the record is on side 1).
+// The game's 0x2F9820: Offering, unless the record is on side 1.
 bool pays_in_gil(const seat_state& s) { return s.side != 1 && has_augment(s, facts::AUG_OFFERING); }
 
-// The Channeling sum, or -1 when a Channeling augment is present and its value is unknown.
+// -1 when a Channeling augment is present but its value is unknown.
 int32_t channeling(const catalog_tables& t, const seat_state& s)
 {
     int32_t sum = 0;
@@ -34,7 +33,7 @@ int32_t channeling(const catalog_tables& t, const seat_state& s)
     return sum;
 }
 
-// base - (base / 100) * reduction, each step in single precision, truncated toward zero (cvttss2si).
+// Each step in single precision, truncated toward zero (cvttss2si).
 int32_t channelled(int32_t base, int32_t reduction)
 {
     const float b = static_cast<float>(base);
@@ -43,7 +42,7 @@ int32_t channelled(int32_t base, int32_t reduction)
     return static_cast<int32_t>(b - off);
 }
 
-// The economy's factor and rounding, in double precision as Lua computes them.
+// Double precision, as Lua computes it.
 double economy_factor(uint32_t magick, const economy_params& p)
 {
     const double divisor = p.divisor_x100 / 100.0;
@@ -59,14 +58,13 @@ double economy_factor(uint32_t magick, const economy_params& p)
 bool economy_on(const economy_params& p) { return p.present == 1 && p.divisor_x100 >= 100 && p.cap_x100 >= 100; }
 bool surcharges_game_price(const economy_params& p)
 {
-    return p.version_major > 0 || p.version_minor >= 2;   // 0.2.0 and later; 0.1.x scaled the listed cost
+    return p.version_major > 0 || p.version_minor >= 2;   // economy 0.2 and later; older ones scaled the listed cost
 }
 
-uint64_t g_economy = 0;   // an economy_params, packed (co-op thread writes; anyone may read)
+uint64_t g_economy = 0;   // packed economy_params; co-op thread writes, anyone reads
 
-}  // namespace
+}
 
-// ---- the game's cost functions ------------------------------------------------------------------------------------
 int32_t cost_helper(const catalog_tables& t, uint32_t action, const seat_state& s)
 {
     const action_rule* r = rule_of(t, action);
@@ -87,7 +85,7 @@ int32_t cost_helper(const catalog_tables& t, uint32_t action, const seat_state& 
         if (base != 0) {
             return -1;
         }
-        cost = 0;   // nothing to lower, whatever the values
+        cost = 0;   // nothing to lower
     } else {
         cost = channelled(base, reduction);
     }
@@ -160,12 +158,11 @@ int32_t cost_admission(const catalog_tables& t, uint32_t action, const seat_stat
         if (price > 0 && gil < price && s.gil_reserved < price) {
             return COST_GIL;
         }
-        // (A negative price never refuses: the game's comparisons are signed and both sides start at 0 or more.)
+        // A negative price never refuses: the game's comparisons are signed and both sides start at 0 or more.
     }
     return mp < 0 ? COST_UNKNOWN : COST_OK;
 }
 
-// ---- Legacy's MP economy ------------------------------------------------------------------------------------------
 bool economy_priced(const catalog_tables& t, uint32_t action)
 {
     const action_rule* r = rule_of(t, action);
@@ -252,7 +249,6 @@ void configure_from_settings(const ilc_settings& s) { set_economy(s.economy); }
 
 static_assert(sizeof(economy_params) == sizeof(uint64_t), "the economy parameters travel as one word");
 
-// ---- one catalog entry ----------------------------------------------------------------------------------------------
 void price_entry(const catalog_tables& t, const shared_state& sh, const seat_state& s, const economy_params& p,
                  entry* e)
 {
@@ -298,4 +294,4 @@ void price_entry(const catalog_tables& t, const shared_state& sh, const seat_sta
     }
 }
 
-}  // namespace ilc::menu
+}

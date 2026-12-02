@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op overlay: the themed composites (see marks.h). No C runtime calls.
+// Themed composites (see marks.h). No CRT calls.
 #include "overlay/marks.h"
 
 #include "overlay/font.h"

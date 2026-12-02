@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: live device backends. See input_live.h.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -11,7 +10,7 @@
 namespace ilc::input {
 namespace {
 
-// XINPUT_STATE as XInputGetState writes it: DWORD packet number, then XINPUT_GAMEPAD.
+// DWORD packet number, then XINPUT_GAMEPAD.
 struct xinput_state_raw {
     DWORD packet;
     ilc_xinput_gamepad pad;
@@ -209,7 +208,7 @@ HMODULE load_system_module(const wchar_t* name, bool full_path)
     return LoadLibraryExW(path, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
 }
 
-// Every hint at override priority, so an SDL_* environment variable cannot change it.
+// Override priority, so an SDL_* environment variable cannot change a hint.
 void set_hints()
 {
     struct hint {
@@ -240,7 +239,7 @@ void set_hints()
     }
 }
 
-}  // namespace
+}
 
 live_backends live_open(uint32_t* issues)
 {
@@ -261,7 +260,7 @@ live_backends live_open(uint32_t* issues)
     set_hints();
     if (SDL_Init(SDL_INIT_GAMECONTROLLER) == 0) {
         g_sdl_up = true;
-        SDL_GameControllerEventState(SDL_IGNORE);  // we read state directly; nothing piles up in a queue
+        SDL_GameControllerEventState(SDL_IGNORE);  // state is read directly, so nothing piles up in a queue
         SDL_JoystickEventState(SDL_IGNORE);
         backends.sdl = &g_live_sdl;
     } else {
@@ -287,4 +286,4 @@ void live_close()
     }
 }
 
-}  // namespace ilc::input
+}

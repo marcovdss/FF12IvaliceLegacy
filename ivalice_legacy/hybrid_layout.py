@@ -1,8 +1,5 @@
-"""Validate fixed-size TZA hybrid recipes without changing license definitions.
-
-Gate equivalence here is an orthogonal-layout proof, not a substitute for native
-purchase restrictions, ownership, LP or special-license behavior.
-"""
+"""Validate fixed-size TZA hybrid recipes without changing license definitions."""
+# Gate equivalence is an orthogonal-layout proof, not a substitute for native purchase restrictions, LP or special licenses.
 import hashlib
 import struct
 
@@ -50,11 +47,7 @@ def gate_contract(sources):
 
 
 def validate_recipe(recipe, sources, license_table):
-    """Return an authored board only if source pins and gate graph agree.
-
-    Sources maps native job IDs to original board bytes. The caller must choose
-    their authoritative source/winner; this validator does not access a game.
-    """
+    """Return an authored board only if source pins and gate graph agree; the caller picks the authoritative source."""
     if recipe.get('schemaVersion') != 1 or recipe.get('width') != 24 or recipe.get('height') != 24:
         raise ValueError('unsupported recipe schema or geometry')
     pair = recipe.get('pair')
@@ -115,8 +108,7 @@ def validate_recipe(recipe, sources, license_table):
     return b'licd'+struct.pack('<HH576H', 24, 24, *ids)
 
 
-# Schema 2: a redesigned fused board (Legacy rev 4 regions) checked by the same rules as the twelve installed
-# BaseJobs boards, instead of copying both sources' gate-to-gate adjacency.
+# Schema 2: a redesigned fused board checked by the same rules as the twelve BaseJobs boards.
 FUSED_SPECIAL = frozenset(range(18, 31)) | frozenset(range(0, 4)) | {360}
 ESSENTIALS = 31
 
@@ -183,8 +175,7 @@ def validate_fused(recipe, sources, license_table):
             raise ValueError(f'special license {value} must be an edge tile with exactly one core neighbour')
         if len([n for n in near if n in ordinary - core]) != (value in gated):
             raise ValueError(f'special license {value} touches another gate\'s island')
-    # The zodiac-weapon islands must be exactly the sources' islands, each behind the same Esper: an island moved
-    # into the core would otherwise be bought without that Esper.
+    # An island moved into the core would be bought without its Esper.
     fused_islands = {(neighbours[v][0], v) for v in ordinary - core}
     if fused_islands != set().union(*(_islands(board_cells(sources[job])) for job in pair)):
         raise ValueError('Esper islands differ from the source boards')

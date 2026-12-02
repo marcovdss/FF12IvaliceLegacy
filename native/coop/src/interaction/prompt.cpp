@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the interaction prompt over each guest's own character (see prompt.h).
 #include "interaction/prompt.h"
 
 #include <string.h>
@@ -40,26 +39,23 @@ static_assert(ROW_PROMPT >= 0 && patch::SITES[ROW_PROMPT].kind == ILC_SITE_KIND_
 static_assert(patch::island::is_call_row(static_cast<uint32_t>(ROW_PROMPT)),
               "IX-21 runs through a call island (its after-handler calls the game)");
 
-// What IX-21 relies on, checked once at attach (pinned build); any other bytes -> IX-21 stays stock.
+// Checked once at attach; any other bytes leave IX-21 stock.
 struct pin {
     uint64_t va;
     uint8_t n;
     uint8_t bytes[40];
 };
-// A function we only CALL: another mod's jump at its entry still matches (0.1.64). FN_MESSAGE is called by the label
-// setter and by us, so a detour there is the path the game's own setter takes too; in 0.1.63 every session lost the
-// guests' labels to it.
+// Called, never hooked, so another mod's entry jump still matches; refusing it would lose the guests' labels.
 constexpr bool entry_jump_ok(uint64_t va) { return va == FN_MESSAGE; }
 constexpr pin PINS[] = {
-    // the drawer's arguments before the call: lea rdx,[rsi+0x1b80] (P1's widget); mov [rsp+0x20],rbp (list D);
-    // mov r9,r14 (pool); mov r8,r15 (list B); mov rcx,rsi (manager). The call itself is the row's own (the patch
-    // layer checks it and has retargeted its rel32 by the time attach runs).
+    // lea rdx,[rsi+0x1b80] (P1's widget); mov [rsp+0x20],rbp (list D); mov r9,r14 (pool); mov r8,r15 (list B);
+    // mov rcx,rsi (manager). The call itself is the row's, already retargeted.
     {SITE_PROMPT_CALL - 21, 21, {0x48, 0x8D, 0x96, 0x80, 0x1B, 0x00, 0x00, 0x48, 0x89, 0x6C, 0x24, 0x20, 0x4D,
                                  0x8B, 0xCE, 0x4D, 0x8B, 0xC7, 0x48, 0x8B, 0xCE}},
-    // the drawer's own entry (the callee the row wraps)
+    // the drawer's entry
     {FN_PROMPT_DRAW, 16, {0x4C, 0x8B, 0xDC, 0x55, 0x53, 0x57, 0x41, 0x57, 0x49, 0x8D, 0x6B, 0xA9, 0x48, 0x81, 0xEC,
                           0x88}},
-    // the functions the after-handler calls
+    // functions the after-handler calls
     {FN_OVERHEAD_SPRITE, 16, {0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B, 0x05, 0x7E,
                               0xDE}},
     {FN_KEY_EVAL, 16, {0x48, 0x89, 0x5C, 0x24, 0x18, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x60, 0x48, 0x8B,
@@ -68,52 +64,50 @@ constexpr pin PINS[] = {
                         0x0F}},
     {FN_OBJECT_ALLOC, 16, {0x48, 0x83, 0xEC, 0x38, 0x48, 0x63, 0x41, 0x0C, 0x3B, 0x41, 0x08, 0x7C, 0x07, 0x33, 0xC0,
                            0x48}},
-    // the list append: obj +0xd0/+0xd8 cleared, an empty list (head +0x00) takes obj as head and tail (+0x10), ret
+    // list append: obj +0xd0/+0xd8 cleared; an empty list takes obj as head and tail (+0x10)
     {FN_LIST_APPEND, 29, {0x33, 0xC0, 0x48, 0x89, 0x82, 0xD0, 0x00, 0x00, 0x00, 0x48, 0x89, 0x82, 0xD8, 0x00, 0x00,
                           0x00, 0x48, 0x39, 0x01, 0x75, 0x08, 0x48, 0x89, 0x11, 0x48, 0x89, 0x51, 0x10, 0xC3}},
-    // the texture the drawer binds: mov rax,[0x209ac30]; mov rax,[rax+0x350]; ret
+    // mov rax,[0x209ac30]; mov rax,[rax+0x350]; ret
     {FN_BATTLE_TEXTURE, 15, {0x48, 0x8B, 0x05, 0x59, 0xD8, 0xD3, 0x01, 0x48, 0x8B, 0x80, 0x50, 0x03, 0x00, 0x00, 0xC3}},
-    // the per-level frame offsets and the two key tables (8-byte keys: s8 x, s8 y, u8 ease, u8 alpha, s16 time,
-    // s16 scale)
+    // per-level frame offsets and the two key tables (8-byte keys: s8 x, s8 y, u8 ease, u8 alpha, s16 time, s16 scale)
     {FRAME_DELTA, 3, {0x01, 0x00, 0x02}},
     {KEYS_OUTER, 40, {0x00, 0xF6, 0x00, 0x00, 0x00, 0x00, 0x40, 0x01, 0x00, 0xF6, 0x01, 0x40, 0x40, 0x00,
                       0xC8, 0x01, 0x00, 0xF6, 0x02, 0x80, 0x80, 0x00, 0x40, 0x01, 0x00, 0xF6, 0x01, 0x80,
                       0xC8, 0x00, 0x00, 0x01, 0x00, 0xF6, 0x00, 0x80, 0x00, 0x01, 0x00, 0x01}},
     {KEYS_INNER, 16, {0x00, 0xF6, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xFF, 0xF6, 0x00, 0x20, 0x10, 0x00, 0x00,
                       0x01}},
-    // the label as the setter builds it: mov ecx,0x46d8 ... call 0x2f9860 (the prefix message); then the glyph bytes
-    // from [0x1e0ced4]: cl = cfg | 0x80, al = ((cfg >> 1) & 0xc1) | 0x81, word 0x3c0f
+    // label setter: mov ecx,0x46d8 ... call 0x2f9860; glyph bytes from [0x1e0ced4]: cl = cfg | 0x80,
+    // al = ((cfg >> 1) & 0xc1) | 0x81, word 0x3c0f
     {0x2C67C1, 18, {0xB9, 0xD8, 0x46, 0x00, 0x00, 0x0C, 0x04, 0x88, 0x86, 0xB9, 0x01, 0x00, 0x00, 0xE8, 0x8D, 0x30,
                     0x03, 0x00}},
     {0x2C67EE, 28, {0x8B, 0x0D, 0xE0, 0x66, 0xB4, 0x01, 0x8B, 0xC1, 0xD1, 0xF8, 0x80, 0xC9, 0x80, 0x24, 0xC1, 0x88,
                     0x4C, 0x24, 0x33, 0x0C, 0x81, 0x66, 0xC7, 0x44, 0x24, 0x30, 0x0F, 0x3C}},
-    // ... copied to the widget's +0x130 (0x80 bytes), then 0x2b3400(widget, widget + 0x130, resource)
+    // copied to the widget's +0x130 (0x80 bytes), then 0x2b3400(widget, widget + 0x130, resource)
     {0x2C6880, 38, {0x41, 0xB8, 0x80, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x54, 0x24, 0x50, 0x48, 0x8D, 0x8E, 0x30, 0x01,
                     0x00, 0x00, 0xE8, 0x99, 0xE6, 0xF8, 0xFF, 0x4C, 0x8B, 0x44, 0x24, 0x48, 0x48, 0x8D, 0x96, 0x30,
                     0x01, 0x00, 0x00, 0x48, 0x8B, 0xCE}},
     {FN_MESSAGE, 16, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0xB8, 0xD3, 0x4D, 0x62, 0x10, 0x8B, 0xD9, 0xF7, 0xE9,
-                      0xC1}},   // only called: a jump at its entry still matches (entry_jump_ok)
+                      0xC1}},   // only called: an entry jump still matches
     {FN_TEXT_INIT, 16, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20,
                         0x49}},
     {FN_TEXT_MEASURE, 16, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B, 0xC2, 0x0F, 0x29, 0x74, 0x24, 0x30, 0x48,
                            0x8B}},
-    // the list D append: node +0x100 / +0xf8 cleared, then linked at the tail
+    // list D append: node +0x100 / +0xf8 cleared, linked at the tail
     {FN_TEXT_APPEND, 16, {0x33, 0xC0, 0x48, 0x89, 0x82, 0x00, 0x01, 0x00, 0x00, 0x48, 0x89, 0x82, 0xF8, 0x00, 0x00,
                           0x00}},
     {FN_USABLE, 16, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x33, 0xFF, 0xE8, 0xAF, 0x91, 0xF7}},
 };
-// PINS[0 .. LABEL_PINS_FROM) are the marker's (IX-21 arms only if they match); the rest are the label's (they only
-// turn the guests' button label on or off).
+// Pins below this gate the marker; the rest only gate the button label.
 constexpr uint32_t LABEL_PINS_FROM = 11;
 static_assert(PINS[LABEL_PINS_FROM - 1].va == KEYS_INNER && PINS[LABEL_PINS_FROM].va == 0x2C67C1,
               "the label's pins start with the setter's code");
 
 counters g_counters;
 volatile uint32_t g_attached = 0;
-volatile uint32_t g_marker_pins = 0;      // attach: the marker's pins matched
-volatile uint32_t g_label_pins = 0;       // attach: the label's pins matched (labels drawn only then)
-volatile uint64_t g_first_mismatch = 0;   // attach: VA of the first pin that did not match
-volatile uint64_t g_first_bytes = 0;      // attach: the first 8 bytes found there (little-endian), for the log
+volatile uint32_t g_marker_pins = 0;
+volatile uint32_t g_label_pins = 0;       // labels drawn only then
+volatile uint64_t g_first_mismatch = 0;   // VA of the first pin that did not match
+volatile uint64_t g_first_bytes = 0;      // little-endian, for the log
 volatile uintptr_t g_base = PINNED_BASE;
 const game_fns* volatile g_test_fns = nullptr;
 patch::record_slot<prompt_record> g_record = {};
@@ -130,8 +124,7 @@ struct pending {
     prompt_record rec;
 };
 pending g_pending;
-// One label node per guest: the start of a widget-sized block, as the setter builds P1's (game thread only; the list D
-// the drawer feeds keeps a pointer to it until the frame is drawn, as it keeps one to P1's widget).
+// List D keeps a pointer to it until the frame is drawn.
 alignas(16) uint8_t g_nodes[SLOTS][NODE_SIZE];
 struct node_key {
     uint32_t built;
@@ -204,8 +197,7 @@ uint64_t addr(const void* p)
     return reinterpret_cast<uint64_t>(p);
 }
 
-// A game string through the fault-safe probe: up to LABEL_MAX - 1 bytes before its 0. False when unreadable or
-// longer (a label is never cut inside a control code).
+// False when unreadable or longer, so a label is never cut inside a control code.
 bool read_cstr(uint64_t text, uint8_t out[LABEL_MAX], uint32_t* len)
 {
     *len = 0;
@@ -227,8 +219,7 @@ bool read_cstr(uint64_t text, uint8_t out[LABEL_MAX], uint32_t* len)
     return false;
 }
 
-// (Re)builds slot k's label node the way 0x2c64c0 builds P1's (message prefix, glyph, name; 0x2b3400; 0x29cd00; the
-// centring offsets), only when the object, its name or the button setting changed. False: no label.
+// As 0x2c64c0 builds P1's, only when the object, name or button setting changed.
 bool build_label(const game_fns& f, uint32_t k, const prompt_seat& s)
 {
     node_key& key = g_keys[k];
@@ -267,7 +258,7 @@ bool build_label(const game_fns& f, uint32_t k, const prompt_seat& s)
     return true;
 }
 
-// The frame 0x2c7f90 picks for `level`: the frame table entry [sheet first + delta[level - 1]] of battle_4_p.
+// battle_4_p frame table entry [sheet first + delta[level - 1]], as 0x2c7f90 picks it.
 bool frame_of(uint64_t texture, uint32_t level, uint64_t* frame)
 {
     uint64_t resource = 0;
@@ -289,7 +280,7 @@ bool frame_of(uint64_t texture, uint32_t level, uint64_t* frame)
     return true;
 }
 
-// The overhead record of `handle` (the one the native status icons and P1's prompt anchor to), or 0.
+// The record the native status icons and P1's prompt anchor to, or 0.
 uint64_t record_of(uint64_t manager, uint32_t handle)
 {
     uint64_t rec = 0;
@@ -320,7 +311,7 @@ struct key_out {
 };
 static_assert(sizeof(key_out) == 8, "0x2c6dc0 writes 6 bytes");
 
-// One marker and its label, the way 0x2c7f90 builds P1's. False only when the pool is full.
+// As 0x2c7f90 builds P1's. False only when the pool is full.
 bool emit_one(const game_fns& f, uint32_t k, const anim& a, uint64_t record, uint64_t texture, uint64_t frame,
               int32_t fade_all)
 {
@@ -332,8 +323,7 @@ bool emit_one(const game_fns& f, uint32_t k, const anim& a, uint64_t record, uin
     key_out lift = {};
     f.eval(reinterpret_cast<uint8_t*>(&pop), at(a.level == 1 ? KEYS_OUTER : KEYS_INNER),
            static_cast<int32_t>(a.level == 1 ? KEYS_OUTER_COUNT : KEYS_INNER_COUNT), a.pop);
-    // The lift and label curves the drawer builds on its stack: from 0 to [0x1e0cf38], eased, alpha 0 to 0x80, over
-    // TIME_END (the lift's first y is 0 unless the manager's flag bit 0 is set, which guests do not use).
+    // Curves from 0 to [0x1e0cf38], eased, alpha 0 to 0x80, over TIME_END; the lift starts at 0 unless manager flag bit 0.
     int8_t lift_target = 0;
     load(at(LIFT_TARGET), &lift_target);
     uint8_t curve_keys[16] = {0, 0, 0, 0, 0x00, 0x00, 0x00, 0x01,
@@ -360,8 +350,7 @@ bool emit_one(const game_fns& f, uint32_t k, const anim& a, uint64_t record, uin
     quad[3] += dy;
     f.append(g_pending.list_b, obj);
     bump(g_counters.objects);
-    // The label: drawn while its curve is visible, from the node built for this object, anchored where the marker
-    // is, offset by the label and lift curves; grey when 0x3df6f0 says the object is not usable now.
+    // Grey when 0x3df6f0 says the object is not usable now.
     const node_key& key = g_keys[k];
     if (key.built != 0 && label.alpha != 0 && g_pending.list_d != 0) {
         uint8_t* node = g_nodes[k];
@@ -392,7 +381,7 @@ int32_t prompt_body(patch::ctx* c, const prompt_record& r)
         any = g_anims[k].level != 0;  // a marker still fading out
     }
     if (!any) {
-        return patch::RUN_ORIGINAL;  // the common case: no guest near anything, the drawer runs as stock
+        return patch::RUN_ORIGINAL;  // no guest near anything: the drawer runs as stock
     }
     g_pending.manager = c->rcx;
     g_pending.list_b = c->r8;
@@ -404,9 +393,8 @@ int32_t prompt_body(patch::ctx* c, const prompt_record& r)
     return patch::CALL_AROUND;
 }
 
-}  // namespace
+}
 
-// ---- rules -------------------------------------------------------------------------------------------------------
 uint32_t level_of(uint32_t state)
 {
     return state >= 1 && state <= LEVEL_MAX ? state : 0u;
@@ -449,7 +437,7 @@ bool anim_step(anim& a, uint32_t actor, uint32_t object, uint32_t level, bool la
                uint64_t now_ms)
 {
     const uint32_t d = divisor == 0 ? 1u : divisor;
-    // Each step at least 1: a divisor above a step would freeze the native widget; ours must still fade out.
+    // At least 1 per step: a divisor above a step would freeze the fade-out.
     const auto per_frame = [d](uint32_t step) { return step / d != 0 ? step / d : 1u; };
     if (a.level != 0 && now_ms - a.seen_ms > ANIM_IDLE_RESET_MS) {
         a = anim{};  // the record was away: whatever shows next is new
@@ -493,7 +481,6 @@ bool anim_step(anim& a, uint32_t actor, uint32_t object, uint32_t level, bool la
     return true;
 }
 
-// ---- handlers ----------------------------------------------------------------------------------------------------
 int32_t prompt_call(patch::ctx* c, uint32_t epoch)
 {
     return patch::fail_open<prompt_record, g_record, prompt_body>(c, epoch);
@@ -509,7 +496,7 @@ void prompt_after(patch::ctx* c, uint32_t epoch)
     g_pending.armed = 0;
     bump(g_counters.passes_wrapped);
     if (!patch::subsystem_live(ILC_SITE_SUBSYS_MOVEMENT)) {
-        return;  // guest interactions went off while P1's prompt was drawn: add nothing
+        return;  // guest interactions went off while P1's prompt was drawn
     }
     const prompt_record& r = g_pending.rec;
     const uint64_t now = patch::now_ms();
@@ -522,7 +509,7 @@ void prompt_after(patch::ctx* c, uint32_t epoch)
         const prompt_seat& s = r.seats[k];
         const bool on = (r.visible & (1u << k)) != 0;
         const uint32_t level = on ? level_of(s.level) : 0u;
-        // A label only while its own pins matched (another mod's button prompts cost the label, not the marker).
+        // Another mod's button prompts cost the label, not the marker.
         labelled[k] = level >= 2 && s.text != 0 && __atomic_load_n(&g_label_pins, __ATOMIC_RELAXED) != 0;
         draw[k] = anim_step(g_anims[k], on ? s.actor : 0u, on ? s.object : 0u, level, labelled[k], divisor, now);
         if (!draw[k]) {
@@ -537,7 +524,7 @@ void prompt_after(patch::ctx* c, uint32_t epoch)
     uint64_t atlases = 0;
     uint64_t texture = 0;
     if (!load(g_pending.manager + OVERHEAD_FADE, &fade_all) || fade_all <= 0) {
-        return;  // the game hides every overhead mark now (P1's prompt included)
+        return;  // the game hides every overhead mark now
     }
     if (!load(at(UI_ATLASES), &atlases) || atlases == 0 || !load(atlases + ATLAS_BATTLE, &texture) || texture == 0) {
         bump(g_counters.no_texture);
@@ -568,7 +555,6 @@ void prompt_after(patch::ctx* c, uint32_t epoch)
     }
 }
 
-// ---- module ------------------------------------------------------------------------------------------------------
 bool attach(uintptr_t image_base)
 {
     g_base = image_base;
@@ -584,7 +570,7 @@ bool attach(uintptr_t image_base)
         for (uint32_t k = 0; same && k < p.n; ++k) {
             same = now[k] == p.bytes[k];
         }
-        // jmp rel32 (E9) or jmp [rip+disp32] (FF 25): the shapes a detour library writes at an entry.
+        // jmp rel32 (E9) or jmp [rip+disp32] (FF 25): what a detour library writes at an entry.
         if (!same && readable && entry_jump_ok(p.va) && (now[0] == 0xE9 || (now[0] == 0xFF && now[1] == 0x25))) {
             same = true;
         }
@@ -610,7 +596,7 @@ bool attach(uintptr_t image_base)
     bool ok = marker && patch::set_handler(row, prompt_call) && patch::set_after(row, prompt_after) &&
               patch::set_site_armed(row, true);
     if (!ok) {
-        patch::set_site_armed(row, false);  // stays stock: P1's prompt as the game draws it, no guest markers
+        patch::set_site_armed(row, false);  // stays stock
     }
     __atomic_store_n(&g_attached, ok ? 1u : 0u, __ATOMIC_RELEASE);
     return ok;
@@ -650,7 +636,6 @@ const counters* stats()
     return &g_counters;
 }
 
-// ---- host tests --------------------------------------------------------------------------------------------------
 void test_reset()
 {
     g_record.withdraw();
@@ -662,7 +647,7 @@ void test_reset()
     g_test_fns = nullptr;
     g_base = PINNED_BASE;
     __atomic_store_n(&g_attached, 0u, __ATOMIC_RELEASE);
-    // Host tests drive the handlers without attach: the label's pins count as matched until an attach says otherwise.
+    // Host tests run the handlers without attach.
     __atomic_store_n(&g_label_pins, 1u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_marker_pins, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_first_mismatch, 0ull, __ATOMIC_RELEASE);
@@ -704,4 +689,4 @@ int32_t test_row()
     return ROW_PROMPT;
 }
 
-}  // namespace ilc::interaction::prompt
+}

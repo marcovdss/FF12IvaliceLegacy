@@ -1,9 +1,5 @@
--- Ivalice Legacy: the tint of an ordinary foe (scripts/IvaliceLegacy/foe_tint.lua).
--- Each foe gets a slightly different brightness with a faint warm or cool lean, so a pack of one species is never
--- exactly one colour. The model colour is multiplied: L is 1 +- U(0.02, 0.04) and w is U(-0.012, 0.012), giving
--- rgb = L(1 + w), L, L(1 - w). The lean is at most 1.2%: a foe is never red, green or purple. Only foe.color is written
--- (never the effect or its colour), and a foe that already has a colour of its own (a crowned element, another mod's
--- tint) is left alone.
+-- Ordinary foe tint: rgb = L(1 + w), L, L(1 - w), L = 1 +- U(0.02, 0.04), w = U(-0.012, 0.012). Writes foe.color
+-- only, and never over a colour the foe already has.
 local T = {version = '0.1.0'}
 
 T.BRIGHT_LOW, T.BRIGHT_HIGH = 0.02, 0.04

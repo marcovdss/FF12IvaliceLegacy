@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: session rules (see policy.h).
 #include "session/policy.h"
 
 #include <string.h>
@@ -15,7 +14,6 @@ bool in_session(const identity& id, uint32_t seat)
     return seat < ACTIVE_SEATS && (seat == 0 || (id.in_session & (1u << seat)) != 0);
 }
 
-// Up to four entries; `n` is how many are filled.
 struct member_list {
     uint16_t m[4];
     uint32_t n;
@@ -82,7 +80,7 @@ bool same_set(const member_list& a, const member_list& b)
     return true;
 }
 
-}  // namespace
+}
 
 bool same_identity(const identity& a, const identity& b)
 {
@@ -172,8 +170,7 @@ bool resolve_identity_prefer(const identity& configured, const identity* prefer,
     member_list taken = {};
     taken.add(p1);
 
-    // Seats are kept where they were: a leader change onto a guest's character swaps exactly those two seats and
-    // never rotates the others.
+    // A leader change onto a guest's character swaps exactly those two seats.
     int32_t displaced = -1;
     for (uint32_t s = 1; s < ACTIVE_SEATS; ++s) {
         if (in_session(configured, s) && configured.member[s] == p1 && displaced < 0) {
@@ -198,8 +195,7 @@ bool resolve_identity_prefer(const identity& configured, const identity* prefer,
         if (!in_session(configured, s) || next.member[s] != MEMBER_NONE) {
             continue;
         }
-        // A seat that claims a member (it joined, or it was benched) takes its preferred character first when that
-        // one is free; never Player 1's (already taken above).
+        // Never Player 1's, already taken above.
         const uint16_t want = prefer != nullptr ? prefer->member[s] : MEMBER_NONE;
         if (is_regular(want) && party.has(want) && !taken.has(want) && taken.n < 4) {
             next.member[s] = want;
@@ -232,7 +228,7 @@ bool identity_from_party_prefer(const identity& current_identity, const identity
     }
     const member_list cur = occupied_of(w.current);
     const member_list ui = occupied_of(w.ui);
-    // Story scripts publish temporary rosters; only a settled party where both layouts agree becomes identity.
+    // Story scripts publish temporary rosters; only a settled party where both layouts agree counts.
     if (!w.roots || w.battle_state == 0 || !w.control_enabled || w.menu_open || w.modal_active || !w.location_read ||
         w.location_current == LOCATION_NONE || w.location_current != w.location_ui || cur.n == 0 ||
         has_duplicates(cur) || has_duplicates(ui) || !same_set(cur, ui) ||
@@ -271,7 +267,6 @@ int8_t summon_owner_seat(const identity& id, const uint16_t* current, const uint
     if (summoned_esper(current, ui) == MEMBER_NONE) {
         return NO_SEAT;
     }
-    // Candidates: regulars in both layouts that a seat controls.
     uint32_t candidates = 0;
     uint16_t only = MEMBER_NONE;
     bool leader_candidate = false;
@@ -373,11 +368,8 @@ void evaluate_world(const identity& id, const world_sample& w, int32_t materiali
     const bool p1_gameplay = (p1_structural || summon_seat == 0) && !loading;
     const bool gameplay = structural && !loading;
     const bool p1_is_leader = w.leader != LEADER_NONE && w.leader == p1_now;
-    // P1's own battle menu, leader select or command tree is P1's business and stops nobody else (as in Together, where
-    // P1's menu never set this flag): the guests' menus stay eligible and the characters may still be steered. That
-    // holds whether or not P1 is on the game's own frontends (p1_native): while the co-op menus own P1 the gate refuses
-    // those frontends, so one that is up is P1's own (P1 native, a give-back, or the stock KO path with nobody free).
-    // Any other native menu still stops them. Cutscene detection above and party identity keep the raw menu_open.
+    // P1's own battle menu, leader select or command tree stops nobody else; any other native menu does.
+    // While the co-op menus own P1 the gate refuses those frontends, so one that is up is P1's own.
     const bool menu_blocks = w.menu_open && !w.p1_battle_menu;
     if (!loading) {
         if (menu_blocks) {
@@ -422,7 +414,6 @@ void evaluate_world(const identity& id, const world_sample& w, int32_t materiali
     }
     out->reason = reason;
     out->p1_member = p1_now;
-    // The world signature: the battle state and a settled area. It feeds the world epoch (session.h).
     if (w.roots && w.battle_state != 0 && w.location_read && w.location_current != LOCATION_NONE &&
         w.location_current == w.location_ui) {
         out->signature_valid = 1;
@@ -584,4 +575,4 @@ bool party_down(const tri* alive, uint32_t count)
     return true;
 }
 
-}  // namespace ilc::session
+}

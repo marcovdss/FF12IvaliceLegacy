@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the couch layout table (see layout.h).
 #include "hud/layout.h"
 
 #include "hud/menus_draw.h"
@@ -13,7 +12,7 @@ bool boss_gauge(const hud_snapshot& s)
 
 int16_t header_dy(uint8_t mode, bool boss)
 {
-    (void)mode;   // online: the same corners (seam)
+    (void)mode;   // online: same corners (seam)
     return boss ? BOSS_SHIFT : 0;
 }
 
@@ -27,13 +26,13 @@ zone target_info_zone(uint8_t mode, bool boss)
 zone log_zone(uint8_t mode, bool boss)
 {
     (void)mode;
-    (void)boss;   // the log keeps its zone and drops lines (log_lines)
+    (void)boss;   // the log keeps its zone and drops lines
     return LOG_ZONE;
 }
 
 uint32_t log_lines(int16_t dy, uint32_t pitch, int16_t lines_dy, uint32_t want)
 {
-    // From the shared header line down: the last line's bottom stays on or above the zone's bottom.
+    // The last line's bottom stays on or above the zone's bottom.
     const int32_t first = target_info::corner::HEADER_Y + dy + lines_dy;
     const int32_t room = LOG_ZONE.y + LOG_ZONE.h - first;
     if (room <= 0 || pitch == 0) {
@@ -48,7 +47,7 @@ int32_t text_px(uint16_t scale, uint32_t screen_w, uint32_t screen_h)
     if (screen_w == 0 || screen_h == 0) {
         return 0;
     }
-    // The uniform scale min(w / 1920, h / 1080) as an exact fraction m / (1920 * 1080), rounded down once at the end.
+    // min(w / 1920, h / 1080) as an exact fraction m / (1920 * 1080), rounded down once at the end.
     const uint64_t by_w = static_cast<uint64_t>(screen_w) * AUTHOR_H;
     const uint64_t by_h = static_cast<uint64_t>(screen_h) * AUTHOR_W;
     const uint64_t m = by_w < by_h ? by_w : by_h;
@@ -66,4 +65,4 @@ void corners(uint8_t mode, bool boss, uint32_t rows, bool reduced, zone out[CORN
     out[CORNER_PARTY] = {party.x, party.y, party.w, party.h};
 }
 
-}  // namespace ilc::hud::layout
+}

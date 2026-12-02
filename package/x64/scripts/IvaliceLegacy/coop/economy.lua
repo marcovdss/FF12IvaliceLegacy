@@ -1,10 +1,5 @@
--- Ivalice Legacy co-op: the MP economy's parameters for the co-op module's battle menus.
---
--- Legacy's MP economy (scripts/IvaliceLegacy/mp_economy.lua 0.3.0) charges a spell what the game charges: its CAP is 1, so
--- there is no Magick surcharge any more (earlier versions charged up to CAP times the price). The co-op menus show the
--- MP a cast really takes, so the module still reads the rule's version, DIVISOR and CAP. They travel in
--- the settings record (ilc_economy: DIVISOR and CAP times 100). Without the file, or with values the record cannot
--- carry, the economy is reported absent and the menus show the game's own costs.
+-- MP economy parameters (version, DIVISOR and CAP x100) for the co-op battle menus, read from mp_economy.lua.
+-- Without the file, or with values the settings record cannot carry, the menus show the game's own costs.
 local M = {}
 
 M.PATH = 'scripts/IvaliceLegacy/mp_economy.lua'
@@ -32,8 +27,7 @@ function M.params(E)
   return {major = major, minor = minor, patch = patch, divisor = divisor, cap = cap}
 end
 
--- A provider for store.create's `economy` option: reads the file once (through `loader`, default loadfile) and
--- answers the same table every time. Any failure answers nil.
+-- store.create's `economy` provider: reads the file once and returns the same table every time; nil on failure.
 function M.provider(loader, env)
   local done, found = false, nil
   return function()

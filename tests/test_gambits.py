@@ -1,4 +1,3 @@
-"""Gambit text and link repairs keep every unselected byte and refuse changed sources."""
 import copy
 import struct
 import unittest

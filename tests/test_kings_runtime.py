@@ -1,14 +1,3 @@
-"""Kings of the zone runtime (package/x64/scripts/IvaliceLegacy/kings_runtime.lua).
-
-- Lua (Lupa): the home table is valid, the data block layout, and install() patches nothing unless the Legacy build,
-  the original site and the original command table are found (block first, then site, then table).
-- Native (Keystone + Unicorn): both pieces run against stand-ins for the game's data at their real addresses: every
-  recognised spawner (a King's own, or a writer thread of an indirect King) is forced for its own King only, and only
-  until that King is defeated; the spawn cancel is skipped only for the presence-3 pairs, keyed on (location, thread
-  index); everything else keeps native behaviour; callee-saved registers and the stack are untouched.
-- Game executable (when IVALICE_LEGACY_GAME is set): the site holds the bytes the hook displaces, and the code around
-  it is what the pieces assume.
-"""
 import json
 import os
 import re
@@ -58,7 +47,6 @@ def code():
 
 
 def variables_in(code):
-    """The variables a selection reads, in order."""
     out, pc = [], 0
     while pc < len(code):
         if code[pc] == 0x48:
@@ -68,8 +56,6 @@ def variables_in(code):
 
 
 def run_vm(code, rand, variables, switch):
-    """The few opcodes of a selection, from the interpreter 0x25E550: 0x4F push, 0x48 read a variable, 0x58 a command
-    (0x29 rand, 0x5A9 switch), 0x0D <, 0x0A ==, 0x05 OR, 0x06 AND. Comparisons and logic leave 0 or 1."""
     stack, pc = [], 0
     while pc < len(code):
         op = code[pc]
@@ -115,14 +101,10 @@ class HomeTableTest(unittest.TestCase):
         self.assertEqual(re.findall(r'\[0x[0-9A-Fa-f]+\]', code()), [])
 
     def test_units_are_never_replaced(self):
-        # Every spawner keeps writing through the unit's work pointer after btlAtelSetUnit: "no unit" crashes the game
-        # (2026-11-04, Sand-swept Naze: SetDirection at 0x239210 on a null [actor+0x6A0]).
         self.assertNotIn('0x00510178', SOURCE)
         self.assertNotIn('mov eax,0xFF', code())
 
     def test_no_king_is_ever_blocked(self):
-        # After a defeat a King follows the game's own conditions: nothing may veto its spawner, and a data edit may
-        # only add the switch to a natural condition (natural OR switch), never force the spawn.
         self.assertNotIn('legacy_kings_hold', SOURCE)
         patch = json.loads((ROOT / 'patches/kings.json').read_text(encoding='utf-8'))
         self.assertEqual({k['king'] for k in patch['kings']},
@@ -144,12 +126,9 @@ class HomeTableTest(unittest.TestCase):
                     self.roll_table(before, after)
 
     def aspidochelon_table(self, before, after):
-        """Its Hunt Club gate and its three checks. Both edits keep the length."""
         old, new = bytes.fromhex(before), bytes.fromhex(after)
         self.assertEqual(len(old), len(new))
         if len(old) == 4:
-            # gate == 1 becomes gate <= switch (the variable is read just before): free while it lives, whatever the quest
-            # says; with the trophy earned the gate is 2 and it stays gone; no switch and no quest, no entry.
             self.assertEqual((old, new), (bytes.fromhex('4f01000a'), bytes.fromhex('58a9050f')))
             for gate, switch, want in ((0, 1, 1), (1, 1, 1), (2, 1, 0), (2, 0, 0), (1, 0, 0)):
                 self.assertEqual(int(gate <= switch), want, (gate, switch))
@@ -160,8 +139,6 @@ class HomeTableTest(unittest.TestCase):
         self.assertEqual(new[:-3], b + b'\x06' + roll + bytes.fromhex('58a905') + b'\x05\x06')
 
     def roll_table(self, before, after):
-        """A rewritten selection equals the original when the switch says no, and when it says yes passes exactly when
-        no other spawner holds the King yet (flag 0). The original's variables, in order: chance, flag, optional gate."""
         old, new = bytes.fromhex(before), bytes.fromhex(after)
         self.assertEqual(len(old), len(new))
         names = variables_in(old)
@@ -176,9 +153,9 @@ class HomeTableTest(unittest.TestCase):
     def test_known_homes(self):
         h = set(homes())
         for row in ((228, 316, 2),   # Ripe Rampager, Yardang Labyrinth (gated through dst_a02 thread 30's roll)
-                    (230, 297, 2),   # Greeden, Banks of the Nebra: missing in 0.0.17 (2026-11-04)
+                    (230, 297, 2),   # Greeden, Banks of the Nebra
                     (358, 294, 2),   # Aerieel, Oltam Span
-                    (891, 320, 2),   # Minibug, East-West Bypass
+                    (891, 320, 2),
                     (891, 336, 0),   # Ishteen, East-West Bypass: its spawner there never asks
                     (892, 336, 2),   # Ishteen, The Zeviah Span
                     (895, 322, 2),   # Ithuno, Special Op Sector 5
@@ -194,8 +171,6 @@ class HomeTableTest(unittest.TestCase):
         for l, t, e in two:
             self.assertIn((l, e), h)                                       # every pair sits in a declared home
         covered = {e for _, _, e in two}
-        # Aeros (328) and Grey Molter (345) never ask the switch: Aeros follows Bull Croc's v22 chain, and Grey
-        # Molter's cancel is skipped instead (the 2026-11-07/08 RE studies).
         self.assertEqual(covered | {328, 345}, set(range(293, 373)))
         indirect = {316: 'Ripe Rampager', 317: 'Razorfin', 309: 'Dreadguard', 311: 'Crypt Bunny', 333: 'Glaring Eye'}
         for entry, name in indirect.items():
@@ -359,7 +334,7 @@ class LuaTest(unittest.TestCase):
         lua, K, mem, calls, lines = self.runtime()
         K.register()
         mem[KILLS + 336] = 2                                   # Ishteen: one kill, the byte's lowest "defeated" value
-        mem[KILLS + 320] = 1                                   # Minibug: recorded, never killed
+        mem[KILLS + 320] = 1
         K.report(891)
         self.assertIn('location 891: 320 alive, 336 defeated', lines[-1])
 
@@ -435,7 +410,6 @@ class HookTest(unittest.TestCase):
 
     @staticmethod
     def counters(uc):
-        """(presence forced, last forced location)"""
         return struct.unpack('<I', bytes(uc.mem_read(DATA_AT + 0x8, 4)))[0], struct.unpack('<I', bytes(uc.mem_read(DATA_AT + 0x14, 4)))[0]
 
     # ---- a King's own spawner ----
@@ -476,7 +450,6 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.rare(location=536, kills=(299,), own=2)[0], 0)
 
     def test_dustia_stays_out_beside_a_living_kaiser_wolf(self):
-        # A play session: Dustia (334) defeated, Kaiser Wolf (305) alive, and no asker recognised by its class.
         kills = (334,)
         eax, uc = self.rare(location=346, kills=kills, thread=21, actor=False)                  # Dustia's spawner
         self.assertEqual(eax, 0)
@@ -513,7 +486,6 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.rare(location=229, own=331)[0], 1)
 
     def test_the_previous_entrys_defeat_does_not_count(self):
-        # Entry 319 is defeated and Minibug (320) lives: reading the count without adding 1 would look at 319.
         self.assertEqual(self.rare(location=891, kills=(319,), own=320)[0], 1)
 
     def test_natural_homes_keep_the_native_answer(self):
@@ -521,8 +493,6 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.rare(native=1, location=621, own=342)[0], 1)
 
     def test_presence_does_not_depend_on_recognising_the_spawner(self):
-        # 2026-11-04, MAIN 0.0.17: a whole session with no yes and Greeden missing at Banks of the Nebra. Whatever the hook
-        # reads from the asker, her map answers yes until she is defeated.
         for kw in (dict(own=297), dict(own=2), dict(cls=False), dict(actor=False), dict(flags=0x1)):
             self.assertEqual(self.rare(location=230, **kw)[0], 1, kw)
             self.assertEqual(self.rare(location=230, kills=(297,), **kw)[0], 0, kw)
@@ -546,8 +516,6 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.rare(location=228, own=316, kills=(316,))[0], 0)
 
     def test_indirect_writer_threads_answer_for_their_own_king(self):
-        # The five indirect Kings (2026-11-08 spawn map): the asking writer latches the variable the King's
-        # non-asking reader consumes, so it must answer for that King alone.
         self.assertEqual(self.rare(location=228, thread=30, actor=False)[0], 1)                        # Rampager
         self.assertEqual(self.rare(location=228, thread=30, actor=False, kills=(316,))[0], 0)
         self.assertEqual(self.rare(location=313, thread=0, actor=False)[0], 1)                         # Razorfin
@@ -561,8 +529,6 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.rare(location=726, thread=23, actor=False, kills=(333,))[0], 0)
 
     def test_actors_without_a_battle_unit_count_as_other_spawners(self):
-        # Party-style actors have no class, others no unit at all: +0xE68 must not be read without flag 4 (the
-        # unmapped pointer would stop the emulator if it were), and a thread may have no actor.
         self.assertEqual(self.rare(location=228, cls=False)[0], 1)
         self.assertEqual(self.rare(location=228, actor=False)[0], 1)
         self.assertEqual(self.rare(location=70, cls=False)[0], 0)              # no King lives here
@@ -596,8 +562,6 @@ class HookTest(unittest.TestCase):
         return CODE_AT + len(bytes(ks.asm(prefix + '\nlegacy_kings_data:\n', CODE_AT)[0]))
 
     def cancel(self, rdx=None, thread=0, **kw):
-        """rdx: the handler's thread argument. None = a stand-in thread whose u16 [0] is `thread`;
-        0 = the null pointer (the hook must run the game's handler)."""
         uc = self.machine(thread=thread, **kw)
         rsp = STACK_AT + 0x8000
         uc.mem_write(rsp - 8, struct.pack('<Q', self.RETURN))
@@ -626,8 +590,6 @@ class HookTest(unittest.TestCase):
         self.assertEqual(struct.unpack('<I', bytes(uc.mem_read(DATA_AT + 0xC, 4)))[0], 1)
 
     def test_cancel_skips_without_reading_the_actor(self):
-        # 0.7.0 keyed on the actor's class, but a never-entered spawner has no unit flag and no class row yet
-        # (2026-11-07 RE study, Q3), so that key could never fire. The thread key must not dereference the actor.
         ran, uc = self.cancel(thread=20, location=216, actor=False, flags=0)   # no actor at all
         self.assertFalse(ran)
         uc = self.machine(thread=20, location=216, flags=0x1)                  # unit flag clear, wild class pointer
@@ -734,7 +696,6 @@ class ExecutableTest(unittest.TestCase):
         self.assertEqual(self.at(0x315887, 2), bytes.fromhex('fec3'))          # inc bl
 
     def decode(self, section, start, end):
-        """One thread's instructions; the VM's instruction sizes come from the executable's table."""
         pc, out = start, []
         while pc < end and section[pc] < 0x64:
             op = section[pc]
@@ -752,9 +713,6 @@ class ExecutableTest(unittest.TestCase):
         return [(c, ends[ends.index(c) + 1]) for c in codes]
 
     def test_every_selection_of_a_king_tests_the_flag_first(self):
-        # On the real scripts, after the edits: only the listed bytes changed, and every selection of every thread holding
-        # the King, run as written, passes on a forced switch only while the shared flag is 0. A selection that skipped
-        # the flag would let several spawners pick the King (2026-11-04 audit).
         from ivalice_legacy import patches
         from ivalice_legacy.vbf import VBF
         vbf = VBF(Path(GAME) / 'FFXII_TZA.vbf')
@@ -799,8 +757,6 @@ class ExecutableTest(unittest.TestCase):
                             self.assertEqual(run_vm(code, 99, values, 0), 0, (king['area'], hex(x[0])))
             self.assertGreater(holders, 1, king['area'])
             self.assertGreater(selections, 0, king['area'])
-            # No other route may ask the switch: a separate "if switch: choose the King" would skip the flag. Grimalkin and
-            # Disma also ask it in two checks that only keep a remembered group and set the flag; they choose no new King.
             per_selection = 3 if king['king'] in ('Grimalkin', 'Disma') else 1
             self.assertEqual(switches, selections * per_selection, king['area'])
 

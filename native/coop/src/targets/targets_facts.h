@@ -1,7 +1,4 @@
-// Ivalice Legacy co-op module: game facts behind a guest's target picker (FFXII_TZA.exe 1.0.4.0, fixed image base).
-//
-// Globals are VAs of the pinned build; readers relocate them to the image base they were given. Offsets inside game
-// objects are plain numbers. Everything here is read-only.
+// Read-only. Globals are VAs of the pinned build, relocated by readers.
 #pragma once
 
 #include <stdint.h>
@@ -17,7 +14,6 @@ constexpr uint32_t MANAGER_ENTRIES = 0x08;
 constexpr uint32_t MANAGER_COUNT_MAX = 4096;
 constexpr uint32_t ENTRY_ACTOR = 0x30;
 
-// Actor.
 constexpr uint32_t ACTOR_FLAGS = 0x00;                 // u64: bit 0 active, bit 1 hidden
 constexpr uint64_t ACTOR_ACTIVE = 0x01;
 constexpr uint64_t ACTOR_HIDDEN = 0x02;
@@ -26,13 +22,11 @@ constexpr uint32_t ACTOR_UNIT = 0x10;                  // pointer to the actor's
 constexpr uint32_t ACTOR_POSITION = 0xD0;              // float[3]
 constexpr uint32_t ACTOR_BATTLE = 0x698;               // pointer to the battle record
 constexpr uint32_t ACTOR_BATTLE_EXT = 0x6A0;           // pointer to the extended battle block (u8 flags at +0)
-// Unit block.
 constexpr uint32_t UNIT_TYPE = 0x0E;                   // u8, low nibble
 constexpr uint32_t UNIT_NAME = 0xF8;                   // pointer to the name text (shared by every copy of a foe)
 constexpr uint32_t UNIT_INSTANCE = 0x100;              // u32, low 16 bits: the game's own copy letter (1 = A)
 // Extended battle block flags that make an actor untargetable: despawned, dead, inactive, inactive-untargetable.
 constexpr uint8_t EXT_BLOCKED = 0x08 | 0x10 | 0x20 | 0x40;
-// Battle record.
 constexpr uint32_t BATTLE_HP = 0x48;                   // u32
 constexpr uint32_t BATTLE_STATUS_LASTING = 0x3C;       // u32
 constexpr uint32_t BATTLE_STATUS_TIMED = 0x64;         // u32
@@ -60,8 +54,7 @@ constexpr uint16_t MEMBER_NONE = 0xFFFF;
 constexpr uint16_t ESPER_FIRST = 27;                   // party ids 27..39: Espers (temporary, never reserve)
 constexpr uint16_t ESPER_LAST = 39;
 
-// Statuses.
 constexpr uint32_t ST_KO = 1u << 0;
 constexpr uint32_t ST_STONE = 1u << 1;
 
-}  // namespace ilc::targets::facts
+}

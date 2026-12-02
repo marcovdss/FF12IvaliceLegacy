@@ -1,6 +1,4 @@
--- Forge config/functions/44.lua: Family True aim (prototypes/family_identities.lua). 44 is the whole accuracy stage of
--- formula 27 (guns): `accuracyRate <= random(100)` is a miss, and Blind halves the rate. A party gunner's Attack never
--- misses; every other caster rolls natively.
+-- Forge 44: Family True aim. 44 is formula 27's (guns) whole accuracy stage; Blind halves the rate.
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/44.lua', 't', _ENV))()
 local Family = rawget(_G, 'IvaliceLegacyFamily')
 if not Family then

@@ -18,12 +18,8 @@ def require(data, expected, what):
 
 
 def opening_stock(read, patch):
-    """Make each listed item part of its shop's unconditional baseline row.
-
-    Listed items are removed from the shop's later (story-gated) rows so they are not offered twice, and
-    appended to the baseline row in the given order. Changed item lists are written after the existing data
-    (4-byte aligned) and their headers re-pointed; every other byte, including all row conditions, is kept.
-    """
+    """Make each listed item part of its shop's unconditional baseline row."""
+    # Changed item lists are appended (4-byte aligned) and their headers re-pointed; row conditions are kept.
     pack = read(patch['file'])
     require(pack, patch['sourceFileSha256'], patch['file'])
     original = battle_pack_section(pack, patch['section'])
@@ -110,10 +106,7 @@ UNIT_LOOT = {'Drop common': 40, 'Drop uncommon': 42, 'Drop rare': 44, 'Drop very
 
 
 def loot_moves(read, patch):
-    """Swap single u16 contents of explicit treasure records and enemy loot slots.
-
-    Every edit names the value it replaces; a changed source file, an unexpected value, a repeated slot, an empty
-    result, a byte outside the declared fields or a written section that differs from its pin refuses the build."""
+    """Swap single u16 contents of explicit treasure records and enemy loot slots; every edit names the value it replaces."""
     files = loot_sections(read, patch)
     if set(files) != set(patch['resultSha256']):
         raise ValueError('loot result pins do not match the written sections')
@@ -178,12 +171,8 @@ PUSH_IMM16 = 0x4F  # field-script VM: push signed 16-bit immediate (opcode byte 
 
 
 def kings(read, patch):
-    """Small same-size edits to field scripts: pushed 16-bit constants (spawn-chance thresholds) and whole
-    instructions (for example a call replaced by a push of the same length).
-
-    Every edit names the instruction's position in the script section; the old bytes must match before anything
-    changes, so a moved or different script is rejected instead of patched blindly.
-    """
+    """Small same-size field-script edits: pushed 16-bit constants and whole instructions."""
+    # The old bytes must match before anything changes.
     files = {}
     for king in patch['kings']:
         raw = read(king['file'])
@@ -208,10 +197,8 @@ def kings(read, patch):
 
 
 def shop_stock(shop_rows, story):
-    """Items a shop sells at a story value: the first row whose condition holds, plus every later row.
-
-    When no condition holds the game still selects the last row, so the last row is always sold.
-    Only unconditional rows (condition 0) and story rows (condition 2: story >= threshold) are modelled."""
+    """Items a shop sells at a story value: the first row whose condition holds, plus every later row."""
+    # With no condition true the game still selects the last row. Conditions modelled: 0 (always) and 2 (story >= threshold).
     for index, row in enumerate(shop_rows):
         if row['condition'] not in (0, 2):
             raise ValueError('only unconditional and story-gated shop rows are supported')
@@ -221,15 +208,8 @@ def shop_stock(shop_rows, story):
 
 
 def story_stock(section, patch):
-    """Add items to shops at story thresholds: each item goes only in the row for the story value where it unlocks.
-
-    The game sells the first matching row plus every later row, so with rows in descending threshold order an item
-    stored in its own row is sold from that point on. Each touched shop is rewritten as rows sorted by the story
-    value at which they actually start selling (native shops sometimes interleave unconditional rows), with an
-    unconditional baseline last; its stock at every story value is otherwise unchanged. A copy of a placed item in a
-    later-unlocking row of the same shop is removed; earlier offers stay. New row and item tables are appended after
-    the existing data and the shop re-pointed; every other byte is kept.
-    """
+    """Add items to shops at story thresholds, each in the row for the story value where it unlocks."""
+    # Touched shops are rewritten as rows sorted by start value with an unconditional baseline last; new tables are appended.
     require(section, patch['sourceSectionSha256'], f"{patch['file']} section {patch['section']} (opening stock)")
     shops = shop_table(section)
     out = bytearray(section)
@@ -350,10 +330,8 @@ ENEMY_STATS = {'hp': (0x20, '<I'), 'mp': (0x24, '<H'), 'strength': (0x26, 'B'), 
 
 
 def enemy_stats(read, patch):
-    """Set fields of explicit enemy stats rows in one source-pinned area (AR03 section 7).
-
-    Every change names its row, the unit it belongs to and the value it replaces; a row shared by another unit, an
-    unexpected value or a byte outside the declared fields refuses the build."""
+    """Set fields of explicit enemy stats rows in one source-pinned area (AR03 section 7)."""
+    # A row shared by another unit, an unexpected value or a byte outside the declared fields refuses the build.
     from .formats import ard_section
     raw = read(patch['file'])
     require(raw, patch['sourceFileSha256'], patch['file'])

@@ -1,9 +1,3 @@
-"""A stand-in for the Lua Loader, Instanced Foes and a game's memory, to run the real foe layer files in Lupa.
-
-Nothing here touches a game. The Instanced Foes stub follows its documented API (foes.list, foes.party, foes.onSpawn,
-foe.claim, foe.refresh, sets with has/add/remove/list, lifeId and isPresent); a foe is a plain Lua table whose fields a test
-can read back after the pass.
-"""
 import struct
 from pathlib import Path
 
@@ -133,7 +127,6 @@ end
 
 
 def lua(sources=None, **globals_):
-    """A Lupa runtime with the stand-in installed. sources: {module name: lua text} (defaults to the repository files)."""
     if LuaRuntime is None:
         raise RuntimeError('lupa is not installed')
     rt = LuaRuntime(unpack_returned_tuples=True)
@@ -153,8 +146,6 @@ def lua(sources=None, **globals_):
 
 
 def script(groups):
-    """Bytes of a Battle Logic script. groups: a list of up to 32 lists of rules; a rule is
-    (action, parameter, flags, [(target, condition, parameter), ...]) with up to three cases."""
     header = bytearray(32)
     body = bytearray()
     for index, rules in enumerate(groups):
@@ -168,7 +159,6 @@ def script(groups):
 
 
 def parse_rules(raw):
-    """[(group, action, parameter, flags, cases)] of a script, to compare what an insert did."""
     counts, rules, at = list(raw[:32]), [], 32
     for group, count in enumerate(counts):
         for _ in range(count):
@@ -180,8 +170,6 @@ def parse_rules(raw):
 
 
 def install_bank(rt, scripts):
-    """Write a bank of scripts into the fake memory the way the game holds them: count, unknown, then offsets that are
-    absolute addresses (the resource base is 0). Returns each script's address."""
     g = rt.globals()
     mem = g.memory
     addresses, at = [], SCRIPT_AT

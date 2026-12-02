@@ -1,19 +1,3 @@
-"""The "right after" memory fix of 2026-11-18 (Proficiency 0.5.11), approved.
-
-Two working bugs, both demonstrated with decide() before the fix:
-  1. A swung counter erased the reaction memory: the counter swing is itself a hit, and its hit event overwrote
-     m.last before the follow-up spell arrived, so Omniscience III ("a damage spell right after a counter") and
-     Runeguard III ("your first damage spell after a parry or block") never paid once counters paid only on a
-     real swing (0.1.34). The runtime now tags the swing (hook 240 records it, hook 165 marks it s.counterSwing),
-     and the reaction lives in m.reaction, which the swing does not erase. A stage that pays on the reaction uses
-     it up, so "your first hit after a parry" still pays once.
-  2. Reaction memories never expired: Kaji II paid "your first hit after a heal" for a hit 15 minutes later. Every
-     entry now expires after H.REACTION_WINDOW (10 s) when both events carry a clock; without a clock anywhere the
-     entry arms as it always did, so older callers keep working.
-
-No game is needed: the rule tests load prototypes/proficiency.lua and prototypes/hybrid_proficiency.lua under
-Lupa; the runtime checks read the file text.
-"""
 from pathlib import Path
 import unittest
 
@@ -170,11 +154,11 @@ class ReactionMemoryTest(unittest.TestCase):
         self.assertIn('s.counterSwing = true', RUNTIME)
         self.assertIn('R.counterSwing[caster.address] = nil', RUNTIME)
         self.assertIn('R.counterSwing = {}', RUNTIME)
-        self.assertIn('s.now = clock()   -- 0.5.11: a heal arms', RUNTIME)
-        self.assertIn("s.now = now   -- 0.5.11", RUNTIME)
+        self.assertIn('s.now = clock()   -- a heal arms', RUNTIME)
+        self.assertIn("s.now = now   -- the \"right after\" memory", RUNTIME)
 
     def test_the_proficiency_version_moved(self):
-        self.assertEqual(self.lua.eval('P.version'), '0.5.11')
+        self.assertEqual(self.lua.eval('P.version'), '0.5.12')
 
 
 if __name__ == '__main__':

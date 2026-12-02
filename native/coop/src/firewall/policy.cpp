@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the input firewall's pure rules (see policy.h).
 #include "firewall/policy.h"
 
 #include "ilc/bridge_abi.h"
@@ -13,9 +12,9 @@ contract derive(const policy_inputs& in)
     }
     const bool native = in.passthrough != 0;
     const bool custom = !native && in.suppressed == 0;  // the co-op menus may own input this beat
-    // Nothing the player cannot see may own P1's frontends: without a live presenter the co-op menus own nothing.
+    // Nothing the player cannot see may own P1's frontends.
     const bool shown = in.presenter != 0;
-    const bool menus = shown && in.p1_menus != 0;
+    const bool menus = menus_own(in);
     const bool pending = shown && in.leader_pending != 0;
     c.p1_replacement = (menus && in.control != 0 && custom) || pending ? 1 : 0;
     c.other_command = pending || !native ? 1 : 0;
@@ -24,10 +23,10 @@ contract derive(const policy_inputs& in)
     c.party_blocked = shown && custom && (in.any_open != 0 || in.party_request != 0) ? 1 : 0;
     c.quickening_command = (in.quickening & QB_COMMAND) != 0 ? 1 : 0;
     c.quickening_confirm = (in.quickening & QB_CONFIRM) != 0 ? 1 : 0;
-    const bool leader = menus && in.leader_gate != 0;  // the co-op leader selector can be shown
+    const bool leader = menus && in.leader_gate != 0;
     c.leader_replacement = (pending && leader) || (leader && !native) ? 1 : 0;
     c.mouse_look = in.desktop_guest != 0 ? 1 : 0;
-    c.gate = menus ? 1 : 0;
+    c.gate = menus || in.vanilla_block != 0 ? 1 : 0;
     c.gate_leader = leader ? 1 : 0;
     c.p1_stock = shown && custom && !menus && in.p1_open == 0 && in.party_request == 0 ? 1 : 0;
     return c;
@@ -45,8 +44,7 @@ policy masks(const contract& c, uint32_t rule)
         p.other_mask |= M_COMMAND;
     }
     if (c.directional_owner != 0) {
-        // P1's LB is its own switch (p1_lb) so the Change Leader selector can leave the game's turbo native. P1 on the
-        // stock frontends keeps its directions and RB: a guest's menu takes only the guests' pads.
+        // P1's LB is separate so the Change Leader selector can leave the game's turbo native.
         if (c.p1_stock == 0) {
             p.p1_mask |= M_DIRECTIONS | M_RB;
         }
@@ -100,19 +98,16 @@ uint32_t p1_pulse(const p1_inputs& in, uint32_t* kind)
     uint32_t id = 0;
     if (in.driver == 0 && in.replacement != 0) {
         if (in.menu_open != 0) {
-            // P1's co-op menu owns CONFIRM and CANCEL. On a target page the native TARGET INFO window would cover
-            // co-op's own target card: close it with the cancel the keyboard sends, at most every 0.5 s.
+            // The native TARGET INFO would cover the co-op target card: close it with the keyboard's cancel, at most every 0.5 s.
             if (in.target_page != 0 && in.leader_selector == 0 && in.target_info != 0 && in.target_info_due != 0) {
                 k = P1P_TARGET_INFO;
                 id = facts::SEM_CANCEL;
             }
         } else if (in.cancel_edge != 0) {
-            k = P1P_CANCEL;  // B closes native panels (the focus panel opened with LEFT) as the keyboard does
+            k = P1P_CANCEL;  // B closes native panels as the keyboard does
             id = facts::SEM_CANCEL;
         } else if (in.confirm_edge != 0 && in.prompt_state >= facts::PROMPT_HIGHLIGHTED && in.confirm_native == 0) {
-            // A on a highlighted prompt interacts, as the keyboard's Enter does. Normally the game read A itself (the
-            // prompt was ready last beat, CONFIRM unmasked); the pulse covers only the beat the prompt appeared on,
-            // when the record the game read still withheld CONFIRM.
+            // The pulse covers only the beat the prompt appeared while CONFIRM was still withheld.
             k = P1P_CONFIRM;
             id = facts::SEM_CONFIRM;
         }
@@ -128,7 +123,7 @@ uint32_t guest_pulse(uint32_t act_pressed, uint32_t act_held, bool native_screen
     const auto pressed = [&](uint32_t action) { return (act_pressed & (1u << action)) != 0; };
     const auto held = [&](uint32_t action) { return (act_held & (1u << action)) != 0; };
     if (pressed(ILC_ACTION_PAUSE)) {
-        // Settings guest_pause 0: a guest's PAUSE does nothing (not even inside a native screen it drives).
+        // guest_pause 0: a guest's PAUSE does nothing, even inside a native screen it drives.
         return may_pause ? facts::SEM_PAUSE : 0u;
     }
     if (!native_screen) {
@@ -158,4 +153,4 @@ uint32_t guest_pulse(uint32_t act_pressed, uint32_t act_held, bool native_screen
     return 0;
 }
 
-}  // namespace ilc::firewall
+}

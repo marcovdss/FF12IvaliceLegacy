@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the battle log (ILCT_Bl*).
+// Host tests only: the battle log.
 #include <stddef.h>
 #include <string.h>
 
@@ -16,7 +16,7 @@ namespace {
 
 hud::canvas g_cv;
 
-// A stand-in for an element reader: action 0x40 is fire (bit 0), 0x41 ice (bit 2); everything else unknown.
+// Action 0x40 is fire (bit 0), 0x41 ice (bit 2); else unknown.
 uint8_t fake_element(void* ctx, uint16_t action)
 {
     (void)ctx;
@@ -29,7 +29,7 @@ uint8_t fake_element(void* ctx, uint16_t action)
     return bl::ELEMENT_UNKNOWN;
 }
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -54,14 +54,12 @@ void ILCT_BlSetAttached(int32_t on) { bl::test_set_attached(on != 0); }
 void ILCT_BlSetNamesOnly(int32_t on) { bl::test_set_names_only(on != 0); }
 int32_t ILCT_BlFeedRow(void) { return bl::feed_row(); }
 
-// ---- the ring ----------------------------------------------------------------------------------------------------------
 void ILCT_BlRingPush(uint32_t msg, uint64_t key, uint64_t args, uint64_t now) { bl::ring_push(msg, key, args, now); }
 uint32_t ILCT_BlRingDrain(bl::event* out, uint32_t cap, uint32_t* lost) { return bl::ring_drain(out, cap, lost); }
 void ILCT_BlRingStats(bl::ring_view* out) { *out = bl::ring_stats(); }
 uint64_t ILCT_BlRingBytes(void) { return sizeof(bl::event) * bl::RING; }
 
-// The soak: `total` messages pushed in bursts of `burst`, the ring drained after each burst into a scratch buffer.
-// Returns the events drained; *max_behind = the largest backlog seen right before a drain (never above RING).
+// Bursts of `burst`, drained after each. *max_behind = the largest backlog before a drain (never above RING).
 uint64_t ILCT_BlRingSoak(uint64_t total, uint32_t burst, uint32_t* max_behind)
 {
     static bl::event scratch[bl::RING];
@@ -88,7 +86,6 @@ uint64_t ILCT_BlRingSoak(uint64_t total, uint32_t burst, uint32_t* max_behind)
     return drained;
 }
 
-// ---- the model ---------------------------------------------------------------------------------------------------------
 void ILCT_BlModelReset(void) { bl::model_reset(bl::test_model()); }
 uint32_t ILCT_BlModelMessage(const bl::message* m) { return bl::model_message(bl::test_model(), *m); }
 void ILCT_BlModelUnits(uint64_t now, const bl::unit_obs* units, uint32_t n, int32_t element)
@@ -101,9 +98,8 @@ void ILCT_BlModelHint(uint32_t victim, uint32_t tags, uint64_t now)
 }
 uint32_t ILCT_BlModelLines(bl::line* out, uint32_t cap) { return bl::model_lines(*bl::test_model(), out, cap); }
 
-// ---- presentation ------------------------------------------------------------------------------------------------------
 uint32_t ILCT_BlLineText(const bl::line* l, char* out, uint32_t cap) { return bl::line_text(*l, out, cap); }
-// The line's coloured pieces: "text|tone" pairs joined by '\n' (status words on, as the overlay draws them).
+// "text|tone" pairs joined by '\n', status words on.
 uint32_t ILCT_BlLineRuns(const bl::line* l, char* out, uint32_t cap)
 {
     bl::runs r;
@@ -136,8 +132,7 @@ uint32_t ILCT_BlSelect(const bl::view* v, uint64_t now, uint8_t* index, uint8_t*
 }
 int32_t ILCT_BlHeaderShown(const bl::view* v, uint64_t now) { return bl::header_shown(*v, now) ? 1 : 0; }
 
-// Composes the view into a fresh canvas that already holds `prefill` commands (and `prefill_text` text bytes) from
-// earlier passes; the frame is copied out. Returns the commands the log added.
+// The canvas already holds `prefill` commands and `prefill_text` text bytes. Returns the commands the log added.
 uint32_t ILCT_BlCompose(const bl::view* v, uint64_t now, hud::frame* out, uint32_t prefill, uint32_t prefill_text)
 {
     g_cv.begin(v->head.epoch, now);
@@ -160,7 +155,6 @@ uint32_t ILCT_BlCompose(const bl::view* v, uint64_t now, hud::frame* out, uint32
     return added;
 }
 
-// The test model's lines as a view (what the co-op thread would publish).
 void ILCT_BlBuildView(bl::view* out, uint32_t epoch, uint64_t now, uint32_t flags, uint32_t filter, uint32_t seat,
                       const uint32_t* seat_colour)
 {
@@ -176,7 +170,6 @@ void ILCT_BlBuildView(bl::view* out, uint32_t epoch, uint64_t now, uint32_t flag
     out->line_count = static_cast<uint8_t>(bl::model_lines(*bl::test_model(), out->lines, bl::HISTORY));
 }
 
-// ---- settings, module, hook --------------------------------------------------------------------------------------------
 void ILCT_BlConfigure(uint32_t enabled, uint32_t expanded, uint32_t control, uint32_t filter, uint32_t seat)
 {
     bl::settings s = {};
@@ -187,7 +180,7 @@ void ILCT_BlConfigure(uint32_t enabled, uint32_t expanded, uint32_t control, uin
     s.filter_seat = static_cast<uint8_t>(seat);
     bl::configure(s);
 }
-// The line counts and the hold time (settings log_lines_compact / log_lines_expanded / log_fade_s), the rest kept.
+// log_lines_compact / log_lines_expanded / log_fade_s; the rest kept.
 void ILCT_BlConfigureLines(uint32_t compact, uint32_t expanded, uint32_t fade_s)
 {
     bl::settings s = bl::current();
@@ -201,8 +194,7 @@ void ILCT_BlDefaults(bl::settings* out) { *out = bl::defaults(); }
 void ILCT_BlToggle(void) { bl::toggle_expanded(); }
 int32_t ILCT_BlHandler(patch::ctx* c, uint32_t epoch) { return bl::lg01(c, epoch); }
 
-// ---- the per-hit feed and the kill reward -------------------------------------------------------------------------------
-// which: 1 HR-01, 2 HR-02, 3 HR-03, 5 HR-05, 6 KR-01 (anything else: -1).
+// which: 1 HR-01, 2 HR-02, 3 HR-03, 5 HR-05, 6 KR-01; else -1.
 int32_t ILCT_BlHitHandler(uint32_t which, patch::ctx* c, uint32_t epoch)
 {
     switch (which) {
@@ -233,6 +225,7 @@ int32_t ILCT_BlStep(const hud::hud_snapshot* snap, uint64_t now, bl::view* out)
     return bl::test_step(snap, now, out) ? 1 : 0;
 }
 void ILCT_BlPublish(const bl::view* v) { bl::test_publish(*v); }
+void ILCT_BlForceLocation(int64_t location) { bl::test_force_location(location); }
 int32_t ILCT_BlLatest(bl::view* out) { return bl::latest(*out) ? 1 : 0; }
 int32_t ILCT_BlReplaces(uint32_t epoch, uint64_t now) { return bl::replaces_native(epoch, now) ? 1 : 0; }
 uint32_t ILCT_BlDraw(const hud::hud_snapshot* snap, uint64_t now, hud::frame* out)

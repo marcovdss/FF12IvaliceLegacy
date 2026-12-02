@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: state shared by the canvas builder (canvas.cpp) and the frame hook (replay.cpp).
 #pragma once
 
 #include <stddef.h>
@@ -9,7 +8,7 @@
 
 namespace ilc::hud::detail {
 
-// The published frame: one writer (the co-op thread), readers copy and discard a torn copy (seq only grows).
+// One writer; readers discard a torn copy (seq only grows).
 struct frame_slot {
     volatile uint32_t seq;
     volatile uint32_t valid;
@@ -19,8 +18,7 @@ extern frame_slot g_slot;
 extern volatile uint32_t g_test_draw;
 extern counters g_counters;
 
-// Byte copy as one `rep movsb`: no library call (the replay also runs inside the host tests' emulator, which has
-// no C runtime), and the compiler cannot turn it into a memcpy call.
+// One `rep movsb`: no library call (the host tests' emulator has no C runtime) and no memcpy substitution.
 inline void copy_bytes(void* dst, const void* src, size_t n)
 {
     asm volatile("rep movsb" : "+D"(dst), "+S"(src), "+c"(n) : : "memory");
@@ -31,4 +29,4 @@ inline void zero_bytes(void* dst, size_t n)
     asm volatile("rep stosb" : "+D"(dst), "+c"(n) : "a"(0) : "memory");
 }
 
-}  // namespace ilc::hud::detail
+}

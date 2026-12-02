@@ -1,16 +1,9 @@
-// Ivalice Legacy co-op overlay: the Legacy script states on screen (the script-to-screen channel).
-//
-// The Lua systems keep the states players coordinate on in script memory only (prototypes/family_identities.lua,
-// proficiency_runtime.lua, accessory_effects.lua, kings_runtime.lua): a foe Broken for some seconds, Staggered, its
-// Defense dented by Sunder, tired from avoiding, Spotted, oiled and not yet kindled; a party member's guard worn, its
-// fist Cadence or pole Counterflow; and the Proficiency / identity procs as they fire. A Lua timer (never a sync hook:
-// the same rule as the G24 seam, HUD-DESIGN 2.6) packs a bounded record and pushes it through one bridge op,
-// ILC_OP_PUSH_HUD_STATES (bridge_abi.h, ilc_hud_states). The bridge validates it and keeps the latest copy; the co-op
-// thread resolves its battle-record addresses to actor handles each beat and publishes this record; the render
-// thread draws it (Target Info's states line and tags, the party rows' weapon words, the log's proc tags).
-//
-// A record older than STALE_MS (the script stopped pushing, the menu reloaded, co-op off) shows nothing: every piece
-// it feeds is drawn only while live.
+// Legacy script states on screen (the script-to-screen channel).
+// The Lua systems keep the states players coordinate on (Broken, Staggered, Sunder dents, Spotted, oiled, guard wear,
+// Cadence, Counterflow, procs) in script memory only. A Lua timer packs a bounded record and pushes it through
+// ILC_OP_PUSH_HUD_STATES (bridge_abi.h); the bridge validates and keeps the latest copy, the co-op thread resolves its
+// battle-record addresses to actor handles each beat and publishes it, and the render thread draws it.
+// A record older than STALE_MS shows nothing.
 #pragma once
 
 #include <stdint.h>

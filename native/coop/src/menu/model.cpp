@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the guest battle-menu model (see model.h).
 #include "menu/model.h"
 
 #include <string.h>
@@ -22,7 +21,6 @@ const entry* row(const catalog& c, uint32_t page, uint32_t index)
     return index < page_count(c, page) ? &c.entries[c.pages[page].first + index] : nullptr;
 }
 
-// What a row is, across rebuilds.
 bool same_row(const entry& a, const entry& b)
 {
     if (a.kind != b.kind) {
@@ -95,7 +93,6 @@ bool same_catalog(const catalog& a, const catalog& b)
     return memcmp(a.entries, b.entries, sizeof(entry) * a.used) == 0;
 }
 
-// Target groups of an action in the order it offers them.
 uint32_t group_order(const entry& e, uint8_t* out)
 {
     static constexpr uint8_t FOES_FIRST[TG_COUNT] = {TG_FOES, TG_NEUTRALS, TG_PARTY, TG_RESERVE};
@@ -117,7 +114,7 @@ void clear_target(menu_model* m)
     m->target_count = 0;
 }
 
-}  // namespace
+}
 
 void model_reset(menu_model* m) { memset(m, 0, sizeof(*m)); }
 
@@ -466,4 +463,4 @@ menu_event model_cycle_group(menu_model* m, int32_t direction, uint8_t available
     return ev(*m, EV_IGNORED);
 }
 
-}  // namespace ilc::menu
+}

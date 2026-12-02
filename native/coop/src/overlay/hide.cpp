@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op overlay: the vanilla HUD pieces hidden by their draw bit (see hide.h).
+// Vanilla HUD pieces hidden by their draw bit (see hide.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -6,10 +6,12 @@
 
 #include "control/control.h"
 #include "frontend/frontend.h"
+#include "frontend/presenter.h"
 #include "hud/battle_log.h"
 #include "hud/party_rows.h"
 #include "hud/target_info.h"
 #include "hud/target_info_native.h"
+#include "overlay/never_draw.h"
 #include "overlay/overlay.h"
 #include "patch/patch_engine.h"
 #include "runtime/guard.h"
@@ -34,7 +36,7 @@ static_assert(hf::UI_MANAGER_PTR == hud::target_info::giveback::facts::UI_MANAGE
 static_assert(hf::COMMAND_ACTOR == session::facts::COMMAND_ACTOR && hf::COMMAND_FLAG == session::facts::COMMAND_FLAG,
               "the frontend flag and id are the session's");
 
-// ---- the HH-V rows -----------------------------------------------------------------------------------------------------
+// ---- the HH-V rows ----
 constexpr bool same_id(const char* a, const char* b)
 {
     while (*a != '\0' && *a == *b) {
@@ -54,11 +56,13 @@ constexpr int32_t find_row(const char* id)
     return -1;
 }
 
-constexpr uint32_t PIN_COUNT = 7;
+constexpr uint32_t PIN_COUNT = 8;
 constexpr int32_t PIN[PIN_COUNT] = {find_row("HH-V1"), find_row("HH-V2"), find_row("HH-V3"), find_row("HH-V4"),
-                                    find_row("HH-V5"), find_row("HH-V6"), find_row("HH-V7")};
-constexpr uint32_t PIN_RVA[PIN_COUNT] = {0x125E88, 0x16F800, 0x1764F6, 0x19F5C1, 0x19F604, 0x1280DB, 0x19DD9B};
+                                    find_row("HH-V5"), find_row("HH-V6"), find_row("HH-V7"), find_row("HH-V8")};
+constexpr uint32_t PIN_RVA[PIN_COUNT] = {0x125E88, 0x16F800, 0x1764F6, 0x19F5C1,
+                                         0x19F604, 0x1280DB, 0x19DD9B, 0x12624B};
 constexpr uint32_t PIN_BYTES_MAX = 40;
+constexpr uint32_t OWN_PIN = 7;   // HH-V8 gates only LOGA (own draw skipped, children drawn); the others every piece
 
 constexpr bool pins_are_info_rows()
 {
@@ -74,16 +78,18 @@ constexpr bool pins_are_info_rows()
     }
     return true;
 }
-static_assert(pins_are_info_rows(), "HH-V1..HH-V7: verify-only INFO rows (a mismatch refuses nothing)");
+static_assert(pins_are_info_rows(), "HH-V1..HH-V8: verify-only INFO rows (a mismatch refuses nothing)");
 static_assert(hf::PIN_ROWS <= PIN_COUNT, "the header's count is a floor");
 
-// The pieces' expected handlers.
 constexpr uint64_t HANDLER_OF[PIECE_COUNT] = {hf::PARTY_HANDLER, hf::HELP_HANDLER,   hf::HELP_HANDLER, hf::TARGET_HANDLER,
                                               hf::LOG_B_HANDLER, hf::LOG_A_HANDLER, hf::CHAIN_HANDLER};
+static_assert(PIECE_COUNT <= never_draw::SLOTS_PER_OWNER, "every piece has a never-draw slot");
+static_assert(hf::FLAG_DYING == never_draw::facts::FLAG_DYING && hf::WINDOW_FLAGS == never_draw::facts::WINDOW_FLAGS,
+              "the destroyed bit and the flags word are the never-draw switch's");
 
-// ---- state -------------------------------------------------------------------------------------------------------------
+// ---- state ----
 struct held_window {
-    uint64_t window;      // the window whose bit 0 we cleared (0 = none held)
+    uint64_t window;      // the window in the never-draw set (0 = none held)
     uint64_t handler;     // its handler then
 };
 
@@ -92,6 +98,10 @@ counters g_counters = {};
 volatile uint64_t g_presented[ELEM_COUNT] = {};
 volatile uint32_t g_pins = 0;          // 0 unknown, 1 ok, 2 off
 volatile int32_t g_pin_row = -1;
+volatile uint32_t g_own_pin = 0;       // HH-V8 alone: 0 unknown, 1 ok, 2 off
+volatile uint32_t g_forced = 1;        // settings vanilla_hud: 1 FORCED_OFF (the default), 0 AUTO
+volatile int32_t g_force_present = -1;
+constexpr uint64_t PRESENT_FLOOR_MS = frontend::presenter::PRESENT_FLOOR_MS;
 volatile uint32_t g_held_mask = 0;
 volatile uint32_t g_wanted_mask = 0;
 volatile int32_t g_force_pins = -1;
@@ -100,6 +110,7 @@ volatile int32_t g_force_p1 = -1;
 volatile int32_t g_force_live = -1;
 volatile int32_t g_force_elements = -1;
 uint64_t g_live_ms = 0;                // the last tick overlay::live held (game thread, under g_owner)
+uint64_t g_picker_since = 0;           // the tick the stock leader picker was first seen up (game thread)
 bool g_pins_once = false;
 uint64_t g_pins_ms = 0;
 held_window g_held[PIECE_COUNT] = {};  // owned by whoever holds g_owner (tick, stale, watch, the exit restore)
@@ -121,21 +132,21 @@ bool load(uint64_t address, T* out)
     return address != 0 && load_game(out, reinterpret_cast<const void*>(address), sizeof(T));
 }
 
-bool store_flags(uint64_t window, uint32_t flags)
+bool row_stock(uint32_t k)
 {
-    return window != 0 && store_game(reinterpret_cast<void*>(window + hf::WINDOW_FLAGS), &flags, sizeof(flags));
+    const patch::site& s = patch::SITES[PIN[k]];
+    uint8_t bytes[PIN_BYTES_MAX];
+    bool same = read_game(bytes, reinterpret_cast<const void*>(g_base + s.rva), s.length);
+    for (uint32_t i = 0; same && i < s.length; ++i) {
+        same = bytes[i] == static_cast<uint8_t>(s.expected[i]);
+    }
+    return same;
 }
 
 bool rows_stock(int32_t* bad)
 {
-    for (uint32_t k = 0; k < PIN_COUNT; ++k) {
-        const patch::site& s = patch::SITES[PIN[k]];
-        uint8_t bytes[PIN_BYTES_MAX];
-        bool same = read_game(bytes, reinterpret_cast<const void*>(g_base + s.rva), s.length);
-        for (uint32_t i = 0; same && i < s.length; ++i) {
-            same = bytes[i] == static_cast<uint8_t>(s.expected[i]);
-        }
-        if (!same) {
+    for (uint32_t k = 0; k < OWN_PIN; ++k) {
+        if (!row_stock(k)) {
             *bad = PIN[k];
             return false;
         }
@@ -153,6 +164,26 @@ bool pins_now()
     return __atomic_load_n(&g_pins, __ATOMIC_ACQUIRE) == 1;
 }
 
+volatile int32_t g_force_nd = -1;
+
+bool never_draw_ready()
+{
+    const int32_t forced = __atomic_load_n(&g_force_nd, __ATOMIC_ACQUIRE);
+    if (forced >= 0) {
+        return forced != 0;
+    }
+    return never_draw::ready();
+}
+
+bool own_pin_now()
+{
+    const int32_t forced = __atomic_load_n(&g_force_pins, __ATOMIC_ACQUIRE);
+    if (forced >= 0) {
+        return forced != 0;
+    }
+    return __atomic_load_n(&g_own_pin, __ATOMIC_ACQUIRE) == 1;
+}
+
 bool gate_now()
 {
     const int32_t forced = __atomic_load_n(&g_force_gate, __ATOMIC_ACQUIRE);
@@ -160,6 +191,16 @@ bool gate_now()
         return forced != 0;
     }
     return control::current_state() == control::STATE_ON && patch::subsystem_live(ILC_SUBSYS_RENDER);
+}
+
+bool presenting_now(uint64_t now_ms)
+{
+    const int32_t forced = __atomic_load_n(&g_force_present, __ATOMIC_ACQUIRE);
+    if (forced >= 0) {
+        return forced != 0;
+    }
+    const uint64_t at = overlay::presented_ms();
+    return at != 0 && now_ms >= at && now_ms - at <= PRESENT_FLOOR_MS;
 }
 
 bool live_now(uint64_t now_ms)
@@ -171,7 +212,7 @@ bool live_now(uint64_t now_ms)
     return overlay::live(now_ms);
 }
 
-// Our elements' own switches: bit 0 party list, bit 1 Target Info, bit 2 battle log.
+// Bit 0 party list, bit 1 Target Info, bit 2 battle log.
 uint32_t elements_now()
 {
     const int32_t forced = __atomic_load_n(&g_force_elements, __ATOMIC_ACQUIRE);
@@ -191,7 +232,7 @@ bool p1_ours_now()
     return !frontend::p1_native();
 }
 
-// The window of a piece now. *readable false: a read failed (nothing is known); readable with 0: no such window.
+// *readable false: a read failed; readable with 0: no such window.
 uint64_t window_of(uint32_t piece, bool* readable)
 {
     *readable = false;
@@ -204,9 +245,8 @@ uint64_t window_of(uint32_t piece, bool* readable)
         return 0;
     }
     if (piece == PIECE_CHAIN) {
-        // The chain counter is an embedded window at ui+0x57e0, a lazy sibling of the HUD window (chain scan,
-        // static): not behind a pointer. Until the game creates it the +0 handler field is 0, so hold()'s handler
-        // check is a no-op.
+        // The chain counter is an embedded window at ui+0x57e0 (lazy HUD sibling); its +0 handler stays 0 until the game
+        // creates it.
         *readable = true;
         return ui + hf::UI_CHAIN;
     }
@@ -246,74 +286,38 @@ uint64_t window_of(uint32_t piece, bool* readable)
     }
 }
 
-// Sets bit 0 off the game thread: an interlocked OR (game writes to the other bits survive) inside the fault guard
-// (the window's memory may go while we look). The guard serves one call at a time: a few tries if it is busy.
-struct or_job {
-    uint32_t* flags;
-};
-void or_drawn(void* arg)
+void publish()
 {
-    __atomic_fetch_or(static_cast<or_job*>(arg)->flags, hf::FLAG_DRAWN, __ATOMIC_SEQ_CST);
-}
-bool interlocked_drawn(uint64_t window)
-{
-    uintptr_t begin = 0;
-    uintptr_t end = 0;
-    const uint64_t at = window + hf::WINDOW_FLAGS;
-    if (window == 0 || !game_region(reinterpret_cast<const void*>(at), &begin, &end) || at + 4 > end || (at & 3u) != 0) {
-        return false;
-    }
-    or_job job{reinterpret_cast<uint32_t*>(at)};
-    for (uint32_t k = 0; k < 20; ++k) {
-        const int32_t r = guard::call(or_drawn, &job);
-        if (r == guard::RETURNED) {
-            return true;
+    never_draw::entry e[PIECE_COUNT];
+    uint32_t n = 0;
+    uint32_t mask = 0;
+    for (uint32_t p = 0; p < PIECE_COUNT; ++p) {
+        if (g_held[p].window != 0) {
+            e[n++] = never_draw::entry{g_held[p].window, g_held[p].handler, mode_of(p), 0};
+            mask |= 1u << p;
         }
-        if (r != guard::BUSY) {
-            return false;
-        }
-        Sleep(1);
     }
-    return false;
+    // A refused set is cleared: nothing is hidden, so nothing is reported held.
+    __atomic_store_n(&g_held_mask, never_draw::set(never_draw::OWNER_HUD, e, n) ? mask : 0u, __ATOMIC_RELEASE);
 }
 
-// Gives back one held piece: bit 0 set again only on the window the piece has now, still the same window (handler)
-// and the game's to show. A failed read keeps the piece held, nothing written (next tick tries again).
-// `interlocked`: off the game thread.
-void give_back(uint32_t piece, bool interlocked = false)
+void give_back(uint32_t piece)
 {
     held_window& h = g_held[piece];
     if (h.window == 0) {
         return;
     }
-    bool readable = false;
-    const uint64_t now_window = window_of(piece, &readable);
-    uint64_t handler = 0;
-    uint32_t flags = 0;
-    if (!readable || (now_window == h.window && (!load(h.window, &handler) || !load(h.window + hf::WINDOW_FLAGS, &flags)))) {
-        bump(g_counters.kept_unreadable);
-        return;
-    }
-    // The piece's window now is the held one, the same window and still the game's to show.
-    const bool ok = now_window == h.window && may_give_back(handler, h.handler, flags) &&
-                    (interlocked ? interlocked_drawn(h.window) : store_flags(h.window, flags | hf::FLAG_DRAWN));
-    if (ok) {
-        bump(g_counters.give_backs[piece]);
-    } else if (interlocked && now_window == h.window && may_give_back(handler, h.handler, flags)) {
-        bump(g_counters.kept_unreadable);   // the guarded write did not happen: keep it, try again
-        return;
-    } else {
-        bump(g_counters.dropped[piece]);   // closed, destroyed or replaced while held: left as the game has it
-    }
+    bump(g_counters.give_backs[piece]);
     h = held_window{};
     __atomic_and_fetch(&g_held_mask, ~(1u << piece), __ATOMIC_RELEASE);
 }
 
-void give_back_all(bool interlocked = false)
+void give_back_all()
 {
     for (uint32_t p = 0; p < PIECE_COUNT; ++p) {
-        give_back(p, interlocked);
+        give_back(p);
     }
+    publish();
 }
 
 bool own_try()
@@ -333,9 +337,8 @@ bool own_wait(uint32_t tries)
 }
 void own_release() { __atomic_store_n(&g_owner, 0u, __ATOMIC_RELEASE); }
 
-// Hides one piece (or keeps it hidden): the current window, if it is the expected one and drawn. A held window that
-// is no longer the piece's window (destroyed, address reused) is forgotten without a write; a failed read changes
-// nothing (the piece stays held).
+// A held window that is no longer the piece's (destroyed, address reused) leaves the set; a failed read
+// keeps it held.
 void hold(uint32_t piece)
 {
     held_window& h = g_held[piece];
@@ -365,34 +368,34 @@ void hold(uint32_t piece)
     }
     const uint64_t expected = game(HANDLER_OF[piece]);
     if (h.window == w && handler != h.handler) {
-        // The same address now holds another window: ours is gone, never touch the new one's bit for it.
         bump(g_counters.dropped[piece]);
         h = held_window{};
         __atomic_and_fetch(&g_held_mask, ~(1u << piece), __ATOMIC_RELEASE);
     }
+    if (h.window == w && handler == h.handler) {
+        return;   // held until it is not the piece's window; while dying the draw gate 0x245E88 skips it
+    }
     if (!may_hide(handler, expected, flags)) {
-        return;   // not the expected window, being destroyed, or already hidden (by us, or the game's own hide)
+        return;
     }
-    if (store_flags(w, flags & ~hf::FLAG_DRAWN)) {
-        if (h.window == 0) {
-            bump(g_counters.hides[piece]);
-        }
-        h = held_window{w, handler};
-        __atomic_or_fetch(&g_held_mask, 1u << piece, __ATOMIC_RELEASE);
+    if (h.window == 0) {
+        bump(g_counters.hides[piece]);
     }
+    h = held_window{w, handler};
+    __atomic_or_fetch(&g_held_mask, 1u << piece, __ATOMIC_RELEASE);
 }
 
 }  // namespace
 
-// ---- the rules ----------------------------------------------------------------------------------------------------------
+// ---- the rules ----
 bool may_hide(uint64_t handler, uint64_t expected, uint32_t flags)
 {
-    return handler != 0 && handler == expected && (flags & hf::FLAG_DYING) == 0 && (flags & hf::FLAG_DRAWN) != 0;
+    return handler != 0 && handler == expected && (flags & hf::FLAG_DYING) == 0;
 }
 
-bool may_give_back(uint64_t handler, uint64_t held_handler, uint32_t flags)
+uint32_t mode_of(uint32_t piece)
 {
-    return handler != 0 && handler == held_handler && (flags & (hf::FLAG_DYING | hf::FLAG_SHOWN)) == hf::FLAG_SHOWN;
+    return piece == PIECE_LOGA ? never_draw::MODE_OWN : (piece < PIECE_COUNT ? never_draw::MODE_SUBTREE : 0u);
 }
 
 bool field_ui(uint32_t command_flag, uint32_t command_actor)
@@ -409,32 +412,46 @@ uint32_t wanted(const want_in& in)
 {
     const uint64_t t = in.live_ms;
     const bool live = t != 0 && (in.now >= t ? in.now - t <= LIVE_HOLD_MS : t - in.now <= LIVE_HOLD_MS);
-    if (in.coop_on == 0 || in.render_live == 0 || in.pins_ok == 0 || !live) {
-        return 0;   // the fail-safe: not live for longer than LIVE_HOLD_MS gives everything back
+    if (in.coop_on == 0 || in.render_live == 0) {
+        return 0;
+    }
+    if (in.forced == 0 && (in.pins_ok == 0 || !live)) {
+        return 0;   // AUTO's fail-safe: a pin row off, or not live for longer than LIVE_HOLD_MS, gives everything back
     }
     uint32_t mask = 0;
     if (in.party_on != 0 && in.leader_vanilla == 0 && in.summon == 0) {
-        mask |= 1u << PIECE_PARTY;   // not under P1's vanilla leader select or an Esper
+        mask |= 1u << PIECE_PARTY;   // not while the stock picker's cursor shows only on its own panel, nor an Esper
     }
-    if (in.field != 0 && in.p1_ours != 0) {
+    if (in.field != 0 && in.p1_ours != 0 && in.picker == 0) {
         mask |= (1u << PIECE_HELP0) | (1u << PIECE_HELP1);   // the main menu's help is the same window
     }
     if (in.target_on != 0) {
         mask |= 1u << PIECE_TARGET;
     }
     if (in.log_on != 0) {
-        // LOGA (hud+0x1080) stays drawn: its draw is the HD-01 heartbeat that keeps live() true, and the UI-tick heartbeat
-        // does not beat in game. Hiding it starves the heartbeat and the blocker flickers (hide, starve, give back, beat,
-        // hide). Its stock text is still skipped at HD-01 while live; only its backing box can show.
+        // LOGA's child, the log manager, runs HD-01: only LOGA's own box is skipped (OWN).
         mask |= (1u << PIECE_LOGB) | (1u << PIECE_CHAIN);
+        if (in.own_ok != 0 || in.forced != 0) {
+            mask |= 1u << PIECE_LOGA;
+        }
     }
     return mask;
 }
 
-// ---- module ---------------------------------------------------------------------------------------------------------------
+// ---- module ----
 void attach(uintptr_t image_base)
 {
     g_base = image_base;
+}
+
+void set_forced(bool on)
+{
+    __atomic_store_n(&g_forced, on ? 1u : 0u, __ATOMIC_RELEASE);
+}
+
+bool forced()
+{
+    return __atomic_load_n(&g_forced, __ATOMIC_ACQUIRE) != 0;
 }
 
 void sample(uint64_t now_ms)
@@ -451,12 +468,18 @@ void sample(uint64_t now_ms)
         bump(g_counters.pin_off);
     }
     __atomic_store_n(&g_pin_row, bad, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_own_pin, row_stock(OWN_PIN) ? 1u : 2u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_pins, ok ? 1u : 2u, __ATOMIC_RELEASE);
 }
 
 bool pins_ok()
 {
     return pins_now();
+}
+
+bool own_pin_ok()
+{
+    return own_pin_now();
 }
 
 void note_presented(uint32_t element, uint64_t now_ms)
@@ -485,8 +508,9 @@ void tick(bool live)
     }
     in.live_ms = g_live_ms;
     const bool held_live = g_live_ms != 0 && in.now >= g_live_ms && in.now - g_live_ms <= LIVE_HOLD_MS;
-    // Not live past the hysteresis, or the gate shut: give everything back, no other game read (the DRY tick, co-op off).
-    if (!gate || !held_live) {
+    in.forced = forced() && presenting_now(in.now) ? 1 : 0;
+    // Not live past the hysteresis or the gate shut: give everything back with no other game read.
+    if (!gate || (!held_live && in.forced == 0)) {
         __atomic_store_n(&g_wanted_mask, 0u, __ATOMIC_RELEASE);
         if (__atomic_load_n(&g_held_mask, __ATOMIC_ACQUIRE) != 0) {
             give_back_all();
@@ -496,8 +520,9 @@ void tick(bool live)
     }
     in.coop_on = gate ? 1 : 0;
     in.render_live = gate ? 1 : 0;
-    // The Target Info piece leans on the TI-V rows too (the window pointer and its handler are theirs).
-    in.pins_ok = pins_now() ? 1 : 0;
+    // The window pointer and its handler come from the TI-V rows.
+    in.pins_ok = pins_now() && never_draw_ready() ? 1 : 0;
+    in.own_ok = own_pin_now() ? 1 : 0;
     uint32_t flag = 0;
     uint32_t actor = 0;
     uint64_t pause_a = 1;
@@ -512,14 +537,20 @@ void tick(bool live)
     in.target_on = (elements & 2u) != 0 ? 1 : 0;
     in.log_on = (elements & 4u) != 0 ? 1 : 0;
     in.p1_ours = p1_ours_now() ? 1 : 0;
-    in.leader_vanilla = flag == 1 && (actor & session::facts::FRONTEND_ID_MASK) == session::facts::FRONTEND_LEADER &&
-                                in.p1_ours == 0
-                            ? 1
-                            : 0;
+    // Frontend 3 open is always the stock picker (FG-03 refuses it while the co-op selector can show), whoever owns P1.
+    // Its panel stays hidden through the grace and while our list shows its cursor row; else it is given back.
+    in.picker = flag == 1 && (actor & session::facts::FRONTEND_ID_MASK) == session::facts::FRONTEND_LEADER ? 1 : 0;
+    if (in.picker == 0) {
+        g_picker_since = 0;
+    } else if (g_picker_since == 0) {
+        g_picker_since = in.now != 0 ? in.now : 1;
+    }
+    const bool grace = in.picker != 0 && in.now >= g_picker_since && in.now - g_picker_since < PICKER_GRACE_MS;
+    in.leader_vanilla = in.picker != 0 && !grace && !overlay::picker_shown(in.now) ? 1 : 0;
     session::session_record rec;
     in.summon = session::read(&rec) && (rec.facts & session::FACT_SUMMON) != 0 ? 1 : 0;
     uint32_t want = gate ? wanted(in) : 0u;
-    if (!hud::target_info::giveback::pins_ok() && __atomic_load_n(&g_force_pins, __ATOMIC_ACQUIRE) < 0) {
+    if (in.forced == 0 && !hud::target_info::giveback::pins_ok() && __atomic_load_n(&g_force_pins, __ATOMIC_ACQUIRE) < 0) {
         want &= ~(1u << PIECE_TARGET);
     }
     __atomic_store_n(&g_wanted_mask, want, __ATOMIC_RELEASE);
@@ -530,6 +561,7 @@ void tick(bool live)
             give_back(p);
         }
     }
+    publish();
     own_release();
 }
 
@@ -546,8 +578,7 @@ void stale()
 void restore_at_exit()
 {
     __atomic_store_n(&g_exiting, 1u, __ATOMIC_RELEASE);   // no tick starts from here on
-    // A tick in flight finishes first (it owns the pieces and may hide one more): own them, then look (the
-    // mask read before the wait could miss a piece that tick was hiding).
+    // Wait for a tick in flight first: the mask read before the wait could miss a piece it was hiding.
     if (!own_wait(200)) {
         return;
     }
@@ -555,7 +586,7 @@ void restore_at_exit()
         own_release();
         return;
     }
-    give_back_all(true);
+    give_back_all();
     own_release();
     bump(g_counters.exit_restores);
 }
@@ -565,12 +596,8 @@ bool stale_for(uint64_t stamp, uint64_t now_ms, uint64_t limit)
     return stamp == 0 || (now_ms >= stamp && now_ms - stamp >= limit);
 }
 
-// Is the game thread really stopped? Our UI tick not running is not enough on its own (a closed gate stops it while the
-// game runs on, and a write from here could then race the game thread between our look and our store; a
-// latched CORE fault is handled before this in watch()). It counts only when the other game-progress signals are stale
-// too: the UT-01 handler itself (the CORE row: tick::stats()->last_tick_ms) and the frame hook (OV-01 on the render
-// thread, which the game thread feeds: overlay::last_frame_ms(), stamped once the dispatcher's gate let the handler
-// run). A signal that never fired (0) is no sign of life.
+// A stopped UI tick alone is not enough (a closed gate stops it while the game runs on), so the UT-01 handler and the
+// OV-01 frame stamp must be stale too. A signal that never fired (0) is no sign of life.
 bool game_thread_stopped(uint64_t now_ms)
 {
     uint64_t core = 0;
@@ -593,33 +620,30 @@ bool tick_lost(uint64_t now_ms)
 
 void watch(uint64_t now_ms)
 {
-    // The common case (our tick runs) takes no ownership, so a tick never has to skip a frame for the watch.
+    // The common case takes no ownership, so a tick never skips a frame for the watch.
     if (__atomic_load_n(&g_held_mask, __ATOMIC_ACQUIRE) == 0 || !tick_lost(now_ms) || !own_try()) {
         return;
     }
-    // Owned: no tick can run on the pieces (or stamp g_tick_ms) until we release, so the look below holds for the act.
+    // While owned no tick can touch the pieces or stamp g_tick_ms, so the look below holds for the act.
     if (!tick_lost(now_ms)) {
         own_release();
         return;
     }
     if ((patch::faulted_mask() & patch::FAULT_CORE) != 0) {
-        // A latched CORE fault: UT-01 never runs again, neither its handler nor its stale handler (the dispatcher's
-        // fault check comes before the stale test), so no tick and no stale() will ever give back; the RENDER rows stay
-        // live, so the frame signal says "running" for good. Give back from here, once: the interlocked bit-0 OR inside
-        // the fault guard, only on a window that is still the piece's, with the held handler and (flags & 0x402) == 2.
-        // Nothing re-hides afterwards (only the UI tick hides). A piece kept by a failed read is retried next beat.
-        give_back_all(true);
+        // A latched CORE fault stops UT-01 and its stale handler for good while RENDER still ticks: the set is
+        // cleared once from here and nothing puts it back.
+        give_back_all();
         own_release();
         bump(g_counters.core_fault_restores);
         return;
     }
     if (!game_thread_stopped(now_ms)) {
-        // The game runs on without our tick (a closed gate): UT-01's stale handler or the next tick gives back.
+        // A closed gate: UT-01's stale handler or the next tick gives back.
         own_release();
         bump(g_counters.watch_deferred);
         return;
     }
-    give_back_all(true);
+    give_back_all();
     own_release();
     bump(g_counters.orphan_restores);
 }
@@ -636,12 +660,14 @@ status_view status()
     v.wanted = __atomic_load_n(&g_wanted_mask, __ATOMIC_ACQUIRE);
     v.pins = static_cast<uint8_t>(__atomic_load_n(&g_pins, __ATOMIC_ACQUIRE));
     v.pin_row = __atomic_load_n(&g_pin_row, __ATOMIC_RELAXED);
+    v.own = static_cast<uint8_t>(__atomic_load_n(&g_own_pin, __ATOMIC_ACQUIRE));
     return v;
 }
 
-// ---- host tests -------------------------------------------------------------------------------------------------------------
+// ---- host tests ----
 void test_reset()
 {
+    g_picker_since = 0;
     volatile uint64_t* field = &g_counters.hides[0];
     for (uint32_t k = 0; k < sizeof(counters) / sizeof(uint64_t); ++k) {
         field[k] = 0;
@@ -654,6 +680,9 @@ void test_reset()
     }
     g_pins = 0;
     g_pin_row = -1;
+    g_own_pin = 0;
+    g_forced = 1;
+    g_force_present = -1;
     g_held_mask = 0;
     g_wanted_mask = 0;
     g_force_pins = -1;
@@ -670,6 +699,13 @@ void test_reset()
     g_force_signals = 0;
     g_forced_core_ms = 0;
     g_forced_frame_ms = 0;
+    g_force_nd = -1;
+    never_draw::clear(never_draw::OWNER_HUD);
+}
+
+void test_force_never_draw(int32_t ready)
+{
+    __atomic_store_n(&g_force_nd, ready, __ATOMIC_RELEASE);
 }
 
 void test_set_tick_ms(uint64_t ms)
@@ -687,6 +723,11 @@ void test_set_game_signals(int32_t forced, uint64_t core_ms, uint64_t frame_ms)
 void test_set_image_base(uintptr_t image_base)
 {
     g_base = image_base;
+}
+
+void test_force_present(int32_t state)
+{
+    __atomic_store_n(&g_force_present, state, __ATOMIC_RELEASE);
 }
 
 void test_force_pins(int32_t state)

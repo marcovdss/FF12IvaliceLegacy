@@ -1,20 +1,10 @@
--- Forge config/functions/34.lua (evasion modifiers before the hit roll): Ivalice Legacy 0.1.41.
--- Cameo Belt (4468), Spotter: a foe a party wearer hits is marked for 6 s (accessory_effects.lua, set from the hit hook
--- through the Proficiency runtime). The next attack on it by ANOTHER party member that rolls a dodge cannot be dodged,
--- and the mark is spent: after Forge's own function has run (Accuracy Boost, Evasion Boost, the shield boosts and the
--- model gate), the target's dodge (evadeParry, the body's side-step, outcome 5) is set to 0; parries (evadeWeapon) and
--- blocks (evadeShield) still count. Zeroing after the original matters: run before it, Evasion Boost could add its
--- +25/+30 back. Shots that never roll a dodge (formula 26 crossbows, guns) leave the mark alone, and so does an attack
--- whose dodge Forge already set to 0. The wearer's own attacks are not changed.
--- Census (read-only): the wearer's first hit on each foe species (an unreadable species: on each unit) logs one line
--- with the dodge before Forge (in) and after its model gate (gated). gated=0 on a foe with in>0 means that model cannot
--- dodge, so a mark adds nothing there. Anything unreadable, or the runtime missing, leaves Forge's own result.
+-- Forge 34 (evasion modifiers): Cameo Belt (4468) zeroes a marked foe's dodge (evadeParry, outcome 5) after the original,
+-- so Evasion Boost cannot add it back; parry and block still count.
 local N = 34
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/' .. N .. '.lua', 't', _ENV))()
 local CAMEO_BELT = 4468
 
--- Second Accessory keeps the second slot in its own memory (global symbol sa_saveMem, u16 per party member, stride 4,
--- indexed by the keep's identifier byte), as its assembly and Duplicate Augment Detector read it.
+-- Second Accessory's sa_saveMem: u16 per party member, stride 4, indexed by the keep's identifier byte.
 local secondMem
 local function secondAccessory(unit)
   if secondMem == nil then

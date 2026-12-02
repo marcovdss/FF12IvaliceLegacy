@@ -1,7 +1,3 @@
-"""Player 4 with no controls at all (0.1.54): the store's 1 -> 2 migration and its one-time repair on load.
-
-Schema 1 wrote the unused fourth seat with every binding list empty, and the first migration kept it, so a migrated file
-had a Player 4 with no join key and no battle-menu key. Pure Lua under lupa; no native module, no game files."""
 from __future__ import annotations
 
 import json
@@ -73,7 +69,7 @@ class BlankSeatTest(unittest.TestCase):
         s.test_logs = logs
         return lua, s
 
-    # ---- Player 4 with no controls at all (0.1.54): schema 1 wrote the unused fourth seat with 20 empty lists ----------------
+    # ---- Player 4 with no controls at all: schema 1 wrote the unused fourth seat with 20 empty lists -----------------
     ACTIONS = ('TOGGLE_CONTROL', 'BATTLE_MENU', 'CONFIRM', 'CANCEL')
 
     def empty_seat(self, **extra):

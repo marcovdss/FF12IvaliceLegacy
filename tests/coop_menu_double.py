@@ -1,20 +1,3 @@
-"""A recording Mod Menu double for the co-op page tests that ENFORCES the rules the real Mod Menu plugin
-(ff12-modmenu.lua.dll) keeps, so a page bug of that class fails a test instead of filling the game log.
-
-Rules enforced (read from the plugin's own strings and the page's use; nothing here is invented to be convenient):
-
-* ``setActive`` only on a row the Mod Menu owns as a value row (toggle or carousel). On a status row, a button, a
-  submenu or a divider the plugin answers "cannot set active state for '<mod>.<id>': it is not an owned value row" (124
-  such lines filled the first session's log). The double records the refusal in ``calls.refusals`` and raises.
-* ``setValue`` / ``getValue`` only on value rows, and a value is an integer inside the row's option list.
-* ``setStatus`` only on status rows.
-* ``setVisible`` and every other call name only rows that were registered.
-* ``addTable`` rejects a row without a string id and label, an unknown row type, a toggle or carousel whose option list
-  or integer default is not valid, a submenu without rows, and an id used twice.
-
-``getValue`` returns what the page last set (the row's default at first), so a page that redraws every tick calls
-``setValue`` only when a value really changed. Use ``MENU_DOUBLE + <harness>``; the harness calls ``newMenu(calls)``.
-"""
 
 MENU_DOUBLE = r"""
 local VALUE_TYPES = {toggle = true, carousel = true}

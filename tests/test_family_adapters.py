@@ -1,11 +1,3 @@
-"""Every Forge adapter prototype must load in a sandbox and return a wrapped function.
-
-These are the files that ship as x64/scripts/config/TheInsurgentsForgeConfig/functions/<N>.lua.
-The sandbox stubs the game env the way the adapters see it: loadfile maps Forge and IvaliceLegacy
-paths to repo prototypes, the Family module registers against a fake event table, and a Legacy
-campaign is active. A broken adapter here means a dead identity in game, not a crash: every adapter
-falls back to the original Forge function when its module fails, and this test pins that fallback too.
-"""
 from pathlib import Path
 import sys
 import unittest
@@ -99,8 +91,6 @@ class AdapterLoadTests(unittest.TestCase):
                 self.assertTrue(wrapped)
 
     def test_family_module_failure_leaves_adapter_falling_back(self):
-        # A register-refusing Family module: every adapter must return the original behaviour
-        # (a function) and print exactly one 'module not loaded' line, never an error.
         lua = self.build_sandbox('tests/fixtures/family_refuses.lua')
         lua.globals().FORGE_P = self.FORGE_P
         lua.globals().ADAPTER = 'forge_family_8.lua'
@@ -137,12 +127,6 @@ class AdapterLoadTests(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires Lupa Lua5.5')
 class AdapterFiresTests(AdapterLoadTests):
-    """Each identity fires through the adapter file that ships, with the real Legacy gate.
-
-    0.1.x adapters loaded and wrapped (the tests above) yet never passed deps, so no identity ran in
-    game. These calls go through the shipped adapter, the registered deps and the memory-signature
-    gate, with Forge-shaped strict objects and a stand-in for each wrapped Forge function.
-    """
 
     def fire(self, adapter, forge_n, forge_body, category, script):
         lua = self.build_sandbox()

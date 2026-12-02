@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: one guest's battle menu (see menus.h).
 #include "menu/menus.h"
 
 #include <string.h>
@@ -21,7 +20,7 @@ int32_t seat_menu_refresh(seat_menu* s, const catalog_tables& t, const shared_st
     const bool changed = (s->member_known && s->member != st.member) ||
                          (s->model.pages.valid && s->model.pages.member != st.member);
     if (changed) {
-        // Another character: nothing of the previous one may be served, even if the next build fails.
+        // Nothing of the previous character may be served, even if the next build fails.
         if (s->model.mode != MODE_CLOSED) {
             model_close(&s->model);
             ++s->identity_closes;
@@ -50,4 +49,4 @@ int32_t seat_menu_refresh(seat_menu* s, const catalog_tables& t, const shared_st
     return REFRESH_COMMITTED;
 }
 
-}  // namespace ilc::menu
+}

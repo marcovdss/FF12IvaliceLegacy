@@ -1,10 +1,5 @@
-// Ivalice Legacy co-op module, host tests only: exports for seat changes (src/party) and the session's posted
-// adoption.
-//
-// The rules are pure and passed through unchanged. The operation, the watcher and the co-op-thread step run
-// natively on synthetic memory the test builds. The game's leader setter and field-ready function are never
-// executed natively: the operation's calls go to stubs chosen here (the setter stub writes the leader word where
-// the test says, as the game's setter does, and records the stack alignment it was entered with).
+// Host tests only: seat changes and the session's posted adoption. The game's leader setter and field-ready function
+// never run natively: stubs write the leader word where the test says and record the entry stack alignment.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -28,7 +23,7 @@ uintptr_t g_leader_address = 0;
 int32_t g_ready_value = 1;
 uint32_t g_setter_rsp_mod16 = 0xFF;
 uint32_t g_setter_override = 0xFFFFFFFFu;  // NOTADDR: write this instead of the member (a setter that "fails")
-uint32_t g_setter_override_from = 0;       // the override applies from this call on (1-based; 0 = every call)
+uint32_t g_setter_override_from = 0;       // 1-based; 0 = every call
 
 __attribute__((noinline)) void setter_stub(uint8_t member)
 {
@@ -48,7 +43,7 @@ int32_t ready_stub()
     return g_ready_value;
 }
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -121,7 +116,7 @@ void ILCT_PartyForceLive(int32_t forced)
     test_force_live(forced);
 }
 
-// stubs 1: the setter stub writes the leader at leader_address, field ready answers `ready`; 0: the game's own.
+// stubs 1: the setter writes the leader at leader_address, field ready answers `ready`; 0: the game's own.
 void ILCT_PartySetStubs(uint32_t stubs, uint64_t leader_address, int32_t ready)
 {
     g_leader_address = static_cast<uintptr_t>(leader_address);
@@ -135,14 +130,14 @@ void ILCT_PartySetterOverride(uint32_t value)
     g_setter_override_from = 0;
 }
 
-// The setter writes `value` from its `from_call`-th call on (counted since the reset); the earlier calls work.
+// Counted since the reset; earlier calls work.
 void ILCT_PartySetterOverrideFrom(uint32_t value, uint32_t from_call)
 {
     g_setter_override = value;
     g_setter_override_from = from_call;
 }
 
-// out: setter calls, last member, field-ready calls, the setter's frame address mod 16.
+// Setter calls, last member, field-ready calls, the setter's frame address mod 16.
 void ILCT_PartyCalls(uint32_t* out)
 {
     out[0] = g_setter_calls;
@@ -226,7 +221,7 @@ void ILCT_PartyStats(counters* out)
     memcpy(out, const_cast<const counters*>(stats()), sizeof(*out));
 }
 
-// Where the counters and the last posted change sequence live (the emulator tests read them from its memory).
+// The emulator tests read them from its memory.
 uint64_t ILCT_PartyAddress(uint32_t which)
 {
     return which == 0 ? reinterpret_cast<uint64_t>(stats()) : reinterpret_cast<uint64_t>(test_posted_seq());

@@ -1,20 +1,3 @@
-"""Bridge ABI v1 of the co-op module, through the real DLL (no game run, nothing deployed).
-
-The record layouts, ranges, field ids and enum values come from native/coop/schema/bridge-abi-v1.json, which
-build.py regenerates from include/ilc/bridge_abi.h and refuses to build on any difference.
-
-* schema: committed JSON, HELLO schema id and native defaults agree;
-* settings: staging, safe point, readback, generation rules (repeat, stale, conflict, latest wins, re-sync);
-* validation: every inbound scalar field driven past its range, every reserved byte set, the cross-field rules;
-* commands, queries, events (bounded queue, drop-oldest, partial pops);
-* memory.execute shape: 8 slots, dirty upper halves refused, garbage in slots 5-7 ignored;
-* fault safety: unreadable/unwritable buffers give FAULT; a guard-page fuzz finds no read or write outside
-  inLen/outCap; nothing the module accepts is out of range;
-* load: 4 threads x 10,000 GET_STATUS with concurrent pushes and safe points; p99 < 1 ms; handles flat;
-* static: no thread_local; the probe's guarded range covers only its load and store; golden DLL hash.
-
-ILC_REQUIRE_NATIVE=1 makes a missing toolchain a failure instead of a skip.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -67,7 +50,6 @@ def command(cmd: str, seat: int = 0, arg0: int = 0, arg1: int = 0, request: int 
 
 
 def expected_location(path: list) -> tuple[int, int | None]:
-    """(outer, inner) the module reports for an element path; inner None = element index of the leaf."""
     if path[0] == 'kill_switch':
         return LOC_KILL, path[1]
     if path[0] == 'aliases':
@@ -80,7 +62,6 @@ def expected_location(path: list) -> tuple[int, int | None]:
 
 
 class BridgeCase(unittest.TestCase):
-    """Each test gets a fresh module instance (its own DLL copy)."""
 
     def setUp(self):
         self.b = Bridge(fresh_dll())
@@ -195,7 +176,6 @@ class SchemaTest(BridgeCase):
         self.assertEqual(d['kbm_seat'], 2)
         self.assertEqual(d['kill_switch'][0], {'kind': S.e('binding_kind', 'KEY'), 'code': 0x77})
         toggle = S.e('action', 'TOGGLE_CONTROL') * 4
-        # Four seats play (ACTIVE_SEATS_MAX 4): join keys F6, F7 and F9 (F8 is the co-op on/off key).
         self.assertEqual([seat['bindings'][toggle]['code'] for seat in d['seats'][1:]], [0x75, 0x76, 0x78])
         # P4 has the guest layout: the same actions bound as P3's, its own join key aside.
         same = lambda seat: [(i, b['kind'], b['code']) for i, b in enumerate(d['seats'][seat]['bindings'])
@@ -255,8 +235,6 @@ class GenerationTest(BridgeCase):
         self.reject(settings(0), E['BAD_FIELD'], S.field_id('ilc_header', 'generation'))
 
     def test_subsystem_arm_mask(self):
-        """0.1.53: Co-op On means every subsystem works. The record carries a developer disarm override (0 by
-        default), honoured only while developer = 1; the status reports the mask the applied record asks for."""
         bits = S.enums['subsystem']
         every = 0
         for value in bits.values():
@@ -329,8 +307,6 @@ class GenerationTest(BridgeCase):
         self.assertEqual(self.ok(OP['GET_SETTINGS']), bytes(settings(2)))
 
     def test_resync_by_digest_after_a_script_restart(self):
-        # The page restarts, reads HELLO's accepted generation and the status digest, and sends nothing when its
-        # record body already matches; otherwise it sends accepted + 1.
         self.push(settings(8))
         self.safe_point()
         hello = S.decode('ilc_hello_reply', self.ok(OP['HELLO']))
@@ -521,8 +497,6 @@ class CrossFieldTest(BridgeCase):
         self.reject(r, E['CONFLICT'], ks, LOC_KILL, 2)
 
     def test_kill_switch_refuses_mouse_buttons_as_keys(self):
-        """The mouse buttons' virtual-key codes are not keys: as KEY bindings of the kill switch they are refused
-        (0x03 is VK_CANCEL, a key); the left button is refused as MOUSE too, the right one is allowed as MOUSE 2."""
         ks = S.field_id('ilc_settings', 'kill_switch')
         key, mouse = S.e('binding_kind', 'KEY'), S.e('binding_kind', 'MOUSE')
         for kind, code in ((key, 0x01), (key, 0x02), (key, 0x04), (key, 0x05), (key, 0x06), (mouse, 1)):
@@ -536,8 +510,6 @@ class CrossFieldTest(BridgeCase):
                 self.assertGreaterEqual(self.push(r)[0], 0)
 
     def test_seat_toggles_refuse_mouse_buttons_as_keys(self):
-        """A seat's TOGGLE_CONTROL refuses the mouse buttons' virtual-key codes as KEY bindings (a click would drop the
-        seat out); MOUSE bindings, other actions and real keys are untouched by this rule."""
         bindings = S.field_id('ilc_seat_settings', 'bindings')
         toggle = S.e('action', 'TOGGLE_CONTROL') * 4
         key, mouse = S.e('binding_kind', 'KEY'), S.e('binding_kind', 'MOUSE')
@@ -558,8 +530,6 @@ class CrossFieldTest(BridgeCase):
                 self.assertGreaterEqual(self.push(r)[0], 0)
 
     def test_hotkey_clash_rules(self):
-        """Hotkeys that would act twice on one press are refused with CONFLICT; each refusal has an accepted twin that
-        differs only in the clash. Pad bindings never clash (each seat's own pad)."""
         ks = S.field_id('ilc_settings', 'kill_switch')
         bindings = S.field_id('ilc_seat_settings', 'bindings')
         toggle = S.e('action', 'TOGGLE_CONTROL') * 4
@@ -582,8 +552,6 @@ class CrossFieldTest(BridgeCase):
         self.reject(r, E['CONFLICT'], ks, LOC_KILL, 1)
         r = self.rec(); bind(r, ['seats', 2, 'bindings', toggle + 1], mouse, 2); bind(r, ['kill_switch', 1], mouse, 2)
         self.reject(r, E['CONFLICT'], ks, LOC_KILL, 1)
-        # falsifiers: a free key, and the right button with no join/leave on it (nobody owns the keyboard, so rule 3
-        # does not see P2's CANCEL on the right button)
         r = self.rec(); bind(r, ['kill_switch', 1], key, F10)
         self.assertGreaterEqual(self.push(r)[0], 0)
         r = self.rec(); put(r, ['kbm_seat'], 0); bind(r, ['kill_switch', 1], mouse, 2)
@@ -621,15 +589,11 @@ class CrossFieldTest(BridgeCase):
         r = self.rec(); put(r, ['kbm_seat'], 1); bind(r, ['seats', 0, 'bindings', confirm + 2], mouse, 2)
         bind(r, ['kill_switch', 2], mouse, 2)                  # P1 owns the keyboard and binds the right button
         self.reject(r, E['CONFLICT'], ks, LOC_KILL, 2)
-        # falsifiers: the same right button once P2's CANCEL no longer uses it; P1 owning the keyboard with no
-        # mouse binding
         cancel = S.e('action', 'CANCEL') * 4
         r = self.rec(); bind(r, ['seats', 1, 'bindings', cancel + 2], 0, 0); bind(r, ['kill_switch', 1], mouse, 2)
         self.assertGreaterEqual(self.push(r)[0], 0)
         r = self.rec(); put(r, ['kbm_seat'], 1); bind(r, ['kill_switch', 1], mouse, 2)
         self.assertGreaterEqual(self.push(r)[0], 0)
-        # 4. A guest's join/leave key or mouse button equal to any key or mouse button of the keyboard's seat, reported
-        #    at that guest's binding (the guest reads its join key from the keyboard too, so one press acts twice).
         Q = 0x51
         r = self.rec(); bind(r, ['seats', 2, 'bindings', toggle + 1], key, W)      # P3 join = P2's MOVE_UP
         self.reject(r, E['CONFLICT'], bindings, 2, toggle + 1)
@@ -639,8 +603,6 @@ class CrossFieldTest(BridgeCase):
         self.reject(r, E['CONFLICT'], bindings, 1, toggle)                          # P1's F6 = P2's join key
         r = self.rec(); put(r, ['kbm_seat'], 3); bind(r, ['seats', 2, 'bindings', confirm + 1], key, F6)
         self.reject(r, E['CONFLICT'], bindings, 1, toggle)                          # P3 owns it and binds F6
-        # falsifiers: nobody owns the keyboard; P2's CANCEL off the right button; P1 binding a free key; the
-        # keyboard's own seat may give its join key a key it also uses (Q is P2's MENU_LEFT), another guest may not
         r = self.rec(); put(r, ['kbm_seat'], 0); bind(r, ['seats', 2, 'bindings', toggle + 1], key, W)
         self.assertGreaterEqual(self.push(r)[0], 0)
         r = self.rec(); bind(r, ['seats', 1, 'bindings', cancel + 2], 0, 0)
@@ -755,9 +717,6 @@ class ProtocolTest(BridgeCase):
         self.assertEqual(events[0]['generation'], 40)
 
     def test_stall_command_rules(self):
-        """The co-op thread stall is a developer test: its shape is validated like any command, then it is refused with
-        CONFLICT (field: the settings' developer flag) unless the applied settings have developer = 1, and answers
-        NOT_READY while no co-op thread runs (this bridge-only instance never boots)."""
         cmd_fields = {n: S.field_id('ilc_command', n) for n in ('seat', 'arg0', 'arg1')}
         top = S.const['STALL_MAX_MS']
         for seat, a0, a1, field in ((1, 3000, 0, 'seat'), (0, 0, 0, 'arg0'), (0, top + 1, 0, 'arg0'),
@@ -793,8 +752,6 @@ class ProtocolTest(BridgeCase):
         self.assertEqual(self.b.call(OP['COMMAND'], command('STALL_COOP_THREAD', 0, 3000, 0))[0], E['CONFLICT'])
 
     def test_counters_record(self):
-        """GET_COUNTERS: a versioned flat record whose field names are all in the schema; read-only (two reads change
-        no state but the call counters); answers whatever the developer flag and the module state are."""
         size = S.size('ilc_counters')
         st0 = self.status()
         status, out = self.b.call(OP['GET_COUNTERS'], out_cap=size)
@@ -898,7 +855,6 @@ class EventQueueTest(BridgeCase):
 
 @native_test
 class MemoryExecuteShapeTest(BridgeCase):
-    """memory.execute passes 8 full 64-bit slots: op/inLen/outCap must fit in 32 bits, slots 5-7 are ignored."""
 
     def eight(self):
         u64, ptr = ctypes.c_uint64, ctypes.c_void_p
@@ -963,7 +919,6 @@ class FaultSafetyTest(BridgeCase):
         self.assertEqual(st['last_reject_code'], E['FAULT'])
 
     def test_guard_pages_are_refused_without_being_touched(self):
-        # A guard page belongs to its owner: the module must refuse it before reading, so the guard survives.
         k32 = GuardedBuffer._kernel32()
 
         class MBI(ctypes.Structure):

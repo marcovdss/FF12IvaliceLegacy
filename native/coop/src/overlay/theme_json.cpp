@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op overlay: the bounded JSON reader (see theme_json.h). No C runtime calls.
+// Bounded JSON reader (see theme_json.h). No CRT calls.
 #include "overlay/theme_json.h"
 
 namespace ilc::overlay::json {

@@ -1,8 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: exports for guest interactions.
-//
-// The rules are pure functions of plain structs. The handlers run natively on saved machine states and synthetic
-// objects; the window's calls into the game can be replaced by fakes recorded here (the emulator tests use the
-// game's own functions on the image twin instead).
+// Host tests only: guest interactions. The window's game calls can be replaced by fakes recorded here.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -21,20 +17,19 @@ using namespace ilc::interaction;
 
 namespace {
 
-// ---- the fake game ---------------------------------------------------------------------------------------------
-// One event per call into the "game", with what the window had published at that moment.
+// One event per call into the fake game, with what the window had published then.
 struct fake_event {
     uint32_t kind;            // 1 resolve, 2 generic scan, 3 exact scan, 4 build handle, 5 consumer, 6 gate,
                               // 7 auxiliary, 8 gateway
-    int32_t arg;              // registry / mode / handle (low 32 bits)
-    uint32_t controlled;      // the controlled handle at the call
-    uint32_t guard;           // the exact-scan guard flag at the call
-    uint64_t source;          // the interaction source at the call
+    int32_t arg;              // low 32 bits
+    uint32_t controlled;
+    uint32_t guard;
+    uint64_t source;
     uint32_t descriptor[6];
     uint8_t can_use;
-    uint8_t target_range;     // consumer: the target's +0xC byte at the call
+    uint8_t target_range;     // consumer: the target's +0xC byte
     uint8_t reserved[6];
-    uint64_t target;          // consumer: the entry the descriptor names at the call; generic scan: the pass entry
+    uint64_t target;          // consumer: the descriptor's entry; generic scan: the pass entry
 };
 static_assert(sizeof(fake_event) == 64, "fake_event layout (the tests read it)");
 
@@ -51,18 +46,16 @@ handle_entry g_handles[16];
 uint32_t g_handles_n = 0;
 int32_t g_gate = 1;
 uint64_t g_aux = 1;
-// What the fake auxiliary resolver changes as a side effect (0 = nothing): the qword at g_aux_swap_at becomes
-// g_aux_swap_value (a table slot naming another entry, or a sub-object pointer cleared).
+// Side effect of the fake auxiliary resolver: the qword at g_aux_swap_at becomes g_aux_swap_value (0 = none).
 uint64_t g_aux_swap_at = 0;
 uint64_t g_aux_swap_value = 0;
-// What the fake exact scan publishes (once, on registry g_scan_registry): descriptor fields and can-use.
+// Published once, on registry g_scan_registry.
 int32_t g_scan_registry = -1;
 uint32_t g_scan_index = 0;
 uint32_t g_scan_handle = 0;
 uint32_t g_scan_state = 2;
 uint8_t g_scan_can_use = 0;
-// What the fake consumer does: bit 0 = set the target's talk flag, bit 1 = remove the target from its table,
-// bit 2 = clear the target's range byte.
+// Bit 0 set the talk flag, bit 1 remove the target from its table, bit 2 clear its range byte.
 uint32_t g_consumer_effect = 0;
 
 template <typename T>
@@ -136,7 +129,7 @@ uint64_t fake_resolve(uint32_t handle)
     return 0;
 }
 
-// What the fake generic scan publishes through the real IX-02 handler (as the game's scan would call the publisher).
+// Published through the real IX-02 handler.
 struct fake_publication {
     uint32_t slot;
     uint32_t handle;
@@ -255,7 +248,7 @@ using handler = int32_t (*)(patch::ctx*, uint32_t);
 const handler HANDLERS[] = {mv07, mv08, ix01, ix02, ix03, ix04, ix05, ix06, ix07, ix08, ix09,
                             ix10, ix17, ix18, ix19, ix20, lt01};
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -271,7 +264,6 @@ uint32_t ILCT_IxSizes(uint32_t* out, uint32_t cap)
     return n;
 }
 
-// ---- rules -------------------------------------------------------------------------------------------------------
 int32_t ILCT_IxPressAllowed(uint64_t flags, uint32_t state, uint32_t action)
 {
     return press_allowed(flags, state, action) ? 1 : 0;
@@ -327,7 +319,6 @@ uint32_t ILCT_IxHoldDriver(const hold_state* h)
     return hold_driver(*h);
 }
 
-// ---- subsystem ---------------------------------------------------------------------------------------------------
 void ILCT_IxReset()
 {
     test_reset();
@@ -355,7 +346,7 @@ int32_t ILCT_IxAttach()
     return attach() ? 1 : 0;
 }
 
-// 1: the next attach() (the boot's included) arms its rows, then fails and disarms them.
+// 1: the next attach() arms its rows, then fails and disarms them.
 void ILCT_IxFailAttach(uint32_t fail)
 {
     test_fail_attach(fail != 0);
@@ -470,7 +461,6 @@ void ILCT_IxSetGuard(uint32_t active)
     test_set_guard(active);
 }
 
-// ---- the fake game -----------------------------------------------------------------------------------------------
 void ILCT_IxUseFakes(int32_t on)
 {
     test_set_calls(on != 0 ? &FAKES : nullptr);
@@ -500,7 +490,7 @@ void ILCT_IxFakeAuxiliary(uint64_t value)
     g_aux = value;
 }
 
-// The fake auxiliary resolver writes `value` at `at` when it runs (at = 0: no side effect).
+// at = 0: no side effect.
 void ILCT_IxFakeAuxiliarySwap(uint64_t at, uint64_t value)
 {
     g_aux_swap_at = at;
@@ -535,7 +525,7 @@ void ILCT_IxFakeLogClear()
     g_log_n = 0;
 }
 
-// The fake generic scan calls the IX-02 handler with this publication (on = 0: it publishes nothing).
+// on = 0: publishes nothing.
 void ILCT_IxFakePublish(uint32_t on, uint32_t slot_index, uint32_t handle, uint32_t state, uint64_t resource,
                         uint64_t text)
 {
@@ -550,7 +540,7 @@ int32_t ILCT_IxFakePublishResult(uint64_t* regs)
     return g_publish_result;
 }
 
-// Publish a session record directly (the session core is not stepped in these tests).
+// The session core is not stepped in these tests.
 void ILCT_IxSessionPublish(const session::session_record* r)
 {
     session::slot().publish(*r);
@@ -561,7 +551,7 @@ void ILCT_IxSessionWithdraw()
     session::slot().withdraw();
 }
 
-// Replace the menu driver input isolation reads (seat; -1 restores the interaction subsystem's).
+// -1 restores the interaction subsystem's driver.
 void ILCT_IsoFakeDriver(int32_t seat)
 {
     g_driver_fake = seat;

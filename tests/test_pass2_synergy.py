@@ -1,8 +1,3 @@
-"""Synergy pass 2 and the 0.1.43 review fixes (Ivalice Legacy 0.1.44): Broken (fingerprint, ailment tests, Brave spear, Faithful
-staff), Staggered (the push budget and its readers), foe guard fatigue, Regen's five-second guard, Unseen on a held or tired foe,
-the True aim interrupt, party element rhythm, Magebreaker's low-MP test, and the Forge 138/139 loader failure flag. Every change
-carries a control that must not change. Static: the shipped prototypes in a synthetic battle (tests/runtime_world.py); nothing
-here touches a game or a save."""
 import sys
 import unittest
 from pathlib import Path
@@ -73,7 +68,7 @@ class Pass2SynergyTests(unittest.TestCase):
             return lua
 
 
-        # ---- review fix: the Broken table keeps {at, hp, level, by} and isBroken compares the fingerprint
+        # ---- the Broken table keeps {at, hp, level, by} and isBroken compares the fingerprint
         got = sandbox().execute(r'''
           local M = newFamily()
           local foe = foeUnit(900)
@@ -110,7 +105,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('Broken: without a clock, or without a foe table, nothing is kept and nothing reads Broken',
               not got[12] and not got[13] and not got[14] and not got[15] and not got[16])
 
-        # ---- review fix: Forge 138 / 139 remember a failed lazy load
+        # ---- Forge 138 / 139 remember a failed lazy load
         ADAPT = r'''
         LOADS = 0
         function adapter(src, mode)
@@ -171,7 +166,7 @@ class Pass2SynergyTests(unittest.TestCase):
             check(f'{name} control: a working load happens once, marks the foe Broken and records the caster',
                   got[0] == 1 and got[1] and got[2] is True and got[3] == 77 and got[4] is False)
 
-        # ---- the carried-over 0.1.43 floor control, now asserting (was computed and thrown away in test_0143.py:168-172)
+        # ---- the floor control
         got = sandbox().execute(r'''
           local M = newFamily()
           CAT = 'axe'
@@ -206,7 +201,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('Grounding II level 1 keeps its two lines within 60 characters each',
               all(len(x) <= 60 for x in lvl1.replace("\\n", '\n').splitlines()))
 
-        # ---- D6: foes tire too (and the party's own guard rule is unchanged: the 0.1.43 S1 control)
+        # ---- foes tire too (and the party's own guard rule is unchanged: a control)
         got = sandbox().execute(r'''
           local M = newFamily()
           local seen = {}
@@ -271,7 +266,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('D6 control: no counter-parry for a foe (40 stays 10 -> 10), a party defender still gets 30', got[15] == 10 and got[16] == 30)
         check('D6: foe fatigue logs under its own name, not the party\'s', got[17] is True and got[18] > 0)
 
-        # ---- D9: Regen steadies the guard
+        # ---- Regen steadies the guard
         got = sandbox().execute(r'''
           local M = newFamily()
           local seen = {}
@@ -299,7 +294,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('D9: Auto Regen (permanent) counts too', (got[5], got[6]) == (60, 60))
         check('D9 control: attacked every 4 s, even a Regen holder\'s guard wears down (45, 30), as does a plain one', (got[7], got[8], got[9]) == (45, 30, 45))
 
-        # ---- D7: Unseen on a held or tired foe
+        # ---- Unseen on a held or tired foe
         got = sandbox().execute(r'''
           local M = newFamily()
           CAT = 'ninjaSword'
@@ -343,7 +338,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('D7 control: a non-ninja weapon keeps all its evasion on a Slowed foe', got[12] == 30 and got[13] == 10)
         check('D7: the Unseen log line names why', got[14] >= 4)
 
-        # ---- D2: Sunder on a Staggered foe (the runtime is a stub here; Part B uses the real one)
+        # ---- Sunder on a Staggered foe (the runtime is a stub here; Part B uses the real one)
         STUB = r'''
         STAGGER = {}
         rawset(_G, 'IvaliceLegacyProficiency', nil)
@@ -382,7 +377,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('D2: the floor stays at half of the start however fast the dent comes', got[5] == 50)
         check('D2: the doubled dent is logged; without the runtime the dent is the single step', got[6] >= 1 and got[7] == 95)
 
-        # ---- D4: Pierce under Bravery (0.6.0: Reckless is gone; an axe swing, Brave or not, builds no state at all)
+        # ---- Pierce under Bravery (an axe swing, Brave or not, builds no state at all)
         got = sandbox().execute(r'''
           local M = newFamily()
           CAT = 'axe'
@@ -435,7 +430,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('D4 control: a hit that dealt no damage, a non-spear and a party target Break nothing', got[4] is False and got[5] is False and got[6] is False)
         check('D4: the Brave break is logged once per hit', got[7] == 1)
 
-        # ---- D5: Channel (staff) needs Faith
+        # ---- Channel (staff) needs Faith
         got = sandbox().execute(r'''
           local M = newFamily()
           local function chan(opts)
@@ -465,7 +460,7 @@ class Pass2SynergyTests(unittest.TestCase):
               got[5] is False and got[6] is False and got[7] is False and got[9] is False and got[10] is False)
         check('D5: Faith read from the caster unit counts when the spell record has no status table', got[8] is True)
 
-        # ---- D8: True aim interrupt, with a stub push helper
+        # ---- True aim interrupt, with a stub push helper
         got = sandbox().execute(r'''
           local M = newFamily()
           PUSHED = {}
@@ -553,7 +548,7 @@ class Pass2SynergyTests(unittest.TestCase):
             return lua
 
 
-        # ---- D2: the push budget as Staggered
+        # ---- the push budget as Staggered
         got = world().execute(r'''
           installFamily()
           local function foe(addr, opts) return foeAt(addr, opts) end
@@ -594,7 +589,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('D2: a boss\'s budget is 12.5% (not Staggered at 2000 of 3750, Staggered at 3750), also read through the Forge tables',
               got[11] is False and got[12] is True and got[13] is True and got[14] is False)
 
-        # ---- D2/D3 hybrid stages and conditions (data + conditions)
+        # ---- hybrid stages and conditions (data + conditions)
         got = world().execute(r'''
           local function cond(name, s, ev) return H.cond(name, s, {}, ev) end
           local staggered = {cond('staggered', {staggered = true}, 'hit'), cond('staggered', {}, 'hit'),
@@ -603,7 +598,7 @@ class Pass2SynergyTests(unittest.TestCase):
           for _, name in ipairs({'Last Rites', 'Barrage', 'Field Kit', 'Hex Round'}) do
             stages[#stages + 1] = hasCond(name, 1, 'staggered') and not hasOp(name, 1, 'push', 'pushOther')
           end
-          -- 2026-11-17 (balance follow-up): Field Kit I no longer reads Staggered. It pays on any ailment you land and
+          -- Field Kit I does not read Staggered. It pays on any ailment you land and
           -- pushes the foe's charge from level 2.
           stages[3] = not hasCond('Field Kit', 1, 'staggered') and hasOp('Field Kit', 1, 'push')
           local ev = {stageOf('Last Rites', 1)[1], stageOf('Barrage', 1)[1], stageOf('Field Kit', 1)[1], stageOf('Hex Round', 1)[1]}
@@ -640,7 +635,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('D2: Barrage I pays MP on a Staggered foe and not otherwise and does not push; Field Kit I pays with or without Staggered',
               got[12] is True and got[13] is True and got[14] is True and got[15] is True and got[16] is True and got[17] is True)
 
-        # ---- D3: Broken counts as an ailment (Pursuit I, Hunter III, the hybrid tests, dmgAiling)
+        # ---- Broken counts as an ailment (Pursuit I, Hunter III, the hybrid tests, dmgAiling)
         got = world().execute(r'''
           PARTY_IDS = {1}
           installFamily()
@@ -695,7 +690,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('D3: the hybrid ailing test reads Broken (hits and reactions); two ailments still need two real ones',
               got[9] is True and got[10] is False and got[11] is False and got[12] is True and got[13] is False and got[14] is True)
 
-        # ---- D3/D2: Hyper Wrist reads what an ally did
+        # ---- Hyper Wrist reads what an ally did
         got = world().execute(r'''
           PARTY_IDS = {1, 2}
           installFamily()
@@ -747,7 +742,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('D2: Hyper Wrist fires on a foe an ally Staggered, not on one the wearer Staggered, not on one with budget left',
               got[4] is not None and abs(got[4] - 0.10) < 1e-9 and got[5] is None and got[6] is None)
 
-        # ---- D4/D5: the hybrid conditions and stages
+        # ---- the hybrid conditions and stages
         got = world().execute(r'''
           local c = function(name, cs) return H.cond(name, {casterStatus = cs}, {}, 'hit') end
           local frenzy, havoc = stageOf('Frenzy', 1), stageOf('Havoc', 1)
@@ -770,7 +765,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('0.1.45 R7: Imbue II and Runeguard II read Faith OR their old trigger (one condition each) and pass their Faith grant to an ally',
               all(got[10:18]))
 
-        # ---- D12: Magebreaker reads a quarter of the foe's MP
+        # ---- Magebreaker reads a quarter of the foe's MP
         got = world().execute(r'''
           local c = function(name, t) return H.cond(name, t, {}, 'hit') end
           local quarter = c('lowMp', {targetMp = 25, targetMaxMp = 100})
@@ -793,7 +788,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('D12: the stage wording says a quarter of its MP or less', 'quarter of its MP' in got[12] and 'quarter of its MP' in got[13])
         check('D12: Mana Leech I-2 ("drained to 0 MP: Silence") is unchanged', 'A foe drained down to 0 MP is Silenced' in rd('prototypes/proficiency.lua'))
 
-        # ---- D10: Resonance I counts an ally's same-element hit
+        # ---- Resonance I counts an ally's same-element hit
         got = world().execute(r'''
           PARTY_IDS = {1, 2}
           installFamily()
@@ -844,7 +839,7 @@ class Pass2SynergyTests(unittest.TestCase):
               got[3] is False and got[4] is False and got[6] is False)
         check('D10: hook 170 passes the flag (true next to an ally\'s hit, false on a foe nobody hit)', got[7] is True and got[8] is False)
 
-        # ---- D8 real: the gun interrupt inside the shared push budget
+        # ---- real runtime: the gun interrupt inside the shared push budget
         got = world().execute(r'''
           PARTY_IDS = {1}
           installFamily()
@@ -881,7 +876,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('D8: a boss\'s budget is 12.5% (3750): 29000 -> 26000, then only 750 more', got[5] == 26000 and got[6] == 25250 and got[7] is True)
         check('D8 control: a foe at 40% charge is not pushed', got[8] == 12000)
 
-        # ---- D5 real: Channel through hook 170 (a staff Black Mage with Faith Breaks the foe; the Lancer then strips)
+        # ---- real runtime: Channel through hook 170 (a staff Black Mage with Faith Breaks the foe; the Lancer strips)
         got = world().execute(r'''
           PARTY_IDS = {1}
           installFamily()
@@ -909,7 +904,7 @@ class Pass2SynergyTests(unittest.TestCase):
         check('D5 control: a staff spell without Faith leaves the foe unbroken (through hook 170)', got[0] is False)
         check('D5: a staff damage spell cast with Faith Breaks the foe, the caster is recorded, and it ends after 10 s', got[1] is True and got[2] is True and got[3] is False)
 
-        # ---- carried 0.1.43 checks: Grounding II on Broken, Cameo Spotter, budgets
+        # ---- Grounding II on Broken, Cameo Spotter, budgets
         got = world().execute(r'''
           PARTY_IDS = {1}
           installFamily()
@@ -957,7 +952,7 @@ class Pass2SynergyTests(unittest.TestCase):
           for id, stages in pairs(R.Accessory.STAGES) do
             for _, st in ipairs(stages) do
               for _, fx in ipairs(st[3]) do
-                -- house rule (2026-11-16): the one Haste grant is Hermes Sandals' opening, fresh and on fightStart only
+                -- the one Haste grant is Hermes Sandals' opening, fresh and on fightStart only
                 local openingHaste = fx[2] == 'haste' and st[1] == 'fightStart' and fx.fresh == true and id == 4473
                 if (fx[2] == 'haste' and not openingHaste) or fx[2] == 'bravery' or fx[1] == 'mp' or fx[1] == 'push' or fx[1] == 'pushOther' then bad = bad + 1 end
               end

@@ -1,10 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: exports for the Wait engine (src/wait) and the co-op battle menus at
-// run time (src/frontend).
-//
-// The pure rules are passed through. The Wait engine runs against doubles of its four game functions (ctypes
-// callbacks) or, in unicorn, against the hooked image twin. The frontend layer runs against doubles of its game
-// readers: the tables the menu tests parsed, and the shared state, seat states, picker inputs and screen bits the
-// test sets here.
+// Host tests only: the Wait engine and the co-op battle menus, against doubles of their game functions and readers.
 #include <string.h>
 
 #include "frontend/frontend.h"
@@ -92,11 +86,10 @@ const frontend::sources DOUBLES = {d_tables, d_shared, d_seat, d_picker, d_scree
 
 wait::game_fns g_wait_fns;
 
-}  // namespace
+}
 
 extern "C" {
 
-// ---- the Wait engine ------------------------------------------------------------------------------------------------
 uint32_t ILCT_WaitSizes(uint32_t* out, uint32_t cap)
 {
     const uint32_t sizes[] = {sizeof(wait::seat_view), sizeof(wait::engine_in), sizeof(wait::engine_out),
@@ -157,7 +150,6 @@ void ILCT_WaitStats(wait::counters* out) { memcpy(out, const_cast<const wait::co
 
 uint64_t ILCT_WaitOwnedAddress() { return reinterpret_cast<uint64_t>(wait::test_owned_address()); }
 
-// ---- the frontend's pure rules -----------------------------------------------------------------------------------------
 uint32_t ILCT_FeSizes(uint32_t* out, uint32_t cap)
 {
     const uint32_t sizes[] = {sizeof(frontend::seat_edges), sizeof(frontend::suspension), sizeof(frontend::screen_in),
@@ -218,7 +210,6 @@ int32_t ILCT_FeSelectorCommand(frontend::selector* s, uint32_t cmds, uint32_t* c
     return r;
 }
 
-// ---- the presenter (the overlay's proof that the co-op menus are drawn) -------------------------------------------------
 void ILCT_FePresenter(int32_t mode) { frontend::presenter::test_simulate(mode); }
 
 void ILCT_FeNoteDrawn(uint64_t now) { frontend::presenter::note_drawn(now); }
@@ -233,7 +224,6 @@ int32_t ILCT_FeSeatShown(uint32_t seat) { return frontend::presenter::seat_shown
 
 int32_t ILCT_FeSeatLost(uint32_t seat, uint64_t now) { return frontend::presenter::seat_lost(seat, now) ? 1 : 0; }
 
-// ---- the frontend layer with doubles ----------------------------------------------------------------------------------
 void ILCT_FeReset()
 {
     frontend::test_reset();
@@ -253,7 +243,7 @@ void ILCT_FeUseDoubles(uint32_t on) { frontend::test_set_sources(on != 0 ? &DOUB
 
 void ILCT_FeSetImageBase(uint64_t base) { frontend::test_set_image_base(static_cast<uintptr_t>(base)); }
 
-// The tables the menu tests parsed (ILCT_MenuTables*), with the status the double returns.
+// With the status the double returns.
 void ILCT_FeTablesFromMenu(int32_t status)
 {
     ILCT_MenuTablesCopy(&g_tables);
@@ -326,7 +316,6 @@ void ILCT_FeStats(frontend::counters* out)
     memcpy(out, const_cast<const frontend::counters*>(frontend::stats()), sizeof(*out));
 }
 
-// ---- guest interactions: the co-op menus' CONFIRM owners ----------------------------------------------------------------
 void ILCT_IxSetMenuSeats(uint32_t epoch, uint32_t seats) { interaction::set_menu_seats(epoch, seats); }
 
 uint32_t ILCT_IxMenuSeats(uint32_t epoch) { return interaction::menu_seats(epoch); }

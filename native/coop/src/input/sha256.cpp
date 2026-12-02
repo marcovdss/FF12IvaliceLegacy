@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op module: SHA-256 (FIPS 180-4), written from the standard.
+// SHA-256 (FIPS 180-4), written from the standard.
 #include "input/sha256.h"
 
 #include <string.h>
@@ -57,7 +57,7 @@ void block(uint32_t h[8], const uint8_t* p)
     h[7] += k;
 }
 
-}  // namespace
+}
 
 void sha256(const void* data, size_t size, uint8_t digest[32])
 {
@@ -149,4 +149,4 @@ void sha256_final(sha256_ctx& c, uint8_t digest[32])
     }
 }
 
-}  // namespace ilc
+}

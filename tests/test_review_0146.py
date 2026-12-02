@@ -1,9 +1,3 @@
-"""Review fixes of Ivalice Legacy 0.1.46: an axe hit on a foe already at the Sunder floor renews Broken without a deeper
-dent; hook 240 reads a foe's Staggered state once per foe action, so every target and every hit of an area or multi-hit
-action hears it, and the record still ends after the action; R.alliedHold and the True aim push name the foe for its
-fingerprint; the family version; the Weapon Families tip text and the gambit row 226 reason. Every change carries a control
-that must not change. Static: the shipped prototypes in a synthetic battle (tests/runtime_world.py); nothing here touches
-a game or a save."""
 import re
 import sys
 import unittest
@@ -122,7 +116,7 @@ class Review0146Tests(unittest.TestCase):
 
 
 
-        # ---- A1: an axe hit at the Defence floor renews Broken and dents nothing more; a fresh dent is unchanged
+        # ---- an axe hit at the Defence floor renews Broken and dents nothing more; a fresh dent is unchanged
         got = sandbox().execute(STUB + r"""
           local M = newFamily()
           CAT = 'axe'
@@ -205,7 +199,7 @@ class Review0146Tests(unittest.TestCase):
         check('A1: M.dent returns before, after on a dent and nil, nil, true at the floor',
               (got[27], got[28], got[29]) == (100, 95, None) and (got[30], got[31], got[32]) == (None, None, True))
 
-        # ---- A3: the Staggered reading is taken once per foe action in hook 240; the record still ends after the action
+        # ---- the Staggered reading is taken once per foe action in hook 240; the record still ends after the action
         got = world().execute(r"""
           installFamily()
           PARTY_IDS = {1, 2, 3}
@@ -252,7 +246,7 @@ class Review0146Tests(unittest.TestCase):
             att(foe, heroes[1]); att(foe, heroes[2], 151); att(foe, heroes[3], 150, heroes[3].address)
             out.otherAction = list()
           end
-          -- control: no clock (0): the 0.1.45 per-call rule (the first target hears it, the record ends, the next does not)
+          -- control: no clock (0): the per-call rule (the first target hears it, the record ends, the next does not)
           do
             local saved = NOW; NOW = 0
             local foe, w = spend(); seen = {}
@@ -290,7 +284,7 @@ class Review0146Tests(unittest.TestCase):
             att(foe, heroes[1]); R.resetPushes(); att(foe, heroes[2])
             out.reset = list()
           end
-          -- not in a campaign: nothing is decided, but the record still ends once per action (as 0.1.45)
+          -- not in a campaign: nothing is decided, but the record still ends once per action
           do
             local foe, w = spend(); local saved = R.active; R.active = function() return false end
             seen = {}; att(foe, heroes[1]); att(foe, heroes[2]); R.active = saved
@@ -313,7 +307,7 @@ class Review0146Tests(unittest.TestCase):
         check('A3: R.resetPushes forgets the action latch ' + got[12], got[12] == 'true,false')
         check('A3 control: outside a campaign nothing is decided and the record still ends', got[13] == '' and got[14] is False)
 
-        # ---- A4: the two fingerprint callers that had no test (each mutation survived 286/286 in 0.1.45)
+        # ---- the two fingerprint callers (a mutation of either must fail here)
         got = world().execute(r"""
           PARTY_IDS = {1, 2}
           installFamily()

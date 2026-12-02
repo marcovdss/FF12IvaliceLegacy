@@ -1,7 +1,3 @@
-"""The 66 reworked hybrid Proficiency lines: every stage attaches and fires, and the line data keeps the rework's rules.
-
-No game needed: it loads prototypes/proficiency.lua and prototypes/hybrid_proficiency.lua under Lupa.
-"""
 import json
 from pathlib import Path
 import re
@@ -70,7 +66,6 @@ class HybridLinesTest(unittest.TestCase):
     # ---------- reading the data ----------
 
     def lines(self):
-        """H.LINES as plain data: [{'line', 'stages': [{'event', 'conds', 'trigger', 'number', 'effects'}]}]."""
         dump = self.lua.execute(DUMP)
         raw = json.loads(dump(self.lua.eval('H.LINES')))
         out = []
@@ -97,8 +92,6 @@ class HybridLinesTest(unittest.TestCase):
     # ---------- every stage attaches and fires ----------
 
     def test_every_stage_of_every_line_fires_on_its_own_event(self):
-        # Each real stage is dropped into slot 1 beside two stages that never fire, given a snapshot that satisfies its
-        # conditions (priming the memory conditions with the events they remember), and decided at 4/4: it must act.
         failures, fired = self.lua.execute(r'''
           local ORIG = {}
           for i, l in ipairs(H.LINES) do ORIG[i] = l end
@@ -172,7 +165,7 @@ class HybridLinesTest(unittest.TestCase):
 
           -- Events that make a memory condition true, played before the stage's own event.
           local function prime(id, stage, ev, t)
-            -- 0.5.11: "right after" memories expire after 10 s, so the primes must run just before the stage's
+            -- "right after" memories expire after 10 s, so the primes must run just before the stage's
             -- own event (t.now). 1 s steps keep every prime its own cast and all of them inside the window.
             local clock = (t.now or 9000000000) - 5000000
             local function play(e, extra)
@@ -232,8 +225,6 @@ class HybridLinesTest(unittest.TestCase):
         self.assertEqual(self.lua.eval('H.COUNT'), 66)
         for id in range(12, 78):
             self.assertTrue(self.lua.eval(f'P.GEAR[{id}] ~= nil and P.GEAR[{id}].line ~= nil'), id)
-
-    # ---------- the rework's rules (decisions 10-13, Shell) ----------
 
     def test_no_stage_grants_libra(self):
         for ln in self.lines():

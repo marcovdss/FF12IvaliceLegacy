@@ -1,30 +1,3 @@
-"""Host tests for input isolation (native/coop/src/isolation, src/input/pad_mirror). No game run, nothing deployed.
-
-* handler bodies, called natively on synthetic device objects (vtables at the image twin's addresses): fail-open
-  (no record, an epoch more than one away, subsystem bit off, wrong device class -> untouched; a record one epoch
-  either side still acts); the pad policy (P1's own XInput device untouched, every other pad neutral with its
-  packet number cleared); flee from the movement subsystem's word (which it sets only with GATE_WORLD and
-  GATE_MOVEMENT open and MOVEMENT armed) onto P1's flee byte, rewritten from the real RT so it never sticks; P1 on
-  SDL (host election, never a disconnected XInput object, the substituted block, the host's packet number
-  cleared); release after isolation stops and the release primitives for a disarm; the keyboard filter (shared
-  keys rebuilt from the raw sample through the game's key map) and its budget of 240 updates, refilled every beat;
-  IN-06a mismatch
-  leaves IN-06 unhooked and reported; the record composition (guards, keyboard owner, release beats, a torn P1
-  mirror read keeps the last source, no fourth seat); the co-op thread moves the liveness epoch right after the
-  session step;
-* unicorn differential with the game's own code (the hooked image twin, our DLL and the islands): device objects
-  built by the game's constructors, polled by the game's XInput poll and the DirectInput/Steam finalize windows,
-  through IN-01/02/03 into our handlers and the game's finalizer: disarmed = stock for every device; armed, P1's
-  device equals stock while every other pad equals a neutral reference; flee reaches P1's device; a session epoch
-  change while a guest holds a button gives no press edge;
-* the substitution checkpoint restated (P1 on an SDL-only pad): P1's logical state substituted by our C++ through
-  the hooked finalize calls gives a connected idle XInput object, an XInput object carrying another packet, a
-  DirectInput object and a Steam object
-  exactly the state the game's own XInput path produces from a real packet (platform bytes, stick and button
-  nodes with edges, get-button and get-axis), and every instrument control fails.
-
-Needs the pinned MSYS2 g++ (ILC_REQUIRE_NATIVE=1), IVALICE_LEGACY_GAME (exe read-only), unicorn and capstone.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -103,7 +76,6 @@ XI_BUTTONS = [(0x4000, 0x43C), (0x1000, 0x43D), (0x2000, 0x43E), (0x8000, 0x43F)
 
 
 def reference_block(pad: tuple, flee: bool = False) -> bytes:
-    """Our test's own statement of the game's XInput interpretation (0x7A228C..0x7A23BF), for cross-checking."""
     buttons, lt, rt, lx, ly, rx, ry = pad
     b = bytearray(BLOCK_SIZE)
     for off, v in ((0x414, tdiv128(lx)), (0x418, tdiv128(rx)), (0x420, -tdiv128(ly)), (0x424, -tdiv128(ry))):
@@ -116,7 +88,6 @@ def reference_block(pad: tuple, flee: bool = False) -> bytes:
 
 
 class Iso:
-    """The test DLL's isolation exports, on the installed image twin."""
     _instance = None
 
     @classmethod
@@ -148,7 +119,6 @@ class Iso:
         self.rows = {sid: self.twin.index[sid] for sid in ('IN-01', 'IN-02', 'IN-03', 'IN-05', 'IN-06', 'IN-07')}
 
     def setup(self):
-        """Install on the twin, LIVE, armed, INPUT_ISOLATION open; isolation state reset."""
         self.w.setup()
         self.d.ILCT_PatchApplySubsystems(0xFF)
         self.d.ILCT_IsoReset()
@@ -183,7 +153,6 @@ class Iso:
 
 
 class Device:
-    """A synthetic device object in this process: vtable, platform block, XInput index and packet number."""
 
     def __init__(self, vtable: int, slot: int = 0, product: int = 0, size: int = 0x470):
         self.buf = ctypes.create_string_buffer(size + 16)
@@ -284,8 +253,6 @@ class IsolationBodyTest(unittest.TestCase):
         self.assertTrue(all(self.untouched(d) for _, d in self.pads))
 
     def test_guest_flee_word_from_movement_reaches_p1s_flee_byte(self):
-        """The movement subsystem's epoch-tagged flee word (bit s = seat s asks) is OR-ed into +0x443 of P1's own
-        device and of the substitution host; a word made for another epoch, or no word, changes nothing."""
         d = self.d
         try:
             self.iso.publish(ISO_GUARD | ISO_NATIVE, p1_slot=0)
@@ -377,13 +344,10 @@ class IsolationBodyTest(unittest.TestCase):
                      for _ in range(4)))
             self.assertEqual(self.iso.block(pad), reference_block(pad), pad)
         self.assertEqual(self.iso.block((0,) * 7, flee=True), reference_block((0,) * 7, flee=True))
-        # Presses since the last read are OR-ed in (bit n-1 = ilc_pad_control n: A=1, DPAD_LEFT=13, RT=16).
         tapped = self.iso.block((0,) * 7, extra=(1 << 0) | (1 << 12) | (1 << 15))
         self.assertEqual(tapped, reference_block((0x1000 | 0x0004, 0, 1, 0, 0, 0, 0)))
 
     def test_fail_open_accepts_one_epoch_either_side(self):
-        """Isolation reads no world memory: at an epoch change the record and the liveness epoch may be one apart
-        for a beat; that must not run the pads stock. Two apart (a stale record) is stock."""
         for record_epoch, acts in ((EPOCH, True), (EPOCH - 1, True), (EPOCH + 1, True), (EPOCH - 2, False),
                                    (EPOCH + 2, False)):
             with self.subTest(record_epoch=record_epoch):
@@ -394,7 +358,6 @@ class IsolationBodyTest(unittest.TestCase):
                 self.assertEqual(self.untouched(self.xi1), not acts)
 
     def test_flee_byte_follows_the_real_rt_after_the_request_ends(self):
-        """Flee pressed, then released, with no new P1 packet: P1's flee byte must drop back to the real RT."""
         d = self.d
         try:
             self.iso.publish(ISO_GUARD | ISO_NATIVE, p1_slot=0)
@@ -420,9 +383,6 @@ class IsolationBodyTest(unittest.TestCase):
             d.ILCT_IsoFakeFlee(0, 0)
 
     def test_flee_held_through_the_kill_switch_drops_without_a_new_packet(self):
-        """Flee held by a guest, then the kill switch: the release record leaves P1's device stock, but the flee byte
-        written onto it must still go back to the real RT (no new packet will re-interpret it), and the release is
-        settled only after that."""
         d = self.d
         try:
             self.iso.publish(ISO_GUARD | ISO_NATIVE, p1_slot=0)
@@ -656,8 +616,6 @@ NOT_CONNECTED = 0x48F
 
 
 class IsoEmulator(gt.TickEmulator):
-    """The hooked twin, our DLL and the islands (TickEmulator), plus the game's imports answered by stubs, a heap
-    for device objects, and an executor that runs game functions to a sentinel."""
 
     budget = 2_000_000
 
@@ -803,7 +761,6 @@ def rand_pad(rng: random.Random, prev=None) -> tuple:
 @unittest.skipUnless(NATIVE and GAME and unicorn is not None and pe.capstone is not None,
                      'requires the pinned MSYS2 g++, IVALICE_LEGACY_GAME, unicorn and capstone')
 class IsolationEmulationTest(unittest.TestCase):
-    """The game's own device code, through IN-01/02/03 into our handlers."""
 
     @classmethod
     def setUpClass(cls):
@@ -837,8 +794,6 @@ class IsolationEmulationTest(unittest.TestCase):
         return {'kind': kind, 'dev': dev, 'slot': slot, 'nodes': []}
 
     def fresh_list(self):
-        """Empty the game's device list: the constructors link each new group into it, and the stock binding pass
-        binds every pad on it (an older group bound twice would corrupt its node lists)."""
         self.emu.uc.mem_write(DEVLIST, struct.pack('<QQ', DEVLIST, DEVLIST))
 
     def bind(self, devices: list):
@@ -867,8 +822,6 @@ class IsolationEmulationTest(unittest.TestCase):
         return snap
 
     def poll(self, d: dict, packet_pad=None, raw: bytes | None = None):
-        """One device tick: XInput -> the game's full poll (XInputGetState answers `packet_pad`, None = not
-        connected); DirectInput/Steam -> `raw` as the class translation's platform fields, then the finalize window."""
         emu = self.emu
         if d['kind'] == 'XI':
             if packet_pad is None:
@@ -884,8 +837,6 @@ class IsolationEmulationTest(unittest.TestCase):
 
     # ---- arming in the emulator ----
     def arm(self, record: IsoRecord | None, live_epoch: int = EPOCH):
-        """Publish (or withdraw) the record in-process, copy our module's data into the emulator, open the three
-        finalize gates with a fresh liveness record."""
         d = self.iso.d
         if record is None:
             d.ILCT_IsoWithdraw()
@@ -908,8 +859,6 @@ class IsolationEmulationTest(unittest.TestCase):
             self.emu.write_code(site, data)
 
     def frames(self, hooked: list, stock: list, neutral: list, record, frames=6, seed=1, mirror=None):
-        """Each frame: the same inputs to the hooked set (through our handlers) and to the stock set (original
-        bytes); the neutral set gets zero inputs on stock code. Returns per-frame snapshots."""
         rng = random.Random(seed)
         out = []
         prev = {}
@@ -962,7 +911,6 @@ class IsolationEmulationTest(unittest.TestCase):
                 self.assertEqual(h[k], n[k], f'frame {t}: {names[k]} must equal the neutral reference')
 
     def test_flee_request_reaches_p1s_device(self):
-        """A guest's flee request (the movement subsystem's word for this epoch) reaches the game as P1's RT."""
         hooked, stock, neutral = self.sets()
         record = IsoRecord(EPOCH, ISO_GUARD | ISO_NATIVE, 1, 0, 0, 0b10, 0, 0, 0, 0)
         self.iso.d.ILCT_IsoFakeFlee(EPOCH, 0b10)
@@ -975,9 +923,6 @@ class IsolationEmulationTest(unittest.TestCase):
             self.iso.d.ILCT_IsoFakeFlee(0, 0)
 
     def test_epoch_change_gives_no_press_edge_on_a_held_guest_button(self):
-        """A guest holds A on XInput slot 1 through a session epoch change: the beat in which the liveness epoch has
-        moved and the isolation record has not (and the reverse) must stay masked, so no press edge reaches the game.
-        Control: a record two epochs old runs the pad stock and the held A arrives as a fresh press."""
         self.fresh_list()
         guest = self.make('XI', 1)
         self.bind([guest])
@@ -1018,8 +963,6 @@ class IsolationEmulationTest(unittest.TestCase):
 
     # ---- the substitution checkpoint (P1 on an SDL-only pad), restated ----
     def c2_run(self, seqs: int, frames: int, seed: int, variant: int = 0, which=('B1', 'B2', 'C', 'D')) -> dict:
-        """P1 on SDL: our C++ substitutes P1's state at the hooked finalize call of each host kind; the reference is
-        a real XInput packet through the game's full poll on stock bytes."""
         iso, emu = self.iso, self.emu
         iso.d.ILCT_IsoVariant(variant)
         try:

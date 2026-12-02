@@ -1,19 +1,15 @@
 """Audit a built co-op DLL's exports and imports against pe-allowlist.json.
 
-Checks, each one a failure on its own:
-  * machine is AMD64 and the image is a DLL with an entry point;
-  * the export names are exactly the allow-list's, none forwarded, each in an executable section;
-  * every imported DLL and function is on the allow-list;
-  * no denied DLL (network, platform services) is imported, delay-loaded, or named anywhere in the
-    image as an ASCII or UTF-16 string (which would hint at a LoadLibrary at run time);
-  * no denied DLL is named without its extension either (word-bounded, ASCII or UTF-16);
-  * no denied function name or prefix is imported, or stored as a NUL-terminated string (GetProcAddress);
-  * no denied marker string (emutls, pthread) appears, and no code reads the TLS array (gs:[0x58]);
-  * no export is ordinal-only (every exported function has a name);
-  * the required DllCharacteristics are set; no delay imports unless allowed; a TLS directory only when allowed,
-    and then within the allow-list's template-size and callback-count limits (the CRT's tlssup, nothing else).
+Each check fails on its own:
+  * AMD64 DLL with an entry point;
+  * exports exactly the allow-list's, none forwarded or ordinal-only, each in an executable section;
+  * every imported DLL and function on the allow-list;
+  * no denied DLL imported, delay-loaded or named as an ASCII or UTF-16 string, with or without ".dll";
+  * no denied function name or prefix imported or stored as a NUL-terminated string;
+  * no denied marker (emutls, pthread) and no read of the TLS array (gs:[0x58]);
+  * required DllCharacteristics; delay imports and a TLS directory only when allowed, within the allow-list's limits.
 
-Standard library only. Exit code 0 = PASS, 1 = FAIL, 2 = the file could not be parsed.
+Exit code 0 = PASS, 1 = FAIL, 2 = the file could not be parsed.
 """
 from __future__ import annotations
 
@@ -220,8 +216,7 @@ def _function_strings(data: bytes, names: set[str], prefixes: tuple[str, ...], i
     return sorted(found)
 
 
-# mov r64, gs:[0x58] (TEB.ThreadLocalStoragePointer): what native thread_local compiles to on x64 Windows.
-# Any REX.W prefix (0x48-0x4F covers every R/X/B combination) and any destination register.
+# mov r64, gs:[0x58] (TEB.ThreadLocalStoragePointer): native thread_local on x64, any REX.W and destination register.
 _TLS_ARRAY_READ = re.compile(rb'\x65[\x48-\x4f]\x8b[\x04\x0c\x14\x1c\x24\x2c\x34\x3c]\x25\x58\x00\x00\x00')
 
 

@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the co-op-thread side of battle-menu requests (see submit.h).
 #include "submit/submit.h"
 
 #include <string.h>
@@ -22,7 +21,7 @@ volatile uintptr_t g_image_base = facts::IMAGE_VA;
 volatile int32_t g_enabled = 0;
 volatile int32_t g_forced = -1;
 volatile uint64_t g_node[SEATS];          // indicator node per seat (game thread writes, co-op thread reads)
-volatile uint32_t g_owner = OWNER_NONE;   // summon owner (co-op thread writes, game thread reads)
+volatile uint32_t g_owner = OWNER_NONE;   // summoning party id (co-op thread writes, game thread reads)
 const game_fns* g_test_fns = nullptr;
 
 void bump(volatile uint64_t& c) { __atomic_add_fetch(&c, 1, __ATOMIC_RELAXED); }
@@ -46,7 +45,7 @@ uint64_t pack_target(const action_request& rq)
            (uint64_t{rq.reserve_member} << 48);
 }
 
-}  // namespace detail
+}
 
 namespace {
 
@@ -80,14 +79,28 @@ struct indicator {
     indicator_view v;
 };
 
+struct hover_state {
+    uint32_t noted;           // the foe the frontend noted last (0 none)
+    uint32_t shown;           // the foe the hover pointed the indicator at (0 none)
+    uint16_t action;
+    uint8_t kept;             // closed with a submit in flight: a refusal retires the indicator
+    uint8_t reserved;
+    uint64_t noted_ms;
+    uint16_t confirmed_action;
+    uint16_t reserved2;
+    uint32_t confirmed_target;
+    uint64_t confirmed_ms;
+};
+
 struct sound_queue {
     uint32_t pending;         // sound id waiting (0 none)
-    uint32_t ticket;          // the sound job in flight (0 none)
+    uint32_t ticket;          // sound job in flight (0 none)
     uint64_t enqueued_ms;
 };
 
 slot g_slot[SEATS];
 indicator g_ind[SEATS];
+hover_state g_hover[SEATS];
 sound_queue g_sound;
 summon_view g_summon;
 uint8_t g_seat_sounds[SEATS] = {1, 1, 1, 1};
@@ -98,7 +111,7 @@ bool seat_in(const session_record& rec, uint32_t s)
     return s < session::ACTIVE_SEATS && (s == 0 || (rec.seat[s].flags & session::SEATF_IN_SESSION) != 0);
 }
 
-// The seat's bound character, as the session published it this beat.
+// As the session published it this beat.
 bool issuer_of(const session_record& rec, uint32_t seat, const session::seat_entry** out)
 {
     if (!seat_in(rec, seat)) {
@@ -177,12 +190,10 @@ int32_t precheck(uint32_t seat)
     return 0;
 }
 
-// ---- the combat indicator scheduler ---------------------------------------------------------------------------------
-void indicator_schedule(uint32_t seat, uint32_t source, uint32_t target, uint64_t now)
+void indicator_schedule(uint32_t seat, uint32_t source, uint32_t target, uint64_t now, bool at_once = false)
 {
     indicator_view& v = g_ind[seat].v;
-    // An attempt still in flight for an earlier pair finishes first; its node then fails the pair check and the new
-    // pair is tried.
+    // An earlier pair's attempt finishes first; its node then fails the pair check and the new pair is tried.
     const uint32_t ticket = v.in_flight ? v.ticket : 0;
     const uint8_t in_flight = v.in_flight;
     memset(&v, 0, sizeof(v));
@@ -191,7 +202,7 @@ void indicator_schedule(uint32_t seat, uint32_t source, uint32_t target, uint64_
     v.ticket = ticket;
     v.source = source;
     v.target = target;
-    v.next_try_ms = source == target ? now : now + INDICATOR_FIRST_MS;
+    v.next_try_ms = source == target || at_once ? now : now + INDICATOR_FIRST_MS;
     v.deadline_ms = now + INDICATOR_GIVE_UP_MS;
     __atomic_store_n(&g_node[seat], 0ull, __ATOMIC_RELEASE);
 }
@@ -280,7 +291,6 @@ void indicator_step(uint32_t seat, session::game_reader& r, const session_record
     }
 }
 
-// ---- results ------------------------------------------------------------------------------------------------------
 void deliver(uint32_t seat, slot& s, int32_t result, uint64_t now)
 {
     s.last_result = result;
@@ -299,8 +309,18 @@ void deliver(uint32_t seat, slot& s, int32_t result, uint64_t now)
         s.menu = nullptr;
         return;
     }
+    hover_state& h = g_hover[seat];
+    if (result < OPR_DONE && h.kept != 0 && s.kind == RK_ACTION && s.handle != 0) {
+        indicator_schedule(seat, s.handle, s.handle, now);   // the hover's line, for an action the game refused
+    }
+    h.kept = 0;
     if (result < OPR_DONE || (s.kind != RK_ACTION && s.kind != RK_RESERVE)) {
         return;
+    }
+    if (s.kind == RK_ACTION) {
+        h.confirmed_action = s.action;
+        h.confirmed_target = s.target;
+        h.confirmed_ms = now != 0 ? now : 1;
     }
     if (s.action >= facts::ESPER_FIRST && s.action <= facts::ESPER_LAST && s.member < 6) {
         g_summon.pending = static_cast<uint8_t>(s.member);
@@ -355,9 +375,8 @@ void advance(uint32_t seat, const session_record& rec, bool rec_ok, uint64_t now
         return;
     }
     if (s.lost) {
-        // A lost result means a newer ticket's completion took its place. The queue is FIFO (drain and reap alike),
-        // so this job had already finished: nothing can still act on it. The slot is released once its own deadline
-        // (ttl + the queue's margin) has passed, as for any late result, or at once by a new epoch.
+        // A lost result means a newer completion took its place; the queue is FIFO, so this job already finished.
+        // The slot is released at its own deadline or at once by a new epoch.
         if (now >= s.deadline_ms || (rec_ok && rec.head.epoch != s.epoch)) {
             release_late(s, gtq::RESULT_LOST);
         }
@@ -411,7 +430,7 @@ void summon_step(session::game_reader& r, const session_record& rec, uint64_t no
     if (!r.ptr(r.global(facts::BATTLE_STATE_PTR), &battle) || battle == 0 ||
         !r.read(battle + facts::LAYOUT_TABLE + facts::LAYOUT_CURRENT * facts::LAYOUT_STRIDE, current,
                 sizeof(current))) {
-        return;  // keep what we had until the layout reads again
+        return;  // keep the last value until the layout reads again
     }
     bool active = false;
     for (uint16_t m : current) {
@@ -421,9 +440,8 @@ void summon_step(session::game_reader& r, const session_record& rec, uint64_t no
     __atomic_store_n(&g_owner, uint32_t{g_summon.owner}, __ATOMIC_RELEASE);
 }
 
-}  // namespace
+}
 
-// ---- pure --------------------------------------------------------------------------------------------------------
 void summon_update(summon_view* s, bool active, const uint16_t current[4], uint32_t leader, uint64_t now)
 {
     const bool pending_valid = s->pending < 6 && now <= s->pending_until_ms;
@@ -438,7 +456,7 @@ void summon_update(summon_view* s, bool active, const uint16_t current[4], uint3
             }
         }
         if (s->owner >= 6) {
-            // The fallback: the native leader when it is a regular, else the first regular in the party.
+            // Fallback: the native leader when it is a regular, else the first regular in the party.
             s->owner = OWNER_NONE;
             s->source = 2;
             if (leader < 6) {
@@ -478,7 +496,7 @@ void gambit_outcome(int32_t result, int32_t* code, uint32_t* final_enabled)
         *code = c;
         return;
     }
-    *code = menu::GB_STALE_SEQUENCE;  // the queue rejected it, or the world changed: nothing was decided
+    *code = menu::GB_STALE_SEQUENCE;  // rejected by the queue, or the world changed: nothing was decided
 }
 
 uint32_t sound_for(uint8_t event_kind)
@@ -498,13 +516,13 @@ uint32_t sound_for(uint8_t event_kind)
     }
 }
 
-// ---- co-op thread ------------------------------------------------------------------------------------------------
 void start(uintptr_t image_base, uint64_t now_ms)
 {
     (void)now_ms;
     __atomic_store_n(&g_image_base, image_base, __ATOMIC_RELEASE);
     memset(g_slot, 0, sizeof(g_slot));
     memset(g_ind, 0, sizeof(g_ind));
+    memset(g_hover, 0, sizeof(g_hover));
     memset(&g_sound, 0, sizeof(g_sound));
     memset(&g_summon, 0, sizeof(g_summon));
     g_summon.owner = OWNER_NONE;
@@ -518,6 +536,79 @@ void configure_from_settings(const ilc_settings& s)
     for (uint32_t k = 0; k < SEATS && k < ILC_SEATS; ++k) {
         g_seat_sounds[k] = s.seats[k].seat_ui_sounds ? 1 : 0;
     }
+}
+
+// Point, retire, or leave it to the submit.
+static void hover_step(uint32_t seat, session::game_reader& r, const session_record& rec, uint64_t now)
+{
+    hover_state& h = g_hover[seat];
+    hover_in in = {};
+    in.shown = h.shown;
+    in.now = h.noted != 0 && now >= h.noted_ms && now - h.noted_ms <= HOVER_STALE_MS ? h.noted : 0;
+    in.submit_pending = g_slot[seat].state == SLOT_QUEUED ? 1 : 0;
+    const uint8_t act = hover_decide(in);
+    if (act == HV_NONE) {
+        return;
+    }
+    const session::seat_entry* e = nullptr;
+    if (!issuer_of(rec, seat, &e)) {
+        h.shown = 0;
+        return;
+    }
+    if (act == HV_SHOW) {
+        indicator_schedule(seat, e->handle, in.now, now, true);
+        h.shown = in.now;
+        h.kept = 0;
+    } else if (act == HV_RETIRE) {
+        // Back to the seat's confirmed target, while the actor still targets it.
+        uint32_t current = 0;
+        const bool doing = h.confirmed_target != 0 && h.confirmed_target != e->handle &&
+                           r.u32(static_cast<uintptr_t>(e->actor) + facts::ACTOR_TARGET, &current) &&
+                           current == h.confirmed_target && targets::live_actor(r, current, true) != 0;
+        indicator_schedule(seat, e->handle, doing ? current : e->handle, now, doing);
+        h.shown = 0;
+    } else {
+        h.shown = 0;
+        h.kept = 1;
+    }
+}
+
+uint8_t hover_decide(const hover_in& in)
+{
+    if (in.now != 0) {
+        return in.now != in.shown ? HV_SHOW : HV_NONE;
+    }
+    if (in.shown == 0) {
+        return HV_NONE;
+    }
+    return in.submit_pending != 0 ? HV_FORGET : HV_RETIRE;
+}
+
+void hover(uint32_t seat, uint32_t foe, uint16_t action, uint64_t now_ms)
+{
+    if (seat >= SEATS) {
+        return;
+    }
+    hover_state& h = g_hover[seat];
+    h.noted = foe;
+    h.action = foe != 0 ? action : 0;
+    h.noted_ms = now_ms != 0 ? now_ms : 1;
+}
+
+void read_aim(uint32_t seat, uint64_t now_ms, aim_view* out)
+{
+    *out = aim_view{};
+    if (seat >= SEATS) {
+        return;
+    }
+    const hover_state& h = g_hover[seat];
+    const bool live = h.noted != 0 && now_ms >= h.noted_ms && now_ms - h.noted_ms <= HOVER_STALE_MS;
+    out->hovered = live ? h.noted : 0;
+    out->hovered_action = live ? h.action : 0;
+    out->hovered_ms = h.noted_ms;
+    out->confirmed_action = h.confirmed_action;
+    out->confirmed_target = h.confirmed_target;
+    out->confirmed_ms = h.confirmed_ms;
 }
 
 void step(uint64_t now_ms)
@@ -534,6 +625,7 @@ void step(uint64_t now_ms)
     for (uint32_t s = 0; s < SEATS; ++s) {
         advance(s, rec, rec_ok, now_ms);
         if (rec_ok) {
+            hover_step(s, r, rec, now_ms);
             indicator_step(s, r, rec, now_ms);
         }
     }
@@ -657,7 +749,7 @@ int32_t handle_event(uint32_t seat, menu::seat_menu* sm, const menu::menu_event&
     if (e.action == facts::ACTION_DISMISS) {
         return request_dismiss(seat, now_ms);
     }
-    // The submitted row: its page says whether the game's availability check applies (magicks and technicks).
+    // Its page says whether the game's availability check applies (magicks and technicks).
     const menu::catalog& c = sm->model.pages;
     uint8_t flags = 0;
     bool listed = false;
@@ -785,7 +877,6 @@ void read_summon(summon_view* out)
     *out = g_summon;
 }
 
-// ---- host tests --------------------------------------------------------------------------------------------------------
 void test_set_game_fns(const game_fns* fns)
 {
     g_test_fns = fns;
@@ -806,6 +897,7 @@ void test_reset()
     memset(&g_counters, 0, sizeof(g_counters));
     memset(g_slot, 0, sizeof(g_slot));
     memset(g_ind, 0, sizeof(g_ind));
+    memset(g_hover, 0, sizeof(g_hover));
     memset(&g_sound, 0, sizeof(g_sound));
     memset(&g_summon, 0, sizeof(g_summon));
     g_summon.owner = OWNER_NONE;
@@ -832,4 +924,4 @@ void test_encode(uint32_t seat, const action_request& rq, uint32_t member, uint3
     args[3] = rq.kind == RK_ACTION && rq.target != handle ? rq.target_actor : 0;
 }
 
-}  // namespace ilc::submit
+}

@@ -1,12 +1,6 @@
-"""Build the Ivalice Legacy mod package from your own game files.
-
-    python -m ivalice_legacy build [--game "<FINAL FANTASY XII THE ZODIAC AGE folder>"] [--out dist]
-
-The game folder can also be given with the IVALICE_LEGACY_GAME environment variable. The result is
-dist/IvaliceLegacy-<version>/ plus a .zip for Vortex (or manual copying into the game folder): patched game
-data as loose files under mods/deploy/ff12data (loaded by the FF12 External File Loader), plus the mod's own
-files from package/ (Lua scripts, loaded by the FF12 LUA Loader).
-"""
+"""Build the Ivalice Legacy mod package from your own game files."""
+# python -m ivalice_legacy build [--game "<FINAL FANTASY XII THE ZODIAC AGE folder>"] [--out dist]
+# The game folder may also come from IVALICE_LEGACY_GAME. Output: dist/IvaliceLegacy-<version>/ plus a .zip.
 from pathlib import Path
 import argparse
 import json
@@ -110,12 +104,8 @@ def build_attack_area_experiment(game, out):
 
 
 def build_tips(game, out, patch_file):
-    """Build one Traveler's Tips patch (patches/<patch_file>): the four handbook/title result files.
-
-    Sources are read from the deployed loose files under the game's mods/deploy/ff12data first — later tip
-    patches extend the deployed 17-entry state, not the vanilla archive — and fall back to the game archive
-    (the vanilla 16-entry state the Proficiency tip is pinned to). A source hash mismatch fails the build.
-    """
+    """Build one Traveler's Tips patch (patches/<patch_file>): the four handbook/title result files."""
+    # Sources prefer the deployed loose files (later tips extend the deployed state) and fall back to the archive.
     from . import clan_primer
     game = Path(game)
     vbf = VBF(game / 'FFXII_TZA.vbf')

@@ -1,7 +1,5 @@
--- Mechanism test, not a design: does lowering a foe's current charge time during a hit persist and delay it?
--- Only party ordinary Attack (action 150) on a foe that is mid-charge qualifies. Qualifying hits alternate
--- control/write within one load, so every session carries its own control. A write lowers the foe's current
--- charge by a quarter of its required charge, never to zero, at most WRITE_LIMIT times per load.
+-- Mechanism probe: does lowering a foe's current charge during a hit persist? Party Attacks on a mid-charge foe alternate
+-- control/write; a write lowers the charge by a quarter of the required charge, at most WRITE_LIMIT times per load.
 local M = {}
 M.version = '0.1.0'
 

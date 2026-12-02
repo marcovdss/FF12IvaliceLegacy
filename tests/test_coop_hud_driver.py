@@ -1,34 +1,3 @@
-"""Host tests for the HUD frame driver, the presenter stamp and the HudSnapshot (native/coop/src/hud/driver.*,
-snapshot.*) and for the co-op menus' presenter policy while they are suspended (src/frontend). No game run, nothing
-deployed; the exe is only read (IVALICE_LEGACY_GAME, a copy) for the image twin the patch layer installs on.
-
-* static: the passes run in the fixed order party extras, Target Info, log, menus last; only the driver writes the
-  presenter stamp; the game-thread code never blocks, allocates or calls the C runtime; the boot samples the snapshot
-  after the menus each beat and withdraws it at exit;
-* the presenter policy (pure): live = run; dead = hold the menus while they are suspended for a native screen (or one
-  is up and may still be adopted), idle otherwise and always in a load, cutscene, party-down recovery or a Party
-  request in flight;
-* the frame driver on the frame hook (host memory, synthetic draw context): it stamps on every frame where the menu
-  layer was presented, an empty one included, and never when the snapshot is missing, torn, of another epoch, stale or
-  in an unknown layout, when co-op is off, the UI is hidden, RENDER or FIREWALL_MENUS is not live, the hook is not
-  attached, the context is not the window's or faded out, the UI is not ready, or the frame is over budget; a fault in
-  a pass or in the replay latches RENDER and withdraws the stamp at once;
-* compose: the passes' order in the frame (menus last, drawn over the rest), the menu pass skipped without
-  FIREWALL_MENUS, the Diagnostics test frame appended underneath with its strings remapped;
-* the snapshot sampler on a synthetic game: party rows in HUD order with seat, leader, HP, statuses and only the timed
-  statuses' durations, level, weakness, handle and target; targets (seat targets first, then the party's, deduplicated
-  and capped) with the raw Anti-Libra bit; seat targets with since_ms; Libra; coherence (a party header or a record
-  that moves under the read is read again, and left out, never mixed, if it keeps moving); the seqlock never hands
-  out a mix of two snapshots (a writer thread against a reader); publication follows the world, co-op and RENDER;
-* the layer end to end (the co-op menus, the firewall and the frame hook in one process): the hook drawing every frame
-  makes the presenter live with no menu open, so P1's A opens its menu; without the hook nothing opens; a stall of
-  250 ms, or 300 ms of hidden UI, gives P1 the stock menus back; a fault gives them back on the next beat; two seconds
-  in the main menu hold the suspended menus and they resume where they were; presenter death outside a suspension, a
-  load during the hold, or a resume with nothing drawn close them;
-* unicorn on the hooked twin: the passes reach the native text renderer in order with the menus last, an empty layer
-  stamps without drawing, and the detour disarmed, the gate closed or the UI hidden is the stock log draw with no
-  stamp.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -128,6 +97,7 @@ SIGNATURES = {
     'ILCT_HudSnapStart': ([u64, u64], None), 'ILCT_HudSnapStep': ([u64], None), 'ILCT_HudSnapStop': ([], None),
     'ILCT_HudSnapSample': ([u64, P(Snapshot)], i32), 'ILCT_HudSnapSetImageBase': ([u64], None),
     'ILCT_HudSnapSeatTarget': ([u32, u32, u32, u32], None), 'ILCT_HudSnapUseSeatTargets': ([i32], None),
+    'ILCT_HudSnapPinTargets': ([P(u32)], None),
     'ILCT_HudSnapSetBetween': ([BETWEEN], None), 'ILCT_HudSnapStats': ([P(SnapCounters)], None),
     'ILCT_HudSnapLayout': ([], u32), 'ILCT_HudSnapStress': ([u32, P(u64)], i32),
     'ILCT_FePresenterMode': ([P(PresenterIn)], u32), 'ILCT_FePresenterDrawn': ([], u64),
@@ -163,8 +133,6 @@ def texts(frame) -> list[bytes]:
 
 
 def publish_menu_view(d, epoch=EPOCH, built=NOW):
-    """An empty co-op menu view (no window open), as the co-op thread publishes it on every beat while the world is up:
-    the menu pass draws from it, so a presented frame stamps the presenter (no usable view: no stamp)."""
     import test_coop_hud_menus as thm   # imported here: that module imports this one
     d.ILCT_HmPublish.argtypes, d.ILCT_HmPublish.restype = [P(thm.MenuView)], None
     d.ILCT_HmPublish(ctypes.byref(thm.menu_view({}, epoch=epoch, built=built)))
@@ -202,12 +170,12 @@ class StaticTest(unittest.TestCase):
     def test_only_the_driver_stamps_the_presenter(self):
         def stamps(path: Path) -> int:
             code = [ln for ln in path.read_text(encoding='utf-8').splitlines() if not ln.lstrip().startswith('//')]
-            return sum(1 for ln in code if re.search(r'\bnote_drawn\(', ln) and 'void note_drawn' not in ln)
+            return sum(1 for ln in code if re.search(r'\bnote_drawn\(', ln) and 'void note_drawn' not in ln
+                       and 'diorama::note_drawn' not in ln)
         writers = {p.relative_to(COOP).as_posix(): stamps(p) for p in (COOP / 'src').rglob('*.[ch]*')}
         writers = {name: n for name, n in writers.items() if n}
-        # The old frame driver and our own overlay (overlay.cpp: the stamp, and its withdrawal on a fault).
-        self.assertEqual(writers, {'src/hud/driver.cpp': 2, 'src/overlay/overlay.cpp': 2},
-                         'the stamp, and its withdrawal on a fault')
+        self.assertEqual(writers, {'src/hud/driver.cpp': 2, 'src/overlay/overlay.cpp': 3},
+                         'the stamp, and its withdrawals on a fault')
 
     def test_only_the_driver_reports_seats_left_out(self):
         def calls(path: Path) -> int:
@@ -222,7 +190,7 @@ class StaticTest(unittest.TestCase):
         text = (HUD_SRC / 'driver.cpp').read_text(encoding='utf-8')
         body = text[text.index('void presented(uint64_t now_ms)'):text.index('void faulted()')]
         self.assertLess(body.index('note_dropped('), body.index('note_drawn('), 'per seat first, then the stamp')
-        passes = text[text.index('void run_passes(void* arg)'):text.index('// Appends `src`')]
+        passes = text[text.index('void run_passes(void* arg)'):text.index('uint32_t append(frame& dst')]
         self.assertLess(passes.index('menus_draw::prepare('), passes.index('p.fn(g_cv'), 'the floor is kept first')
         self.assertIn('g_cv.reserve(0, 0)', passes)
 
@@ -318,8 +286,6 @@ class PresenterPolicyTest(unittest.TestCase):
 @native_test
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
 class DriverHookTest(unittest.TestCase):
-    """h0 and its after-handler on host memory with a published snapshot. Every case either composes an empty frame
-    (no game call) or stops before the first game call (the fault drills), so nothing of the game's runs here."""
 
     @classmethod
     def setUpClass(cls):
@@ -363,7 +329,6 @@ class DriverHookTest(unittest.TestCase):
         self.hw.twin.poke(RENDER_FLAGS, struct.pack('<I', RENDER_UI if shown else 0))
 
     def publish(self, **kw):
-        """The snapshot, and the co-op thread's (empty) menu view of the same beat."""
         self.d.ILCT_HudSnapPublish(ctypes.byref(snapshot(**kw)))
         publish_menu_view(self.d, epoch=kw.get('epoch', EPOCH), built=kw.get('sampled', NOW))
 
@@ -435,8 +400,6 @@ class DriverHookTest(unittest.TestCase):
         self.assertEqual(self.drawn(), NOW, 'exactly SNAPSHOT_STALE_MS old still presents (instrument)')
 
     def test_a_menu_pass_without_a_usable_view_presents_nothing_of_the_menus(self):
-        # The co-op thread stalled past VIEW_STALE_MS (snapshot still fresh): the menu pass runs on no view, its
-        # bit stays out of the completed passes and the frame stamps nothing; a fresh view stamps again.
         d = self.d
         publish_menu_view(d, built=NOW - STALE_MS - 1)
         self.assertEqual(self.call(), 2, 'the layer is still composed and drawn')
@@ -501,8 +464,6 @@ class DriverHookTest(unittest.TestCase):
         self.assertEqual(self.hw.counters().declined_budget - before.declined_budget, 1)
         self.assertEqual(self.drawn(), 0, 'nothing drawn, so the menu layer was not presented')
 
-    # The ring baseline across empty frames: the first menu frame after a run of empty, stamped frames is charged
-    # one frame's traffic, never the whole run's. allowed = the fault drill fires; refused = declined_budget.
     def ring_baseline(self):
         d = self.d
         d.ILCT_HudDrvSetProbe(1 << PASS_MENUS)
@@ -823,9 +784,23 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual((st.handle, st.group, st.on_page, st.since_ms), (0x20000B, tfe.TG_FOES, 1, NOW))
         self.assertEqual(s.seats[0].handle, 0)
 
+    def test_target_info_pins_are_sampled_after_the_partys_targets(self):
+        foe2 = self.gw.add_actor(11, 9, handle_class=0x200000)
+        self.set_record(address=foe2.battle, hp=10, hp_max=20)
+        self.actors[0].set_action(target=0x20000A)
+        try:
+            self.d.ILCT_HudSnapPinTargets((u32 * 4)(0, 0x20000B, 0x20000A, 0))
+            s = self.sample()
+            self.assertEqual([s.targets[k].handle for k in range(s.target_count)], [0x20000A, 0x20000B],
+                             'after the members targets, deduplicated')
+            t = s.targets[1]
+            self.assertEqual((t.hp, t.hp_max, t.flags), (10, 20, UNIT_ACTOR | UNIT_PRESENT))
+        finally:
+            self.d.ILCT_HudSnapPinTargets((u32 * 4)())
+        s = self.sample()
+        self.assertEqual(s.target_count, 1, 'unpinned: gone')
+
     def test_party_rows_know_which_foes_aim_at_them(self):
-        """0.1.64 (the red party name): every active hostile unit's target counts, not only the units the party aims
-        at; an ally's aim never does; an inactive or hidden foe never does."""
         self.img.p64(self.foe.actor, 1)                       # active
         self.foe.set_action(target=0x100001)                  # the foe aims at member 1; nobody aims at the foe
         foe2 = self.gw.add_actor(11, 9, handle_class=0x200000)
@@ -896,8 +871,6 @@ class SnapshotTest(unittest.TestCase):
 
     # ---- P1's aim in the field target mode ----
     def target_mode(self, target, focus=True, pins=1):
-        """The target mode window (the native Target button) holding focus on `target`, and registry 0 enabled with
-        each actor's generation, so the aim resolves; the give-back's pins forced."""
         img = self.img
         if not hasattr(self, 'tmode'):
             self.tmode = img.alloc(0x100)
@@ -1089,8 +1062,6 @@ class SnapshotTest(unittest.TestCase):
 
 # ---- the layer end to end: co-op menus + firewall + frame hook ---------------------------------------------------------------
 class HookedLayerCase(tfe.LayerCase):
-    """The co-op menus with the real presenter (no simulation): the HUD frame hook runs once per beat while the HUD
-    draws (`self.drawing`), on an empty layer (no game call), and the snapshot is sampled every beat as at run time."""
     PRESENTER = -1
     hooked = False
 
@@ -1174,7 +1145,7 @@ class PresenterLayerTest(HookedLayerCase):
         self.assertEqual((self.seat(0).mode, self.seat(1).mode), (tfe.CLOSED, tfe.CLOSED))
 
     def test_a_stall_of_250_ms_gives_p1_the_stock_menus_back(self):
-        self.beat()   # 0.1.59: P1's presses count only once the last posted report gave P1 to the co-op menus
+        self.beat()   # P1's presses count only once the last posted report gave P1 to the co-op menus
         self.press(1, tfe.A_CONFIRM)
         self.assertEqual(self.seat(0).mode, tfe.LIST)
         last = self.stamps[-1]
@@ -1236,8 +1207,6 @@ class PresenterLayerTest(HookedLayerCase):
 
 
 class SuspendedPresenterTest(HookedLayerCase):
-    """The main menu (and the map, the pause screen) stop the field HUD, so the presenter dies 250 ms into them. The
-    suspended menus are held, not closed, and resume where they were once the screen is gone and the layer draws."""
 
     def open_guest(self):
         self.press(2, tfe.A_BATTLE)
@@ -1326,8 +1295,6 @@ class SuspendedPresenterTest(HookedLayerCase):
 
 # ---- unicorn on the hooked twin ------------------------------------------------------------------------------------------
 class NativeDriverTest(th.NativeEquivalenceTest):
-    """The frame hook on the hooked twin in unicorn with the co-op layer on (a snapshot published, the test draw off):
-    the passes' commands reach the native text renderer through the game's own text draw, menus last."""
 
     def setUp(self):
         d = declare(self.hw.d)

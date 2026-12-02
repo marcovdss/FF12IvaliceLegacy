@@ -1,41 +1,30 @@
-// Ivalice Legacy co-op overlay: the status icon sets (0.1.61, the Mod Menu's "Status icons" option).
-//
-// The option (settings hud_status_icons, ilc_status_icons):
-//   OURS      the HUD theme's own status icons (marks::status_icon), the letter tokens where the theme has none;
-//   VANILLA   the game's own status icons, decoded at run time from the partytop_4_c sprite page the game has loaded
-//             (page 3 sheet 0, cell = status bit). Nothing of the game's art is in the package;
-//   IMPROVED  Ivalice Legacy's own redrawn set in the vanilla look, read from the package
-//             (x64/scripts/config/IvaliceLegacy/icons/improved-vanilla/status-icons.atlas, ILSI v1 below).
-// The chain: IMPROVED -> VANILLA -> tokens, VANILLA -> tokens. A set that cannot be used (missing, refused, a GPU texture
-// that could not be made) hands over to the next one; a status the drawn set has no art for (vanilla HP Critical) is a
-// letter token. Never a crash, never a stall: every read of game memory goes through the fault-safe probe.
+// Status icon sets (the Mod Menu's "Status icons" option, hud_status_icons):
+//   OURS      the theme's icons (marks::status_icon), letter tokens where it has none;
+//   VANILLA   the game's icons, decoded at run time from the loaded partytop_4_c sprite page (page 3 sheet 0, cell =
+//             status bit); none of the game's art ships in the package;
+//   IMPROVED  our redrawn set, x64/scripts/config/IvaliceLegacy/icons/improved-vanilla/status-icons.atlas (ILSI v1).
+// Fallback IMPROVED -> VANILLA -> tokens. Game memory is read only through the fault-safe probe.
 //
 // ILSI v1, little endian:
 //   char[4] "ILSI"; u16 version 1; u16 count 32; u16 levels (1..8); u16 cols 8; u16 rows 4; u16 level_px[levels]
 //   (largest first, 8..64); u32 raw_size (<= 2 MiB, = the levels' bytes); u32 rle_size; u8[32] SHA-256 of the raw bytes;
 //   then rle_size bytes of zero-run RLE (0 then a run length 1..255; any other byte is itself) of the raw bytes:
 //   per level, (rows * px) x (cols * px) RGBA8 premultiplied pixels, row-major, cell of bit i at ((i % 8) px, (i / 8) px).
-//   Refused (one hook.log line, the next set drawn): bad magic, version, count, cols, rows or levels; a level outside
-//   8..64 or not below the one before; raw_size not the levels' bytes or above 2 MiB; a file size other than the header
-//   plus rle_size; an RLE stream that does not decode to exactly raw_size; a digest mismatch.
 //
-// The vanilla read [V static: the node builder 0x29f4c0 and the node draw 0x366a30 read the same table]:
-//   [0x209ac30] + 0x360 -> the partytop_4_c texture entry (name "partytop_4_c" at entry + 0; the getter 0x35d470);
+// Vanilla read (the node builder 0x29f4c0 and the node draw 0x366a30 read the same table):
+//   [0x209ac30] + 0x360 -> the partytop_4_c texture entry (name at entry + 0; the getter 0x35d470);
 //   entry + 0x20 -> the TIM2 picture header: u32 total, clut_size, img_size; u16 hdr_size, clut_colors; u8 pic_fmt, mip,
 //   clut_type, img_type (5 = 8-bit indexed); u16 w, h (1024 x 512). The sprite table is the header's user data
 //   ("eXt\0" at + 0x30): ud + 0x10 u16 frame_off, + 0x12 u16 clutgrp_off, + 0x14 u16 A[]; the frame of (page, sheet,
 //   cell) = ud + frame_off + (A[A[page] + sheet] + cell) * 8: u16 u, u16 v, u32 (w : 12 | h : 12 | palette : 8); its CLUT =
 //   clutgrp[palette >> 4] + (palette & 15). Pixels at header + hdr_size (w bytes per row), CLUTs at + img_size (256 x
-//   RGBA, CSM1 order unless clut_type bit 7, PS2 alpha 0..0x80). [U] that the pixel bytes stay in memory after the game
-//   made its GPU texture: the decode refuses a CLUT alpha above 0x80 and a page without art, and hook.log names the
-//   SHA-256 of the decoded cells so a Cheat Engine look can compare it with the offline extract.
+//   RGBA, CSM1 order unless clut_type bit 7, PS2 alpha 0..0x80).
 //
-// The texture both sets are drawn from: every level one block under the other (largest first), each cell with a 1-pixel
-// transparent gutter so bilinear sampling never bleeds a neighbour in. RGBA8 premultiplied, one mip.
+// Texture: every level one block under the other, each cell with a 1-pixel transparent gutter against bilinear bleed.
+// RGBA8 premultiplied, one mip.
 //
-// Threads. attach() at the boot; configure_from_settings() and step() on the co-op thread (the file read, the decode,
-// the hook.log lines); active(), get() and note_texture_failed() on the render thread. A set is written once, then
-// published with a release store and never changed or freed, so the render thread needs no lock.
+// Threads: attach() at boot; configure_from_settings() and step() on the co-op thread; active(), get() and
+// note_texture_failed() on the render thread. A set is published once with a release store and never changed or freed.
 #pragma once
 
 #include <stdint.h>

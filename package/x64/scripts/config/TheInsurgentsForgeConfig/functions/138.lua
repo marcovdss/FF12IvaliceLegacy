@@ -1,9 +1,8 @@
--- Forge config/functions/138.lua: Expose, when the party uses it, takes as much Defence as Wither takes Strength.
+-- Expose, when the party uses it, takes as much Defence as Wither takes Strength.
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/138.lua', 't', _ENV))()
 
--- Broken (0.1.43): the cut makes the foe Broken for 10 s (family_identities.lua), which Lancer Grounding II reads. Any
--- failure here leaves the original effect as it was.
--- A failed load is remembered: the module is not loaded again on every cast (0.1.44).
+-- The cut also makes the foe Broken for 10 s (family_identities.lua). Any failure keeps the original effect, and a
+-- failed load is not retried on every cast.
 local loadFailed = false
 local function noteBroken(formula, target, caster)
   local Family = rawget(_G, 'IvaliceLegacyFamily')

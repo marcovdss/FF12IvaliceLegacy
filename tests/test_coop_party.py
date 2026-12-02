@@ -1,24 +1,3 @@
-"""Host tests for seat assignment, benching, preferences, swaps and leader changes (native/coop/src/party, plus the
-session core's posted adoption and preference fill). No game run, nothing deployed; the exe is only read
-(IVALICE_LEGACY_GAME, a copy) for the image-twin classes.
-
-* the rules on plain values: the picker, benching, and what a change request turns into (kind, the seats that
-  change hands, the new leader) or why it is refused;
-* the permutation matrix: every ordering of four of the six regulars in the active party (360), each slot as
-  leader, three humans: assignment in seat order with preferences, every seat keeping its character through a slot
-  reorder, and every seat asking for every regular (no duplicates, Player 1 never without a character, a leader
-  change exactly when Player 1 is involved); with two regulars the third human is benched;
-* the session core: a posted change is adopted at the next step without the identity settle, held while the world
-  read lags, dropped when it disagrees; a benched seat is flagged and claims its preferred character first;
-* the steering remap: applied on the record copy only while pending and of the record's epoch, one member per seat;
-* on the image twin with a real session core on synthetic game memory: the change operation (leader setter stub,
-  remap and post in the same callback; the guest steers its new character in the very next detour call, before
-  any co-op-thread step), every frame refusal (setter never called), stale requests, the leader watcher (Companions'
-  cycle onto a guest's character, a KO promotion, a cycle onto an uncontrolled member, a summon, our own write, a
-  write inside the stock UI tick seen by the after-handler), the town rebuild for a member without a body, the
-  remap retired once the steering record names the new body, and the UI-tick handler asking for the after-handler;
-* the Mod Menu's move-seat command reaching the party subsystem through the input service.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -169,7 +148,6 @@ def party(current, leader, ui=None, able=None, busy=None) -> PartyView:
 
 
 def expected_change(members, current, seat, target):
-    """The rules restated in Python: (refusal or OK, kind, after)."""
     members = list(members)
     if target >= 6:
         return NOT_REGULAR, None, None
@@ -231,7 +209,7 @@ class RuleTest(unittest.TestCase):
         for p1 in range(6):
             for seat in range(4):
                 for member in range(16):
-                    want = seat < 4 and member < 6 and (seat == 0 or member != p1)  # four seats (0.1.53)
+                    want = seat < 4 and member < 6 and (seat == 0 or member != p1)  # four seats
                     with self.subTest(p1=p1, seat=seat, member=member):
                         self.assertEqual(self.d.ILCT_PartyPicker(seat, member, p1), int(want))
         self.assertEqual(self.d.ILCT_PartyPicker(1, 0, 3), 1, 'Vaan is allowed for a guest while P1 is not Vaan')
@@ -239,7 +217,7 @@ class RuleTest(unittest.TestCase):
     def test_benched(self):
         v = seats(0, NONE, 1)
         self.assertEqual([self.d.ILCT_PartyBenched(v, s) for s in range(4)], [0, 1, 0, 0])
-        v.flags[1] = 0  # not in the session: not benched, simply absent
+        v.flags[1] = 0
         self.assertEqual(self.d.ILCT_PartyBenched(v, 1), 0)
 
     def test_kinds(self):
@@ -283,7 +261,6 @@ class RuleTest(unittest.TestCase):
 
 @native_test
 class PermutationMatrixTest(unittest.TestCase):
-    """Three humans and four of the six regulars in every order (6P4 = 360), each slot as leader."""
 
     def setUp(self):
         self.d = pure_dll()
@@ -403,7 +380,7 @@ class AdoptionTest(SessionCase):
         self.assertEqual(r.seat[1].actor, self.world.actors[0].actor, 'P2 steers Player 1\'s former body')
 
     def test_a_lagging_world_read_holds_the_post_then_drops_it(self):
-        self.post(2, 0b011, [5, 0, 1], 5)   # the leader word still says 0
+        self.post(2, 0b011, [5, 0, 1], 5)
         for _ in range(4):
             self.assertEqual(self.members(self.step()), [0, 5, 1])
         self.world.leader(5)                # the game catches up within the window
@@ -631,7 +608,6 @@ class TwinCase(unittest.TestCase):
         return r if self.d.ILCT_PartyRemapRead(r) == 1 else None
 
     def steer_from_session(self):
-        """The steering record the co-op thread would have published before the change (guest seats' bodies)."""
         r = self.record()
         rec = mv.SteerRecord()
         rec.head.epoch, rec.head.flags, rec.head.generation = r.head.epoch, mv.STEERF_MOVE | mv.STEERF_LOGICAL, \
@@ -815,7 +791,7 @@ class OperationTest(TwinCase):
 
 class WatcherTest(TwinCase):
     def test_a_cycle_onto_a_guests_character_swaps_player_one_and_that_guest(self):
-        self.d.ILCT_PartyTickBefore()       # follows the leader
+        self.d.ILCT_PartyTickBefore()
         self.world.leader(5)                # Companions' cycle in the field tick
         self.steer_from_session()
         self.d.ILCT_PartyTickBefore()
@@ -914,11 +890,6 @@ class WatcherTest(TwinCase):
 
 
 class TownTakeTest(TwinCase):
-    """A Full Party town filtered to the controlled members: Balthier (3) is in the roster (default layout) but has no
-    body (empty current and HUD slot). Player 1's leader change and a guest's take-free onto him are planned against
-    the roster; the operation writes the leader (P1) or lets TW-01 keep him (a guest), runs the town rebuild and
-    steers the body it bound, in one callback. The rebuild stub here runs the builder's layout step and the real
-    TW-01 handler."""
 
     STOCK_ARM = bytes([0x83, 0xE8, 0x01, 0x0F, 0x84, 0x82, 0x01, 0x00, 0x00])
     RECORD = 0x1C8   # member record stride (block + 8 + id * 0x1C8)
@@ -997,7 +968,6 @@ class TownTakeTest(TwinCase):
         self.assertEqual(self.stats().watcher_changes, 0, 'our own write is not an external change')
 
     def ui_beat(self, n=1):
-        """A co-op beat, then the game's UI tick as it runs: the watcher, the drain, the watcher's second look."""
         for _ in range(n):
             self.beat(drain=False)
             self.d.ILCT_PartyTickBefore()
@@ -1100,11 +1070,6 @@ class TownTakeTest(TwinCase):
 @unittest.skipUnless(NATIVE and GAME and pe.unicorn is not None and pe.capstone is not None,
                      'requires the pinned MSYS2 g++, IVALICE_LEGACY_GAME, unicorn and capstone')
 class Ut01AfterHandlerEmulationTest(TwinCase):
-    """The game's own caller 0x28E46A..0x28E485 (load the UI manager, test its tick bit, `mov rcx,rbx`, the UT-01
-    call to 0x290CF0) on the hooked twin, with the session and party world of TwinCase mapped into the emulator.
-    With PARTY live and LIVE the UT-01 handler returns CALL_AROUND: the callee is entered once, from inside our stub,
-    with rcx = rbx; the after-handler runs once after it; the machine state at 0x28E485 is the stock run's. With PARTY
-    clear or in DRY it is the old tail jump (the callee returns straight to 0x28E485) and no after-handler."""
 
     START, END = 0x28E46A, 0x28E485
     CALLEE, EARLY_RET = 0x290CF0, 0x290DE3      # the UI manager tick, up to its early-return `ret` (inclusive)
@@ -1116,7 +1081,6 @@ class Ut01AfterHandlerEmulationTest(TwinCase):
         return TWIN_BASE + va - 0x120000
 
     def map_world(self, uc):
-        """The synthetic image's committed globals and heap, at the same addresses as in this process."""
         pages = set(self.img.committed)
         top = (self.img.top + pe.PAGE - 1) & ~(pe.PAGE - 1)
         pages.update(range(self.img.heap, top, pe.PAGE))
@@ -1181,11 +1145,6 @@ class Ut01AfterHandlerEmulationTest(TwinCase):
     STACK_FREE_FLAGS = 0x1 | 0x40 | 0x80 | 0x400 | 0x800  # CF ZF SF DF OF
 
     def assert_same_machine(self, a, b, label):
-        """rsp, the non-volatile GPRs and XMM6-15 equal the stock run's at 0x28E485. Flags: a stub callee returns at
-        once, so they must be equal bit for bit. The real 0x290CF0 ends with `add rsp,0x30`; under CALL_AROUND it runs
-        deeper on the stack, so PF/AF of that add differ by construction (status flags are volatile across a call
-        and 0x28E485 reads none). There the flags at 0x28E485 must be exactly what the callee returned, and every
-        stack-independent bit equal to the stock run's."""
         self.assertEqual(b['exit'], self.tw(self.END), f'{label}: continues at 0x28E485')
         self.assertEqual(a['exit'], b['exit'])
         for name in self.NONVOLATILE:

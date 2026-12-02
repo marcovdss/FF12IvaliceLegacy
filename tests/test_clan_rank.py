@@ -1,4 +1,3 @@
-"""Clan rank reader: the game's rank rule on synthetic memory, and the diagnostic log line."""
 from pathlib import Path
 import unittest
 

@@ -1,15 +1,6 @@
--- Ivalice Legacy co-op: the Lua side of the native bridge (ABI v1).
---
--- ivalice-legacy-coop.dll exports one function, ILC_Bridge(op, in, inLen, out, outCap) -> int32. This module finds it
--- with GetModuleHandleW + GetProcAddress (their addresses come from the game exe's import table), checks the module
--- with HELLO (ABI version and schema hash), and wraps each op. Every record is encoded and decoded by codec.lua from
--- the generated schema. When the module is absent or does not match, the status says why and no other call is made.
---
--- Rules this module keeps:
---   * calls go through the synchronous memory.execute only (the async variant starts a thread per call);
---   * the module is looked up from onInitDone and retried with backoff (it loads after the Lua scripts start);
---   * names go through one allocData buffer; the in/out buffers are allocated once and reused;
---   * call only from script-thread contexts (timers, async events, Mod Menu callbacks), never from sync events or hooks.
+-- Lua side of the native co-op bridge (ABI v1): finds ILC_Bridge in ivalice-legacy-coop.dll, checks HELLO, wraps ops.
+-- Synchronous memory.execute only (the async variant starts a thread per call); call from script-thread contexts only,
+-- never from sync events or hooks. The DLL loads after the scripts start, so discovery retries with backoff.
 local M = {}
 
 M.MODULE = 'ivalice-legacy-coop.dll'
@@ -237,7 +228,6 @@ function M.create(opts)
     step()
   end
 
-  -- Forget a permanent failure (tests and a manual retry).
   function B.reset()
     stopped, failures, fn, B.attempts, B.hello, transient = false, 0, 0, 0, nil, 0
     set('starting', 'waiting for the game to finish loading')
@@ -332,7 +322,6 @@ function M.create(opts)
     return {status = status, events = events}
   end
 
-  -- Test hook: the raw call, for ops this module does not wrap (the page never uses it).
   B._raw = rawCall
   return B
 end

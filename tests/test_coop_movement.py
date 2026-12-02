@@ -1,21 +1,3 @@
-"""Host tests for guest movement (native/coop/src/movement). No game run, nothing deployed; the exe is only read
-(IVALICE_LEGACY_GAME, a copy) for the image-twin and emulator classes.
-
-* steering maths, restated as our own tables: the stick response plateaus (nothing up to 0.40, a short ramp, a flat
-  walk at one third of the step from 0.55, the full step from 0.92), camera-relative headings, walk and armed steps,
-  turn rate and its clamps, the camera basis from the view matrix and its jump filter;
-* the planner on plain structs: who gets a steering entry, headings seeded from the actor when control starts,
-  walk/run toggling on presses only, execution motions, menus (entry kept, command zero), flee, seat cap;
-* the co-op-thread step on synthetic game memory (session record published directly, inputs injected): facts read
-  through the fault-safe reader, the record and flee request published, follow effects turned into jobs;
-* the follow operation on synthetic actors: applied, already following, and every refusal leaves memory unchanged;
-* the handlers natively on saved machine states (the image twin installed, LIVE): fail-open in every refused
-  condition, and the armed behaviour per site;
-* unicorn on the hooked twin: per site, the hooked path equals the original bytes whenever movement must not act
-  (record missing, other epoch, other actor, MOVEMENT bit clear, DRY) and does exactly the armed change otherwise;
-  MV-04 and MV-07 stay stock with movement armed; and the game's own locomotion function 0x2E4380, run whole from
-  the hooked entry, turns the guest's heading and command into its output vector (approach gate run to its return).
-"""
 from __future__ import annotations
 
 import ctypes
@@ -147,7 +129,6 @@ NORTH = Basis(0.0, 1.0, 1.0, 0.0)  # forward +Z, right +X
 
 
 def steering_record(epoch=5, gates=None, seats=None, world_epoch=3, generation=9) -> Record:
-    """A session record: seats = {s: dict(flags=, actor=, phys=, member=, handle=, gen=)}."""
     rec = Record()
     rec.head.epoch = epoch
     rec.head.flags = (GATE['WORLD'] | GATE['LOGICAL'] | GATE['MOVEMENT'] | GATE['GUESTS_MOVE']) if gates is None \
@@ -188,7 +169,6 @@ def stick(forward=0.0, right=0.0, present=1, walk_toggle=0, flee=0, hold=0) -> S
 
 
 def view_for_heading(heading: float) -> list[float]:
-    """A view matrix whose camera-forward world heading is `heading` (rotation about Y, translation arbitrary)."""
     yaw = math.pi - heading  # the module reads heading = PI - atan2(m[8], m[10])
     s, c = math.sin(yaw), math.cos(yaw)
     return [c, 0.0, -s, 0.0,
@@ -213,7 +193,6 @@ class LayoutTest(unittest.TestCase):
 
 @native_test
 class StickResponseTest(unittest.TestCase):
-    """The leader's measured response curve (restated as our own rows)."""
 
     @classmethod
     def setUpClass(cls):
@@ -340,7 +319,7 @@ class TurnTest(unittest.TestCase):
         self.assertAlmostEqual(self.turn(0.0, 0.1), 0.1, msg='a small turn completes')
 
     def test_takes_the_shorter_way_round_and_wraps(self):
-        got = self.turn(3.0, -3.0)  # 0.283 rad the short way, across PI: one frame's cap, then wrapped
+        got = self.turn(3.0, -3.0)
         self.assertAlmostEqual(got, self.d.ILCT_MoveWrap(3.0 + math.radians(13.63)), places=9)
         self.assertGreater(abs(got), 3.0)
         for v in (-math.pi, 3.1, -3.1):
@@ -465,7 +444,6 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(out.record.slot[1].flags, 0)
 
     def test_fourth_seat_steers(self):
-        """Four seats (0.1.53): P4 steers through steering slot 2 and its flee reaches the flee word."""
         rec = steering_record(seats={3: steering_seat(ACTOR3, PHYS3)})
         out = self.plan(rec, actor={3: facts(ROOT3)}, inputs={3: stick(1.0, flee=1)})
         self.assertEqual((out.record.active, out.flee_seats), (0b100, 1 << 3))
@@ -785,7 +763,6 @@ EPOCH = 7
 
 
 class MoveWorld:
-    """The twin installed, LIVE, armed, MOVEMENT applied, movement attached (handlers + OP_FOLLOW), queue sealed."""
 
     def __init__(self):
         self.w = gt.world()
@@ -813,8 +790,6 @@ class MoveWorld:
         d.ILCT_GtqSetGeneration(gt.GEN)
 
     def soft_reset(self):
-        """Back to LIVE, armed, every bit applied, a fresh heartbeat; no reinstall (MinHook's buffers stay where an
-        emulator copied them)."""
         d = self.d
         d.ILCT_MoveReset()
         d.ILCT_PatchSetArmed(1)
@@ -861,7 +836,6 @@ def bits_f32(b):
 
 @unittest.skipUnless(NATIVE and GAME, 'requires the pinned MSYS2 g++ and IVALICE_LEGACY_GAME (a copy of the exe)')
 class HandlerNativeTest(unittest.TestCase):
-    """Each handler on a saved machine state, with synthetic objects in this process."""
 
     def setUp(self):
         self.m = move_world()
@@ -1098,8 +1072,6 @@ def lay_out(uc, rows):
 
 
 class MoveEmulator(gt.TickEmulator):
-    """The UT-01 emulator plus doubles for the fault-safe probe's two imports, and `answers`: address -> function
-    of uc, run before the base hook stops at a callee (unicorn runs no later hook once emu_stop was called)."""
 
     def __init__(self, twin):
         self.answers = {}
@@ -1169,7 +1141,6 @@ class MovementEmulationTest(unittest.TestCase):
             g['RDI'] = ACTOR_E
 
     def pair(self, sid, state, setup=None):
-        """Original bytes, then the hooked site, from the same state. Returns (a, b, counters delta, baseline)."""
         emu, uc, twin = self.emu, self.emu.uc, self.m.twin
         row = twin.index[sid]
         r = twin.rows[row]
@@ -1344,7 +1315,6 @@ class MovementEmulationTest(unittest.TestCase):
 @unittest.skipUnless(NATIVE and GAME and pe.unicorn is not None and pe.capstone is not None,
                      'requires the pinned MSYS2 g++, IVALICE_LEGACY_GAME, unicorn and capstone')
 class GameFunctionOracleTest(unittest.TestCase):
-    """The game's own code, run whole from the hooked site with synthetic objects."""
 
     SINF, COSF, SQRT, PITCH_GATE, PITCH_GATE2, ANIM = 0x861F0E, 0x861F08, 0x3A1D30, 0x267260, 0x264460, 0x424080
 
@@ -1385,7 +1355,6 @@ class GameFunctionOracleTest(unittest.TestCase):
     RETURN_MARK = TWIN_BASE + 0x1000  # in the image, outside both functions: the run ends at the function's ret
 
     def run_function(self, start, end, state, setup):
-        """Runs the hooked game function from its entry to its own ret (callees answered by the hooks above)."""
         emu, uc = self.emu, self.emu.uc
         emu.refresh()
         emu.tick_clock(gt.NOW + 5)
@@ -1425,8 +1394,6 @@ class GameFunctionOracleTest(unittest.TestCase):
                     self.assertEqual(w, 1.0)
 
     def test_control_stock_function_uses_its_own_fields(self):
-        """Control: with the record withdrawn the same function reads the physics object as the game left it,
-        and with a zero root-motion vector selected it moves nothing; the instrument sees the difference."""
         start, end = self.rebase(0x2E4380), self.rebase(0x2E45D9)
         self.m.soft_reset()
         self.m.d.ILCT_MoveWithdraw()
@@ -1442,8 +1409,6 @@ class GameFunctionOracleTest(unittest.TestCase):
         self.leader_handle = leader_handle
 
     def test_approach_gate_returns_no_approach_for_a_controlled_actor(self):
-        """0x325D90 run to its return: a controlled follower answers 0 with the caller's rbx intact; the same
-        follower uncontrolled answers 1 (it is not the leader); the leader is unaffected either way."""
         X = pe.X
         start, end = self.rebase(0x325D90), self.rebase(0x325E5B)
         leader_call = self.rebase(0x3590D0)

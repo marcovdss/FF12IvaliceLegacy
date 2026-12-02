@@ -1,5 +1,4 @@
-// Native routing layer. Caller-owned state; no process APIs or live hook installer.
-// Pointer arguments are trusted mapped engine/owned ranges supplied by a supervisor.
+// Caller-owned state; no process APIs or live hook installer. Pointer arguments are trusted ranges from a supervisor.
 #include "core.cpp"
 
 struct HookFrame { uint64_t r[16],flags; uint8_t xmm[16][16]; uint64_t next,reject; };
@@ -25,15 +24,14 @@ struct Adapter {
     uint64_t emptyPointer;
     Board refundBoards[6];
     uint64_t refundPointers[6];
-    uint8_t names[66][24]; // native-encoded hybrid names, NUL-terminated (0.3.0: all 66 pairs)
+    uint8_t names[66][24]; // native-encoded, NUL-terminated, all 66 pairs
     uint32_t calls[SiteCount],routed[SiteCount],rejected[SiteCount];
 };
 using NativeGuard=uint32_t(*)(uint32_t,uint32_t,uint32_t);
 using NativeDecode=uint64_t(*)(uint32_t);
 constexpr uint32_t ADAPTER_MAGIC=0x48425831;
 static bool currentCost(Adapter*a,uint32_t id,uint32_t&cost){
-    // Same live table/header and decoder used by the pinned native guard.
-    // A stale or modified UI price must never authorize a cheaper purchase.
+    // Same live table, header and decoder as the native guard: a stale UI price must never authorize a cheaper purchase.
     uint64_t headerSlot=a->nativeGuard+(0x2EBF038ull-0x323600ull);
     uint64_t header=*reinterpret_cast<const uint64_t*>(headerSlot);
     if(!header||id>360||*reinterpret_cast<const uint16_t*>(header+8)!=24)return false;
@@ -154,7 +152,7 @@ static bool hybrid(const Adapter*a,uint32_t pair){
     return pair<66&&a->core.layouts[pair].generation&&a->names[pair][0];
 }
 API uint32_t HBX_name(Adapter*a,uint32_t j1,uint32_t j2,const uint8_t*name){
-    // One hybrid name per unordered pair; must be NUL-terminated within 24 bytes.
+    // One name per unordered pair, NUL-terminated within 24 bytes.
     uint32_t pair=pairkey(j1,j2);
     if(!a||a->magic!=ADAPTER_MAGIC||pair>=66||!name||!name[0])return 0;
     uint32_t n=0;while(n<24&&name[n])++n;
@@ -169,7 +167,7 @@ API uint32_t HBX_config(Adapter*a,const AdapterRequest*config,uint64_t nativeBoa
     a->enabled=0;
     for(uint32_t i=0;i<6;i++)a->caches[i].generation=0;
     for(uint32_t i=0;i<8;i++)a->views[i].fresh=0;
-    // Count is a trusted supervisor bound, not an inferred native engine limit.
+    // A supervisor bound, not an engine limit.
     if(!r||!r->objectCount||r->objectCount>9||!nativeBoards||!HB_config(&a->core,r))return 0;
     uint64_t keepSlot=config->keepRootSlot;
     if(!keepSlot||*reinterpret_cast<const uint64_t*>(keepSlot)!=r->keepRoot)return 0;
@@ -189,15 +187,14 @@ API uint32_t HBX_route(Adapter*a,uint32_t site,HookFrame*f){
         uint64_t view=f->r[CX];f->r[CX]=*reinterpret_cast<const uint64_t*>(view+0x128);
         if(a&&a->magic==ADAPTER_MAGIC){
             for(uint32_t i=0;i<8;i++)if(a->views[i].view==view){a->views[i].fresh=0;a->views[i].tiles=0;}
-            // 0.2.1: closing a board view keeps the character-list caches (the list reuses them without a rebuild).
+            // Closing a board view keeps the character-list caches.
             ++a->calls[site];++a->routed[site];
         }
         return 1;
     }
     uint64_t continuation=f->next;
     if(site==PairLabel){
-        // Shared "Job/Job" formatter (party menu, board header, job screen): R13D/R15D hold the two native jobs.
-        // A supported pair prints its hybrid name alone (R15D=-1 selects the native single-name branch).
+        // Shared "Job/Job" formatter: R13D/R15D hold the two native jobs; a hybrid pair prints its name alone (R15D = -1).
         f->next=f->reject; // exact native CALL fallback
         if(!a||a->magic!=ADAPTER_MAGIC||!a->enabled)return 0;
         ++a->calls[site];
@@ -246,13 +243,12 @@ API uint32_t HBX_route(Adapter*a,uint32_t site,HookFrame*f){
         }
         if(site==EndRefresh&&b&&b->fresh==2){
             b->fresh=0;
-            // Only release the private-view guard after a completed native
-            // refresh of a stable unsupported context, never on a root failure.
+            // Release the private-view guard only after a completed native refresh of a stable unsupported context.
             if(rootCurrent(a)&&!viewContext(a,view,ctx))b->view=0;
             ++a->rejected[site];return 0;
         }
         if(site==Purchase&&!b){
-            // This view has not materialized hybrid tiles; preserve native behavior.
+            // No hybrid tiles here: native behaviour.
             f->r[CX]=dword(view,0x160);++a->rejected[site];return 0;
         }
         bool valid=b&&viewContext(a,view,ctx)&&b->menu==ctx.menu&&b->keep==ctx.keep&&b->pair==ctx.pair&&
@@ -263,8 +259,7 @@ API uint32_t HBX_route(Adapter*a,uint32_t site,HookFrame*f){
             if(b)b->fresh=valid?1:0;
             ++(valid?a->routed[site]:a->rejected[site]);return valid?1:0;
         }
-        // Earliest accepted confirmation boundary, before any event writes.
-        // Reject follows the verified native cancel branch using original RCX/RSP.
+        // Earliest confirmation boundary, before any event writes. Reject follows the native cancel branch with original RCX/RSP.
         uint32_t x=byte(view,0x550),y=byte(view,0x551);
         uint64_t tile=*reinterpret_cast<const uint64_t*>(view+0xc8);
         if(valid&&b->fresh==1&&f->r[DI]==view&&x<24&&y<24&&tile==b->tiles+(y*25+x)*0x38){
@@ -295,24 +290,21 @@ API uint32_t HBX_route(Adapter*a,uint32_t site,HookFrame*f){
         if(!match->board&&rootCurrent(a)&&!menuContext(a,match->menu,ctx)){
             ++a->rejected[site];return 0; // Fresh native cache for an unsupported pair.
         }
-        // 0.2.1: the native character list reuses its caches after a board view closes, without a rebuild. The same
-        // actor, pair and layout generation still describe this cache's geometry, so draw it; ownership or LP changed
-        // since the cache was built is what the native list also shows for ordinary boards. A reconfiguration
-        // (new generation) still suppresses until the native party rebuild.
+        // The native list reuses its caches after a board view closes: same actor, pair and layout generation still describe
+        // this cache, so draw it. A new generation suppresses until the native party rebuild.
         if(match->board&&menuContext(a,match->menu,ctx)&&ctx.actor==match->actor&&ctx.pair==match->pair&&
            a->core.layouts[ctx.pair].generation==match->generation){
             board=match->board;slot=reinterpret_cast<uint64_t>(&a->core.layouts[ctx.pair].pointer);ok=true;
         }else{
-            // Zero dimensions suppress stale cache drawing, following native cleanup.
+            // Zero dimensions suppress stale cache drawing, as native cleanup does.
             f->r[AX]=reinterpret_cast<uint64_t>(&a->emptyPointer);f->r[CX]=a->emptyPointer;
             ++a->rejected[site];return 2;
         }
     }else if(site==Party){
         uint32_t ordinal=uint32_t(f->r[R12]);
         if(ordinal>=6){++a->rejected[site];return 0;}
-        // Classify native as well as private caches. Otherwise the preview hook
-        // would suppress every other job's normal board. Preserve known private
-        // classifications across invalidation so stale caches cannot fall back.
+        // Classify native caches too, or the preview hook would suppress every other job's board; private classifications
+        // survive invalidation so stale caches cannot fall back.
         CacheBinding&cache=a->caches[ordinal];
         cache.slot=f->r[BP];cache.menu=f->r[R13];cache.ordinal=ordinal;
         cache.board=0;cache.generation=0;

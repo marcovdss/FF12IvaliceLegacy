@@ -1,4 +1,3 @@
-"""Synthetic rules exercise isolation, not proposed combat balance."""
 import copy
 import unittest
 

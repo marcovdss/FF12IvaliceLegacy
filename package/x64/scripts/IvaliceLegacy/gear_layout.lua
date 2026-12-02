@@ -1,14 +1,5 @@
--- Ivalice Legacy: shorter equipment descriptions.
---
--- Dynamic Description (DD) draws every status group (Hit, Equip, Immune) and element group (Weak, Immune, Half,
--- Absorb, Amplify) as "multi" blocks, which always start a line of their own and leave status and elements on
--- separate lines, often under a half-empty stats line. With the Proficiency line under them the text reached the
--- bottom of the screen. Legacy's equipment templates (icons 0-36) drop those rows and list one DD custom attribute,
--- legacyExtras, after the stats. This module fills it: DD's own renderer draws the stats and the groups exactly as
--- before, and the groups are packed by width - on the last stats line when they fit, then on as few lines as
--- possible. Values come from DD's own parser reading the live equipment table; the text goes in through DD's public
--- API (dd_api.lua). DD clears customAttributes.json each time it loads, so this runs after every script has loaded
--- (onInitDone) and asks DD to re-render once. Nothing in game memory is written.
+-- Shorter equipment descriptions: fills Dynamic Description's legacyExtras attribute with the status and element
+-- groups packed by width. DD clears customAttributes.json on each load, so this runs at onInitDone and re-renders once.
 
 local M = {}
 

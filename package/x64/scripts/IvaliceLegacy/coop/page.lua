@@ -1,43 +1,19 @@
--- Ivalice Legacy co-op: the Mod Config page (Mod Config > Ivalice Legacy > Co-op).
---
--- The tree (0.1.53), the player-facing part first:
---   Status . Co-op . Players > (Player 2..4 > controller, character, joined; keyboard and mouse) . Play (five rules) .
---   HUD > (status, preset, Elements >, Battle log >, player colours) . Controls > (on/off key, one page per player) .
---   Advanced > (keep running, start with the game, developer options > ...).
---
--- Rules the page keeps. Mod Menu callbacks run on the script thread; an older menu version is reported to have crashed
--- when a callback edited its own row, and we do not know which loader version fixed that, so as a defensive rule:
---   * a callback only validates, asks native, pushes and saves (through flows.lua and store.lua); it never calls
---     setValue/setActive/setStatus/setVisible, and neither do the modules it calls;
---   * a 100 ms timer polls the bridge, feeds native events to the flows, and redraws every row from the store and the
---     flows, touching a row only when its value changed;
---   * setActive goes only to rows the Mod Menu owns as value rows (toggles and carousels); it refuses it on status and
---     button rows. Status rows answer a press politely when the module is not running (flows.lua);
---   * a refused change keeps the stored value and explains why in a dialog; the timer then redraws the old value;
---   * the page registers even when the native module is missing, blocked or unsupported: then the settings pages are
---     hidden and the Status row explains why (statusview.lua).
+-- Co-op Mod Config page. Older Mod Menu versions crashed when a callback edited its own row, so callbacks never call
+-- setValue/setActive/setStatus/setVisible: a 100 ms timer polls the bridge and redraws changed rows.
 local M = {}
 
 M.MOD_ID = 'IvaliceLegacyCoop'
 M.TICK_MS = 100      -- the page timer's step (ms): the bridge is polled every step
--- The Mod Menu API has no open/closed signal, so the redraw cannot follow the menu. It runs at once after a press or a
--- change, while a controller step runs, and whenever the module's state, the player count or the settings file's note
--- changed; otherwise only every REFRESH_EVERY steps (1 s), which also keeps the rows right a moment after the page opens.
+-- The Mod Menu has no open/closed signal: redraw after a press, a controller step or a state change, else every
+-- REFRESH_EVERY steps (1 s).
 M.REFRESH_EVERY = 10
--- rows and pages hidden while the module is missing, blocked, unsupported or has faulted (Advanced stays: it holds
--- the "start with the game" switch that can bring the module back)
+-- hidden while the module is missing, blocked, unsupported or faulted; Advanced stays for the "start with the game" switch
 M.RESIDUE_TEXT = 'Old Ivalice Together menu files found; they do nothing. Remove them in Vortex.'
 M.INTERACTIONS_TEXT = 'Guests cannot use doors, chests, NPCs or loot this session (the hooks did not attach). ' ..
                       "Everything else works. The loader's hook.log has the details."
 M.SETTINGS_ROWS = {'coop', 'players', 'play', 'hud', 'controls', 'keepRunning'}
 
--- The Battle HUD preset carousel. Off turns the HUD off (the elements keep their state); the others switch it on and set
--- every element bit. Custom is only ever shown, never applied. The 13 element bits are the store's HUD_ELEMENTS.
---   Light     the shrunk native party list with seat edge and number, low HP glow, guest cursors and the area ring while
---             aiming; nothing else is drawn, so the game's own target window and combat log stay
---   Standard  Light plus damage ghost, action line, target lines and seat diamonds in seat colours, Target Info, battle log
---   Full      Standard plus status timers (every element: the shipped default)
--- Target circles stay hidden (circlesOff) in all three: rings show only while an area magick or technick is aimed.
+-- Off clears the HUD switch, the others set every element bit; Custom is shown, never applied.
 M.HUD_PRESET_LABELS = {'Off', 'Light', 'Standard', 'Full', 'Custom'}
 M.HUD_PRESETS = {
   Light = {'partyShrink', 'seatEdge', 'lowHpGlow', 'guestCursors', 'aoeRing', 'circlesOff'},
@@ -47,19 +23,17 @@ M.HUD_PRESETS = {
           'seatLines', 'seatDiamonds', 'targetInfo', 'battleLog', 'partyTimers'},
 }
 M.HUD_PRESET_HELP = "Off: the game's own battle HUD (the co-op battle menus stay: guests need them to act). " ..
-                    'Light: the smaller party list with seat colours, nothing drawn over the world. ' ..
+                    'Light: the smaller party list with seat colours; over the world only the target circle and area ring. ' ..
                     'Standard: Light plus damage ghost, action line, target lines, seat diamonds, Target Info and the battle log. ' ..
                     'Full: Standard plus status timers. Custom: you changed an element under Elements. ' ..
-                    'The game\'s target circles stay hidden in every preset; a ring shows while you aim an area spell.'
+                    "Every preset marks the foe a player highlights with the game's own target circle; " ..
+                    'a ring shows while you aim an area spell.'
 
--- The HUD theme (Phase 8): the look of the co-op HUD and windows. The three built-ins, then the player themes native
--- found valid under scripts/config/IvaliceLegacy/themes/<id>/ (GET_THEMES). The list changes while the game runs, and
--- a Mod Menu carousel's options are fixed when the page is built, so the row is a status button: it shows the chosen
--- theme's name and a press moves to the next theme (wrapping). The store keeps the id ('' = the default, Bold Modern).
+-- Carousel options are fixed at build time and the theme list changes at run time, so the theme row is a cycling status
+-- button. '' = the default, Bold Modern.
 M.BUILTIN_THEMES = {{id = 'legacy-bold', name = 'Bold Modern'}, {id = 'legacy-humanist', name = 'Refined Vanilla'},
                     {id = 'legacy-crisp', name = 'Crisp Vanilla'}}
--- Status icons: the icons on the party list and Target Info. A set that cannot be used draws the
--- next one down: Improved vanilla, then Vanilla, then the letter tokens (native decides at run time; hook.log says why).
+-- A status icon set that cannot be used falls back: Improved vanilla, Vanilla, letter tokens (native decides).
 M.STATUS_ICONS = {'OURS', 'VANILLA', 'IMPROVED'}
 M.STATUS_ICON_LABELS = {'Our icons', 'Vanilla', 'Improved vanilla'}
 M.STATUS_ICONS_HELP = 'The status icons on the party list and Target Info. Our icons: the HUD theme\'s own icons, ' ..
@@ -80,6 +54,9 @@ M.HUD_ELEMENT_ROWS = {
    help = "Each guest's hand on the party list while they pick an ally to target."},
   {key = 'seatLines', label = 'Target lines',
    help = "Each player's target line takes the seat colour; gambit allies stay silver, foes keep the game's colours."},
+  {key = 'circlesOff', label = 'Target circle',
+   help = "The game's own target circle under the foe a player highlights on the target page. While no one " ..
+          "highlights a foe, it stays on the last confirmed target. Off: Legacy shows no circle."},
   {key = 'seatDiamonds', label = 'Seat diamonds',
    help = "A numbered diamond over each player's character at the start of a fight, on a swap or drop-in, and on Identify. " ..
           'Identify (see Controls) does nothing while this is Off.'},
@@ -89,9 +66,33 @@ M.HUD_ELEMENT_ROWS = {
    help = "The expanded Target Info in the top-left corner. Off: the game's own target window."},
 }
 M.ELEMENTS_HELP = 'Applies while the Battle HUD preset is not Off.'
+M.MAIN_MENUS = {'DIORAMA', 'VANILLA'}
+M.MAIN_MENU_LABELS = {'Diorama', 'Vanilla'}
+M.MAIN_MENU_HELP = "The main menu's look. Diorama: the commands and your party drawn over the paused scene, " ..
+                   "with each player's seat colour. Vanilla: the game's own main menu. Applies at once."
+M.MENU_BACKDROPS = {'BLACK', 'PATTERN', 'SCENE'}
+M.MENU_BACKDROP_LABELS = {'Black', 'Test card', 'Area scene'}
+M.MENU_BACKDROP_HELP = "What the Diorama main menu shows behind your party. Black: a plain black stage. Test card: " ..
+                       "a test pattern from the backdrop renderer, to check it in game. Area scene: a 3D view of " ..
+                       "the region you are in, drawn only for the menu from your own game files; where it cannot " ..
+                       "be made the stage stays black. " ..
+                       "Applies the next time you open the main menu."
+M.MENU_AAS = {'OFF', 'GAME'}
+M.MENU_AA_LABELS = {'Off', 'Game'}
+M.MENU_AA_HELP = "Game: smooths the 3D characters and backdrop of the Diorama main menu like the game's own " ..
+                 "anti-aliasing setting, with the area's colour grading. Off: no smoothing. Applies at once."
+M.MENU_FOCI = {'SHARP', 'SOFT'}
+M.MENU_FOCUS_LABELS = {'Sharp', 'Soft'}
+M.MENU_FOCUS_HELP = "How much the area scene behind your party is blurred. The scene is always toned down and " ..
+                    "softened a little so your party stands out, and Sharp keeps it that way. Soft blurs the scene " ..
+                    "more, like a camera focused on your party, and your party stays sharp. Only for Area scene. " ..
+                    "Applies when you return to the main menu."
+M.VANILLA_HUDS = {'FORCED_OFF', 'AUTO'}
+M.VANILLA_HUD_LABELS = {'Always off', 'Auto'}
+M.VANILLA_HUD_HELP = "The game's own party list, battle log and target window while ours are on. Always off: they " ..
+                     "stay hidden. Auto: they come back whenever the co-op HUD is not sure it can draw. Applies at once."
 
--- Insurgent's Vision owns the minimap and overhead toggles; its settings file is only read, to name the reason when
--- its "No Combat Log" removes the call the co-op HUD is drawn from.
+-- Vision's settings file is only read, to explain why "No Combat Log" removes the call the co-op HUD draws from.
 M.VISION_PATH = 'scripts/config/TheInsurgentsVisionConfig.json'
 M.VISION_EVERY = 50   -- timer ticks between reads of Vision's file (5 s)
 M.LOG_FILTERS = {'ALL', 'PARTY', 'FOES', 'STATUSES', 'MINE'}
@@ -100,11 +101,8 @@ M.TEST_DRAW_HELP = "Draws the co-op overlay's test card: a labelled card and a l
                    "marks along the screen edges and the frame time, to check the overlay is visible. It hides " ..
                    "with the game's HUD. Leave Off for play."
 
--- The Safety page. Two other mods' options break co-op, and "Restore Legacy settings" puts back what Legacy relies on.
---   * Insurgent's Vision "No Combat Log" removes the call the co-op HUD and battle menus are drawn from;
---   * Insurgent's Manifesto "No Auto Pause" patches the part of the game co-op reads controllers from.
--- Everything here is text in a row and never a window: no modal pause, in a fight or out of one. The restore asks for a
--- second press within SAFETY_CONFIRM_MS instead of opening a question.
+-- Safety page: Vision "No Combat Log" removes the HUD draw call; Manifesto "No Auto Pause" patches the controller read.
+-- The restore needs a second press within SAFETY_CONFIRM_MS instead of a modal question.
 M.MANIFESTO_PATH = 'scripts/config/TheInsurgentsManifestoConfig.lua'
 M.SAFETY_CONFIRM_MS = 6000
 M.VISION_WARNING = "Insurgent's Vision has No Combat Log turned on. It removes the call the co-op HUD and the co-op " ..
@@ -113,8 +111,8 @@ M.VISION_WARNING = "Insurgent's Vision has No Combat Log turned on. It removes t
 M.MANIFESTO_WARNING = "Insurgent's Manifesto has No Auto Pause turned on. It changes the same part of the game that co-op " ..
                       'reads controllers from, so co-op input cannot work. Turn it off in its settings file, or use ' ..
                       'Restore Legacy settings and restart the game.'
--- The settings Legacy relies on, per file. kind: 'lua' (key = true/false or a number) or 'json' (key.state).
--- Only these keys are written, never anything else in the file; a file that does not look as expected is left alone.
+-- Settings Legacy relies on, per file. kind: 'lua' (key = true/false or a number) or 'json' (key.state). Only these
+-- keys are written; a file that does not look as expected is left alone.
 M.REQUIRED_FILES = {
   {name = 'Vision', path = M.VISION_PATH, kind = 'json', keys = {{'noCombatLog', false}}},
   {name = 'Manifesto', path = M.MANIFESTO_PATH, kind = 'lua', keys = {{'noAutoPause', false}}},
@@ -131,9 +129,6 @@ M.RESTORE_HELP = 'Puts back what Legacy relies on: no developer override for co-
                  "The other mods' files apply when you restart the game."
 M.WARN_HELP = "A setting from another mod breaks co-op. Open the Safety page to see which one, and to restore Legacy's settings."
 
--- Lua settings files: `key = true|false|<integer>` outside comments. The comment rules are the simple ones these small
--- files use: a line starting with "--", and a block from a line with "--[[" to the next line with "]]" (a line that opens
--- a block is skipped whole).
 local function luaLines(text, each)
   local inBlock = false
   return (text:gsub('([^\n]*)(\n?)', function(line, nl)
@@ -156,7 +151,6 @@ end
 
 local function luaValueText(v) return type(v) == 'boolean' and tostring(v) or tostring(math.tointeger(v) or v) end
 
--- The value of a key in a Lua settings file: true, false, an integer, or nil when it is not there.
 function M.lua_get(text, key)
   local found
   luaLines(text, function(line)
@@ -168,8 +162,7 @@ function M.lua_get(text, key)
   return found
 end
 
--- Sets `key = value` where the old value has the same kind (boolean for boolean, integer for number). Returns the new
--- text, the number of places that matched and the number it changed.
+-- Sets `key = value` where the old value has the same kind. Returns the new text, the matches and the changes.
 function M.lua_set(text, key, value)
   local matched, changed = 0, 0
   local want = luaValueText(value)
@@ -256,7 +249,7 @@ function M.create(deps)
 
   local function notify(text) D.notify(text) end
 
-  -- A press runs under pcall: a failure in a flow must never reach the Mod Menu.
+  -- A flow failure must never reach the Mod Menu.
   local function guard(fn)
     return function()
       P.dirty = true
@@ -272,9 +265,8 @@ function M.create(deps)
     return F.pad_name and F.pad_name(name) or title(name)
   end
 
-  ---- row registry ----------------------------------------------------------------------------------------------------
-  -- add(list, row, get, set, apply): get(state) -> menu value; set(state, value) edits the proposed state; apply(value)
-  -- (instead of set) runs a flow that returns true, or false and a reason.
+  -- add(list, row, get, set, apply): get(state) -> menu value; set edits the proposed state; apply(value) runs a flow
+  -- returning true, or false and a reason.
   local function add(list, row, get, set, apply)
     list[#list + 1] = row
     P.rows[row.id] = {row = row, get = get, set = set, apply = apply}
@@ -308,7 +300,6 @@ function M.create(deps)
     return row
   end
 
-  -- "Cancel" for the one running controller step; shown only while there is one.
   local function cancelRow(list, id)
     list[#list + 1] = {id = id, label = 'Cancel the controller step', type = 'button', visible = false,
                        help = 'Stops the pairing or capture that is waiting for a button press.',
@@ -319,8 +310,7 @@ function M.create(deps)
   local function seatLabel(i) return 'Player ' .. i end
   local P1_MASK = C.schema.const.P1_ACTION_MASK
 
-  ---- the Battle HUD preset ------------------------------------------------------------------------------------------------
-  -- The preset the stored state stands for: 0 Off, 1..3 Light/Standard/Full, 4 Custom (any other set of elements).
+  -- 0 Off, 1..3 Light/Standard/Full, 4 Custom (any other set of elements).
   function P.presetIndex(st)
     local h = (st or store.state).battleHud
     if not h.enabled then return 0 end
@@ -349,8 +339,7 @@ function M.create(deps)
     end, bridge)
   end
 
-  ---- the HUD theme ---------------------------------------------------------------------------------------------------------
-  -- The theme list: native's (built-ins first, then valid player themes), or the built-ins alone without the module.
+  -- Native's theme list (built-ins first, then valid player themes), or the built-ins alone without the module.
   function P.themeList()
     if bridge.is_ready() and bridge.get_themes and (P.themesAt == nil or (P.now or 0) - P.themesAt >= M.THEMES_EVERY * M.TICK_MS) then
       P.themesAt = P.now or 0
@@ -367,12 +356,7 @@ function M.create(deps)
     return id
   end
 
-  -- The theme the HUD draws with. Native's list flags the theme it draws (ACTIVE), the one the applied settings ask
-  -- for (SELECTED) and the built-in default (DEFAULT): when native has applied our choice and draws the default
-  -- instead, it fell back (the chosen theme broke after the scan listed it, or its textures failed; hook.log says why).
-  -- A theme broken before the scan is never listed: "<id> (not found; using default)". Without the module, before
-  -- native has applied the choice, or while it draws a theme that is not the default (a switch in flight), the chosen
-  -- theme's name.
+  -- When native has applied our choice but draws DEFAULT, it fell back (hook.log says why).
   function P.themeText()
     local id = themeId()
     local flag = E.theme_flag or {}
@@ -393,7 +377,6 @@ function M.create(deps)
     return id .. ' (not found; using default)'
   end
 
-  -- The next theme after the chosen one ('' for the default keeps the settings file clean).
   function P.nextTheme()
     local list, id = P.themeList(), themeId()
     local at = 0
@@ -410,7 +393,6 @@ function M.create(deps)
     local main, players, play, hud, elements, logPage, controls, advanced, dev, subs = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
     local safety = {}
 
-    -- Status and the live co-op switch
     statusRow(main, 'status', 'Status', function() return P.statusText() end, function() P.explain() end,
               'State of co-op. Press for what it means, who plays, and what to do.')
     toggle(main, 'coop', 'Co-op', {'Off', 'On'},
@@ -419,7 +401,6 @@ function M.create(deps)
            'ordinary allies and the shared camera is released. The on/off key (F8 by default; see Controls) does the same during play.',
            function(v) return F.set_killed(v == 0) end)
 
-    -- Players: guests P2..P4 (Player 1 is the host), then the keyboard
     cancelRow(players, 'opCancelPlayers')
     for i = 1, ACTIVE do
       local rows = {}
@@ -468,7 +449,6 @@ function M.create(deps)
              'and join/leave keys still work. Refused while one of that player\'s keys is also the on/off key or ' ..
              "another player's join/leave key.")
 
-    -- Play: five rules of the party
     toggle(play, 'sharedCamera', 'Shared camera', {'Off', 'On'},
            function(st) return st.play.sharedCamera and 1 or 0 end,
            function(st, v) st.play.sharedCamera = v == 1 end,
@@ -494,7 +474,6 @@ function M.create(deps)
            "Yes: a guest can press Pause and open the Party menu. No: a guest's Pause and Party do nothing, even inside " ..
            'a screen the guest is driving (a shop, a dialog). Player 1 can always pause.')
 
-    -- HUD
     statusRow(hud, 'hudStatus', 'HUD status', function() return P.hudStatusText() end, function() P.explainHud() end,
               'Whether the co-op HUD is drawing, and if not, why. Press for what to do.')
     carousel(hud, 'hudPreset', 'Battle HUD', M.HUD_PRESET_LABELS,
@@ -505,6 +484,26 @@ function M.create(deps)
              function(st) return indexOf(M.STATUS_ICONS, st.battleHud.statusIcons or 'IMPROVED') end,
              function(st, v) st.battleHud.statusIcons = M.STATUS_ICONS[v + 1] or 'IMPROVED' end,
              M.STATUS_ICONS_HELP)
+    carousel(hud, 'mainMenu', 'Main menu', M.MAIN_MENU_LABELS,
+             function(st) return indexOf(M.MAIN_MENUS, st.battleHud.mainMenu or 'DIORAMA') end,
+             function(st, v) st.battleHud.mainMenu = M.MAIN_MENUS[v + 1] or 'DIORAMA' end,
+             M.MAIN_MENU_HELP)
+    carousel(hud, 'menuBackdrop', 'Menu backdrop', M.MENU_BACKDROP_LABELS,
+             function(st) return indexOf(M.MENU_BACKDROPS, st.battleHud.menuBackdrop or 'BLACK') end,
+             function(st, v) st.battleHud.menuBackdrop = M.MENU_BACKDROPS[v + 1] or 'BLACK' end,
+             M.MENU_BACKDROP_HELP)
+    carousel(hud, 'menuFocus', 'Menu backdrop focus', M.MENU_FOCUS_LABELS,
+             function(st) return indexOf(M.MENU_FOCI, st.battleHud.menuFocus or 'SHARP') end,
+             function(st, v) st.battleHud.menuFocus = M.MENU_FOCI[v + 1] or 'SHARP' end,
+             M.MENU_FOCUS_HELP)
+    carousel(hud, 'menuAa', 'Menu anti-aliasing', M.MENU_AA_LABELS,
+             function(st) return indexOf(M.MENU_AAS, st.battleHud.menuAa or 'GAME') end,
+             function(st, v) st.battleHud.menuAa = M.MENU_AAS[v + 1] or 'GAME' end,
+             M.MENU_AA_HELP)
+    carousel(hud, 'vanillaHud', 'Vanilla HUD', M.VANILLA_HUD_LABELS,
+             function(st) return indexOf(M.VANILLA_HUDS, st.battleHud.vanillaHud or 'FORCED_OFF') end,
+             function(st, v) st.battleHud.vanillaHud = M.VANILLA_HUDS[v + 1] or 'FORCED_OFF' end,
+             M.VANILLA_HUD_HELP)
     for _, r in ipairs(M.HUD_ELEMENT_ROWS) do
       toggle(elements, 'hud_' .. r.key, r.label, {'Off', 'On'},
              function(st) return st.battleHud.elements[r.key] and 1 or 0 end,
@@ -536,7 +535,7 @@ function M.create(deps)
     carousel(logPage, 'hudLogFade', 'Fade time', numbers(fLo, fHi, ' s'),
              function(st) return clampIndex(st.battleHud.log.fadeSeconds, fLo, fHi) end,
              function(st, v) st.battleHud.log.fadeSeconds = fLo + v end,
-             'Seconds an ordinary log line stays before it fades out. Important lines stay twice as long.')
+             'Seconds the log stays on screen after its last change, before it fades out.')
     carousel(logPage, 'hudLogExpand', 'Expand button', P.expandLabels(),
              function(st) return P.expandIndex(st.battleHud.log.expandButton) end,
              function(st, v) st.battleHud.log.expandButton = P.expandOptions()[v + 1] or 'NONE' end,
@@ -560,7 +559,6 @@ function M.create(deps)
              'seat (sapphire, emerald, bronze and amethyst by default) whichever character they play. A guest who is not a ' ..
              'regular character uses the seat colour in both.')
 
-    -- Controls: the on/off key, then one page per player
     statusRow(controls, 'killSwitch', 'Co-op on/off key', function(st) return F.binding_text((st or store.state).killSwitch) end,
               function() F.open_kill_capture() end,
               'The key that turns co-op off and on during play. A keyboard key or the right mouse button. Press to change it.')
@@ -589,7 +587,6 @@ function M.create(deps)
       submenu(controls, 'controls' .. i, seatLabel(i) .. ' controls', rows)
     end
 
-    -- Advanced: keep running, start with the game, developer options
     toggle(advanced, 'keepRunning', 'Keep running in background', {'Off', 'On'},
            function(st) return st.keepRunning and 1 or 0 end,
            function(st, v) st.keepRunning = v == 1 end,
@@ -647,8 +644,6 @@ function M.create(deps)
     submenu(advanced, 'devOptions', 'Developer', dev, false)
     P.devIds = {'devOptions'}
 
-    -- Safety: the two options of other mods that break co-op, and the restore (never hidden: it can fix a blocked module)
-    -- (no press action on the status rows: the full sentence is in the help bar, and no window ever opens here)
     statusRow(safety, 'safetyVision', 'Vision: No Combat Log', function() return P.visionText() end, nil, M.VISION_WARNING)
     statusRow(safety, 'safetyManifesto', 'Manifesto: No Auto Pause', function() return P.manifestoText() end, nil,
               M.MANIFESTO_WARNING)
@@ -670,8 +665,7 @@ function M.create(deps)
             description = 'Ivalice Legacy settings.'}, schema = main}
   end
 
-  ---- text ------------------------------------------------------------------------------------------------------------------
-  -- "Ready, 2 players" once the module runs and the seats were read; the module's refusal beats everything.
+  -- The module's refusal beats everything.
   function P.statusText()
     if P.view.kind == 'ok' and store.lastRejection then return 'Settings refused by the module' end
     local text = P.view.text
@@ -682,7 +676,6 @@ function M.create(deps)
     return text
   end
 
-  -- The log expand button's options: None, then every pad control in schema order.
   function P.expandOptions()
     if P.expandList then return P.expandList end
     local list = {}
@@ -709,7 +702,6 @@ function M.create(deps)
     P.vision = ok and type(t) == 'table' and t or nil
   end
 
-  -- true / false for a Vision option's state, nil when unknown.
   function P.visionState(key)
     local o = P.vision and P.vision[key]
     if type(o) == 'table' and type(o.state) == 'boolean' then return o.state end
@@ -725,14 +717,14 @@ function M.create(deps)
   local function reportHas(name) return (P.hudReport() & ((E.hud_report or {})[name] or 0)) ~= 0 end
 
   ---- Safety ------------------------------------------------------------------------------------------------------------
-  P.safety = {}      -- armedAt: tick time of the first press of the restore; note: what the last restore did
+  P.safety = {}      -- armedAt: tick of the first restore press; note: what the last restore did
 
   local function readText(path)
     local text = store.read_text and store.read_text(path)
     return type(text) == 'string' and text or nil
   end
 
-  -- Manifesto reads its file once, when the game starts, so the first reading this session is what is running.
+  -- Manifesto reads its file once at game start, so the first reading this session is what is running.
   function P.readManifesto()
     local text = readText(M.MANIFESTO_PATH)
     P.manifestoFile = nil
@@ -774,8 +766,7 @@ function M.create(deps)
     return s.note or 'Not used yet'
   end
 
-  -- Restores one file's required keys. Returns 'absent' (not installed), 'same', 'changed', or 'failed' and why. The file
-  -- is only written when every key was found, the result still loads (Lua files) and it reads back as written.
+  -- Written only when every key was found, the result still loads (Lua files) and reads back as written.
   function P.restoreFile(spec)
     local text = readText(spec.path)
     if text == nil then return 'absent' end
@@ -797,8 +788,7 @@ function M.create(deps)
     return 'changed'
   end
 
-  -- What the restore does: no developer override for co-op and Status icons back to its default (whether co-op is on,
-  -- the seats and every other player choice stay as they are), then the required keys of the four settings files. Never a window; the outcome is the result row's text and the lines in hook.log.
+  -- Every other player choice stays.
   function P.restoreSettings()
     local changed, failed = {}, {}
     local ok, why = store.change(function(st)
@@ -834,8 +824,6 @@ function M.create(deps)
     return true
   end
 
-  -- Why the module reports RENDER_OFF, in words: the developer override, the co-op switch, a part that is not running yet
-  -- or that stopped. Returns a short reason and a longer explanation.
   function P.renderOffReason()
     local n, st = P.native, store.state
     if st.diagnostics.developer and st.diagnostics.disarm.render then
@@ -890,7 +878,6 @@ function M.create(deps)
     notify(table.concat(lines, '\n'))
   end
 
-  -- "n of 8": how many subsystems the module runs, and which are off (names, in the schema's order).
   function P.subsystemsOff()
     local n = P.native
     if bridge.status.state ~= 'ready' or not n or not E.subsystem then return nil end
@@ -925,8 +912,6 @@ function M.create(deps)
     return store.status_text() or (store.fileStatus == 'new' and 'created' or 'OK')
   end
 
-  -- The Status row's press: the state, what it means and what to do, then who plays, the parts that are off, and any
-  -- pending note (a refusal, the settings file, a change waiting to apply).
   function P.explain()
     local v = P.view
     local lines = {P.statusText()}
@@ -982,10 +967,9 @@ function M.create(deps)
     end
   end
 
-  ---- refresh (timer) -------------------------------------------------------------------------------------------------
-  -- Value rows that stay usable whatever the module does (they can bring it back, or only change the file).
+  -- Value rows usable whatever the module does.
   local ALWAYS_ACTIVE = {moduleOn = true, devMode = true}
-  -- Value rows that need the module but not a writable settings file (they send a command, not a setting).
+  -- Value rows that need the module but not a writable settings file.
   local NEEDS_MODULE_ONLY = {coop = true}
 
   function P.refresh()
@@ -1002,7 +986,7 @@ function M.create(deps)
       elseif e.get then
         local want = e.get(store.state)
         if modmenu.getValue(M.MOD_ID, id) ~= want then modmenu.setValue(M.MOD_ID, id, want) end
-        -- only the Mod Menu's value rows (toggle, carousel) can be greyed: it refuses setActive on status and button rows
+        -- the Mod Menu refuses setActive on status and button rows
         if not ALWAYS_ACTIVE[id] then
           local key = id .. '#active'
           local on = NEEDS_MODULE_ONLY[id] and ready or active
@@ -1013,7 +997,6 @@ function M.create(deps)
         end
       end
     end
-    -- which rows and pages are shown
     local show = not S.blocks_settings(P.view.kind)
     local changes = {}
     if P.cache.show ~= show then
@@ -1053,8 +1036,7 @@ function M.create(deps)
     if next(changes) ~= nil then modmenu.setVisible(M.MOD_ID, changes) end
   end
 
-  -- Native read coop.json at start-up and called it invalid (not JSON, wrong schema, wrong type), although this script
-  -- read it fine. Rewrite it once from the state so the next start works. A newer-schema file (detail 3) is left alone.
+  -- Native called coop.json invalid at start-up although this script read it: rewrite it once. Newer schema (detail 3) is left alone.
   function P.forceSaveIfInvalid()
     local n = P.native
     if P.forcedSave or not n or not E.reason or n.reason ~= E.reason.SETTINGS_INVALID then return end
@@ -1065,7 +1047,6 @@ function M.create(deps)
     store.force_save()
   end
 
-  -- One timer step: poll native, hand its events to the flows, then redraw.
   function P.tick()
     P.now = (P.now or 0) + M.TICK_MS
     if bridge.status.state == 'starting' then bridge.start() end   -- a no-op while its own retry timer is armed
@@ -1075,8 +1056,7 @@ function M.create(deps)
       if r then
         P.lastStatus = r
         P.native = V.status(r.status)
-        -- The kill switch may also be pressed in game (F8): the Co-op toggle follows the module's state whenever that
-        -- state changes (a command sent from this page keeps its value until the module reports).
+        -- The kill switch (F8) can change the module's state in game: the toggle follows each state change.
         local switch = P.native.coopSwitch
         if switch ~= nil and switch ~= P.lastSwitch then
           F.killed = switch ~= 0

@@ -1,12 +1,3 @@
-"""The enemy layer: package/x64/scripts/IvaliceLegacyFoes.lua and IvaliceLegacy/{foe_layer,foe_crown,story_bosses,foe_tint}.lua.
-
-- Lua (Lupa), against a stand-in for Instanced Foes and the game's memory (foe_layer_support.py): the settle pass and
-  its ordering against a Dynamic Bosses listener that runs before or after ours, crown detection and the offence
-  re-write, the guarded AI spell insert, the story-boss crown, King threat, tint and size ranges, and that Dynamic
-  Bosses' settings are honoured (nothing is rolled twice).
-- Game executable (when IVALICE_LEGACY_GAME is set): every address the layer reads is checked against the bytes of the
-  pinned FFXII_TZA.exe (static; nothing is launched).
-"""
 import os
 import re
 import struct
@@ -26,8 +17,6 @@ SETTINGS = {'randomizeCommons': 0, 'ignoreBosses': 1, 'ignoreMarks': 1, 'ignoreR
 import itertools
 SEEDS = itertools.count(1)
 
-# The tests do not depend on what the shipped crown_table.lua holds: they run on this fixed table (Firemane's seed entry).
-# Pass sources={} to get the shipped file.
 FIXED_CROWN_TABLE = (
     "return {schema = 'crown-table/1', entries = {[16876] = {label = 'Firemane', kind = 0, spell = true, statuses = {}, "
     "mirror = {strength = 1, magickPower = 1, attackPower = 1, vitality = 1, speed = 1}, hpTimes = 2, mpFloor = 400, "
@@ -52,7 +41,6 @@ def runtime(settings=SETTINGS, party=PARTY, location=100, towns=(), story=None, 
 
 
 def settle(rt):
-    """Run the settle pass until it has nothing more to do (a half-crowned foe is put back once)."""
     for _ in range(4):
         if rt.eval('#timers') == 0:
             break
@@ -60,7 +48,6 @@ def settle(rt):
 
 
 def new_foe(rt, **kw):
-    """A foe built from keyword options (see makeFoe); lists become Lua tables."""
     o = {}
     for key, value in kw.items():
         if isinstance(value, dict):
@@ -86,7 +73,6 @@ def seq(rt, items):
 
 
 def crown(rt, foe, element='fire'):
-    """What a crowned common looks like once Dynamic Bosses has crowned it."""
     foe.abilities.statuses.add(seq(rt, ['protect', 'shell', 'bravery', 'faith']))
     if element:
         foe['class'].affinityAbsorb.add(element)
@@ -178,7 +164,7 @@ class Layer(unittest.TestCase):
         self.assertEqual(foe.defaultStats.maxHp, 1000)
 
     def test_trial_mode_is_untouched(self):
-        # Marco, 2026-11-17: Trial Mode is not touched yet; an unreadable location fails closed too.
+        # Trial Mode is not touched yet; an unreadable location fails closed too.
         for location in (1155, 1200, 1311):
             rt = runtime(location=location)
             foe = common(rt)
@@ -374,7 +360,7 @@ class Layer(unittest.TestCase):
         s, a = foe.defaultStats, foe.additiveStats
         self.assertEqual(s.maxHp, 40000)                      # own x 2 x Normal
         self.assertEqual(a.maxHp, 200)
-        self.assertEqual(s.defense, 28)                       # a crowned boss does not roll its Defence (D-1)
+        self.assertEqual(s.defense, 28)                       # a crowned boss does not roll its Defence
         self.assertEqual(a.defense, 1)
         self.assertEqual(s.strength, 40)                      # own 40 is above 1.25 x 30 = 38: kept
         self.assertEqual(s.magickPower, round(28 * 1.25))     # raised to 1.25 x party
@@ -504,8 +490,6 @@ class Layer(unittest.TestCase):
             self.assertEqual((lows[4], highs[4]), (95, 110))
 
     def test_d1_marks_bosses_and_kings_roll_hp_and_mp_but_never_vitality_or_defence(self):
-        # Decision D-1 (Marco, 2026-11-17): carved marks, bosses and Kings keep the HP and MP roll and size roll, but
-        # their Defence and Vitality stay exactly as carved. Commons keep the full roll (test above).
         kinds = {16448: 'mark', 16449: 'boss', 16450: 'rare'}
         for name, label in kinds.items():
             hp, mp, size = set(), set(), set()
@@ -606,7 +590,7 @@ class Layer(unittest.TestCase):
             rt.globals().spawn(foe, 1)
         settle(rt)
         self.assertNotEqual((plain.color.r, plain.color.g, plain.color.b), (1, 1, 1))
-        self.assertNotEqual(near.color.g, 0.997)                         # within 0.005 still counts as neutral
+        self.assertNotEqual(near.color.g, 0.997)
         for foe in (mark, boss, king, crowned):
             self.assertEqual((foe.color.r, foe.color.g, foe.color.b), (1, 1, 1))
         self.assertEqual(coloured.color.r, 1.3)
@@ -726,7 +710,7 @@ class Layer(unittest.TestCase):
         rt.globals().memory.u32[S.LOCATION] = 0xFFFFFFFF
         self.assertEqual(rt.eval('L.location()'), 0)                     # a negative id reads as 0, as the game does
 
-    # ------------------------------------------------------------------ the per-boss crown table (IDEA-1)
+    # ------------------------------------------------------------------ the per-boss crown table
     PARTY_STATS = {'strength': 30, 'magickPower': 28, 'vitality': 35, 'speed': 20, 'attackPower': 40}
 
     def boss_stats(self, **over):
@@ -801,7 +785,7 @@ class Layer(unittest.TestCase):
             spawn_and_settle(rt, foe)
             s = foe.defaultStats
             self.assertEqual((s.strength, s.magickPower, s.attackPower), (38, 35, 50))   # 1.25 x party
-            self.assertEqual((s.defense, foe.additiveStats.defense), (28, 1))            # D-1: no roll here either
+            self.assertEqual((s.defense, foe.additiveStats.defense), (28, 1))            # no Defence roll here either
             self.assertTrue(foe.abilities.statuses.has(seq(rt, ['bravery', 'faith'])))
             names.add(foe.names[1])
         self.assertGreater(len(names), 3)                                   # a random kind, as today
@@ -1028,7 +1012,7 @@ class Layer(unittest.TestCase):
         rt.execute("L = loadfile('scripts/IvaliceLegacy/foe_layer.lua', 't', _ENV)(); L.register()")
         self.assertEqual(rt.eval('L.settings.expShare'), 0)
 
-    # ------------------------------------------------------------------ review fixes
+    # ------------------------------------------------------------------ edge cases
     def test_the_last_bank_script_is_accepted_and_a_short_entry_is_refused(self):
         rt = runtime()
         raws = [S.script([[self.HOSTILE]]), S.script([[self.HOSTILE, self.HOSTILE]])]
@@ -1262,7 +1246,6 @@ class Layer(unittest.TestCase):
     BLOCK = 0x34000000
 
     def party_memory(self, rt, slots, statuses=None, fpes=True, block=True, real=True):
-        """Fake the party block: slots = nine u16 layout-0 values; statuses = {member id: status word}."""
         g = rt.globals()
         m = g.memory
         if fpes:
@@ -1406,8 +1389,6 @@ ELEMENTS_ALL = list(S.ELEMENTS)
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# The pinned executable: every address and layout the layer relies on (static)
-# --------------------------------------------------------------------------------------------------------------------
 class ExeFacts(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1457,8 +1438,6 @@ class ExeFacts(unittest.TestCase):
         self.assertEqual(entries[2], 0x3211E4)
 
     def test_location_getter(self):
-        # 0x3148F0: block = 0x2EF2B0() ; eax = [block + 0x1044] ; a negative id reads as 0 (cmovs); the block is the save
-        # image + 0x200 and the image is 0x2EF640() = 0x2164280
         self.assertEqual(self.at(0x3148F4, 5), bytes.fromhex('e8b7a9fdff'))
         self.assertEqual(self.at(0x3148F9, 2), bytes.fromhex('33c9'))
         self.assertEqual(self.at(0x3148FB, 6), bytes.fromhex('8b8044100000'))
@@ -1482,8 +1461,6 @@ class ExeFacts(unittest.TestCase):
         self.assertEqual(self.at(0x377C50, 9), bytes.fromhex('c1e20803d1c1ea0f8b'[:18]))          # shl 8 ; add ; shr 15
 
     def test_battle_logic_slot_setter(self):
-        # 0x239040(slot 0..3): unit row = [unit + 0xE60]; link = u16 [row + slot*2 + 0x50]; offset = [bank + link*4 + 4];
-        # script = offset + [0x1F83530] (0x20E600); stored at [unit + 0x6E0]
         self.assertEqual(self.at(0x239046, 6), bytes.fromhex('4863fa83ff03'))
         self.assertEqual(self.at(0x239060, 3), bytes.fromhex('488b05'))
         self.assertEqual(0x239060 + 7 + struct.unpack('<i', self.at(0x239063, 4))[0], 0x2EBF168)
@@ -1508,9 +1485,6 @@ class ExeFacts(unittest.TestCase):
         self.assertEqual(self.at(0x2FE08E, 7), bytes.fromhex('4889bbe0060000'))
 
     def test_trial_stage_locations_are_exactly_1155_to_1311(self):
-        # The location-to-map table at 0x1EE23A0: 1312 slots of three char* (ebp, mot, fpk); a slot's index is the location
-        # id and the ebp path names the map. The tri_a01..tri_t05 maps must fill exactly the ids 1155..1311 and no
-        # other id may hold a tri_ map or lie inside that range with another map.
         table, slots = 0x1EE23A0, 1312
 
         def name(va):

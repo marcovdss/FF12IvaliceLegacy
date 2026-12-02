@@ -1,9 +1,3 @@
-"""Host tests for the per-consumer edge cursors at the input seam (no game run, nothing deployed).
-
-The input service ticks at 125 Hz and its snapshot keeps each tick's edges for that tick only. These tests check
-that every consumer with its own cursor sees each press exactly once however slowly it reads: through the history
-directly, from several real threads at different paces, and end to end through the manual input service.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -169,14 +163,11 @@ class EdgeThreadsTest(EdgeCase):
                 self.assertEqual((r['mismatches'], r['gaps']), (0, 0))
                 self.assertGreater(r['press_deltas'], 0)
                 self.assertGreaterEqual(r['covered'] + 256 * r['overruns'], 6000 - 1)
-        # Presses closer together than a reader's (preempted) pace arrive ORed in one delta, never dropped: the
-        # spinning reader still sees most of them separately.
         self.assertGreater(rows[0]['press_deltas'], presses // 2)
 
 
 @native_test
 class EdgeServiceTest(unittest.TestCase):
-    """End to end through the manual input service: a tap shorter than the consumer's read interval."""
 
     def test_a_one_tick_tap_reaches_a_reader_that_reads_every_seventh_tick(self):
         s = Service(session_dll())

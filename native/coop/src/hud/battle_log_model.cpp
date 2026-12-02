@@ -1,6 +1,3 @@
-// Ivalice Legacy co-op module: the battle log's model (pure): feed messages and unit samples -> lines (battle_log.h).
-//
-// No game memory, no game call, no allocation: everything lives in the `model` the caller owns.
 #include "hud/battle_log.h"
 
 #include "hud/battle_log_facts.h"
@@ -13,7 +10,7 @@ namespace f = facts;
 using detail::zero_bytes;
 
 constexpr uint16_t NO_ACTION = 0xFFFF;
-// Pseudo actions for unattributed changes (merge keys; never game action ids, which stay below ACTION_LIMIT).
+// Merge keys only; real action ids stay below ACTION_LIMIT.
 constexpr uint16_t SRC_POISON = 0xFFF0;
 constexpr uint16_t SRC_SAP = 0xFFF1;
 constexpr uint16_t SRC_REGEN = 0xFFF2;
@@ -21,6 +18,8 @@ constexpr uint16_t SRC_NONE = 0xFFF3;
 constexpr uint64_t FORGET_MS = 10000;      // a unit neither sampled nor acting for this long is forgotten
 constexpr uint32_t MERGE_LOOKBACK = 6;     // newest lines a merge looks at
 constexpr uint64_t SPILL_MS = 400;         // an area action's victims arrive within this of each other
+constexpr uint64_t REPEAT_MS = 1000;       // a combo's hits arrive within this of each other
+constexpr uint64_t STEAL_MS = 2500;        // a steal or poach result and its action line arrive within this
 
 void copy_text(char* dst, uint32_t cap, const char* src)
 {
@@ -72,10 +71,7 @@ void append_number(char* dst, uint32_t cap, uint32_t v)
     append(dst, cap, text);
 }
 
-// The game marks its gil steal slots `0xE000 | amount` (the steal emitter 0x46a940 tests the mask and routes them to
-// the gil templates with the raw value still in the item argument), so a value that arrives on an item template or
-// reaches our gil branches unstripped is an amount, and ids from 0x8000 are key items (no name table: battle_log
-// facts). Everything else stays "?" until the sampler's log line names the escaping id.
+// Gil steal slots are `0xE000 | amount` (steal emitter 0x46a940); ids from 0x8000 are key items with no name table.
 void unnamed_item_text(uint32_t item, char* dst, uint32_t cap)
 {
     if ((item & 0xF000u) == 0xE000u) {
@@ -108,7 +104,6 @@ bool same_text(const char* a, const char* b, uint32_t cap)
     return true;
 }
 
-// ---- tracked units -------------------------------------------------------------------------------------------------------
 tracked* track_find(model* m, uint32_t handle)
 {
     if (handle == 0) {
@@ -177,7 +172,6 @@ uint8_t seat_bit(uint8_t seat)
     return seat >= 1 && seat <= 4 ? static_cast<uint8_t>(1u << (seat - 1)) : 0;
 }
 
-// ---- lines -----------------------------------------------------------------------------------------------------------------
 line* new_line(model* m, uint8_t cls, uint64_t now)
 {
     line* l = &m->lines[m->head];
@@ -197,7 +191,7 @@ line* new_line(model* m, uint8_t cls, uint64_t now)
     return l;
 }
 
-// The k-th newest line (0 = newest), or null.
+// 0 = newest; null when absent.
 line* newest(model* m, uint32_t k)
 {
     if (k >= m->count) {
@@ -207,19 +201,6 @@ line* newest(model* m, uint32_t k)
     return &m->lines[at];
 }
 
-line* line_by_id(model* m, uint32_t id)
-{
-    if (id == 0) {
-        return nullptr;
-    }
-    for (uint32_t k = 0; k < m->count; ++k) {
-        line* l = newest(m, k);
-        if (l->id == id) {
-            return l;
-        }
-    }
-    return nullptr;
-}
 
 bool recent(const line& l, uint64_t now, uint64_t window)
 {
@@ -249,8 +230,7 @@ void add_target(line* l, uint32_t handle, uint8_t side, uint8_t seat, const char
     if (l->target == handle) {
         return;
     }
-    // A second distinct target: the line lists the first and counts the rest (target handles beyond the first are not
-    // kept, so a third hit on the second target counts it again only once per merge: target_count is a bound).
+    // Only the first target handle is kept, so target_count is an upper bound.
     if (l->target_count < 0xFF) {
         ++l->target_count;
     }
@@ -298,7 +278,6 @@ void apply_hint(model* m, line* l, uint32_t victim, uint64_t now)
     }
 }
 
-// ---- attribution ---------------------------------------------------------------------------------------------------------
 struct attribution {
     tracked* actor;
     uint16_t action;
@@ -307,8 +286,7 @@ struct attribution {
     const char* name;
 };
 
-// The actor whose current target is the victim; the one whose latest action event is the most recent wins; without
-// any recent event, an actor whose current action is known. Damage needs the opposite side, healing the same side.
+// Prefers the actor targeting the victim with the newest action event. Damage needs the opposite side, healing the same.
 attribution attribute(model* m, const tracked& victim, uint64_t now, bool same_side, bool need_action)
 {
     attribution best = {nullptr, NO_ACTION, 0, 0, ""};
@@ -333,7 +311,7 @@ attribution attribute(model* m, const tracked& victim, uint64_t now, bool same_s
                 continue;
             }
             if (!best.has_event && !event) {
-                continue;   // the first actor without an event stays (stable order)
+                continue;   // stable order
             }
         }
         best.actor = &a;
@@ -346,7 +324,7 @@ attribution attribute(model* m, const tracked& victim, uint64_t now, bool same_s
             best.action = a.action_now;
             best.name = a.action_name;
         } else {
-            best.action = f::ACTION_ATTACK;   // an actor aiming at the victim with nothing known: an attack
+            best.action = f::ACTION_ATTACK;   // aiming at the victim with nothing known: an attack
             best.name = "";
         }
         best.attack = best.action == f::ACTION_ATTACK ? 1 : 0;
@@ -354,7 +332,7 @@ attribution attribute(model* m, const tracked& victim, uint64_t now, bool same_s
     return best;
 }
 
-// The newest line (within MERGE_MS) of this actor and action in one of the classes `mask` (bit per line_class).
+// `mask`: one bit per line_class; only lines within MERGE_MS count.
 line* mergeable(model* m, uint32_t actor, uint16_t action, uint32_t mask, uint64_t now)
 {
     for (uint32_t k = 0; k < MERGE_LOOKBACK; ++k) {
@@ -366,6 +344,11 @@ line* mergeable(model* m, uint32_t actor, uint16_t action, uint32_t mask, uint64
             break;
         }
         if (l->actor == actor && l->action == action && ((mask >> l->cls) & 1u) != 0) {
+            // A line with a hit takes another only from the same action: newest within REPEAT_MS (combo) or any within SPILL_MS (area).
+            const bool hit = l->cls == LK_DAMAGE || l->cls == LK_HEAL;
+            if (hit && !recent(*l, now, SPILL_MS) && !(k == 0 && recent(*l, now, REPEAT_MS))) {
+                return nullptr;
+            }
             return l;
         }
     }
@@ -374,8 +357,6 @@ line* mergeable(model* m, uint32_t actor, uint16_t action, uint32_t mask, uint64
 
 constexpr uint32_t BIT(uint32_t cls) { return 1u << cls; }
 
-// The newest damage (or healing) line of an actor on the other side (the same side for healing) changed within
-// SPILL_MS: an area action's other victims join it.
 line* spill(model* m, const tracked& v, bool damage, uint64_t now)
 {
     const uint8_t cls = damage ? LK_DAMAGE : LK_HEAL;
@@ -385,7 +366,7 @@ line* spill(model* m, const tracked& v, bool damage, uint64_t now)
             break;
         }
         if (l->cls != cls || l->actor == 0 || l->actor == v.handle || l->action >= SRC_POISON ||
-            l->target_count == 0) {
+            l->target_count == 0 || (l->flags & LF_ATTACK) != 0) {
             continue;
         }
         const tracked* a = track_find(m, l->actor);
@@ -401,7 +382,7 @@ bool within(uint64_t now, uint64_t at, uint64_t window)
     return at != 0 && (now >= at ? now - at <= window : at - now <= window);
 }
 
-// The oldest pending hit on this victim still within PENDING_MS (expired ones are left for model_units).
+// Expired entries are left for model_units.
 pending* pending_for(model* m, uint32_t victim, uint64_t now)
 {
     pending* best = nullptr;
@@ -413,14 +394,48 @@ pending* pending_for(model* m, uint32_t victim, uint64_t now)
     return best;
 }
 
-// The caster's line for a hit on the victim: the newest mergeable line of that caster and action, else a new one.
-// Returns the line; *fresh = it was created (or an action/status line took its first number).
+// A steal line before its action: the thief's action within STEAL_MS joins it.
+line* early_loot(model* m, uint32_t actor, uint16_t action, uint32_t victim, uint64_t now)
+{
+    for (uint32_t k = 0; k < MERGE_LOOKBACK; ++k) {
+        line* c = newest(m, k);
+        if (c == nullptr || !recent(*c, now, STEAL_MS)) {
+            break;
+        }
+        const bool same = c->action != NO_ACTION ? c->action == action
+                                                 : action != NO_ACTION && victim != 0 && victim == c->target;
+        if (c->cls == LK_STEAL && (c->flags & LF_LOOT) != 0 && c->actor == actor && actor != 0 && same) {
+            return c;
+        }
+    }
+    return nullptr;
+}
+
+// The verb moves behind the action name.
+void adopt_loot(line* l, uint8_t cls, uint16_t action, const char* action_name)
+{
+    l->cls = cls;
+    l->action = action;
+    copy_text(l->body, ACTION_NAME, action == f::ACTION_ATTACK ? "" : action_name);
+    l->flags |= LF_SINGLE_TARGET;
+    if (action == f::ACTION_ATTACK) {
+        l->flags |= LF_ATTACK;
+    }
+    if (l->target_count > 1) {
+        l->flags &= static_cast<uint8_t>(~LF_SINGLE_TARGET);
+    }
+}
+
+// *fresh: created, or an action/status line took its first number.
 line* caster_line(model* m, uint8_t cls, uint32_t actor, uint8_t side, uint8_t seat, const char* name,
-                  uint16_t action, const char* action_name, uint64_t now, bool* fresh)
+                  uint16_t action, const char* action_name, uint32_t victim, uint64_t now, bool* fresh)
 {
     line* l = mergeable(m, actor, action, BIT(cls) | BIT(LK_ACTION) | BIT(LK_STATUS), now);
     *fresh = false;
-    if (l == nullptr) {
+    if (l == nullptr && (l = early_loot(m, actor, action, victim, now)) != nullptr) {
+        adopt_loot(l, cls, action, action_name);
+        *fresh = true;
+    } else if (l == nullptr) {
         l = new_line(m, cls, now);
         set_actor(l, actor, side, seat, name);
         l->action = action;
@@ -431,7 +446,7 @@ line* caster_line(model* m, uint8_t cls, uint32_t actor, uint8_t side, uint8_t s
         }
         *fresh = true;
     } else if (l->cls == LK_ACTION || l->cls == LK_STATUS) {
-        l->cls = cls;   // the action's line gets its first hit: the count stays 1
+        l->cls = cls;   // the count stays 1
         l->flags |= LF_SINGLE_TARGET;
         if (l->target_count > 1) {
             l->flags &= static_cast<uint8_t>(~LF_SINGLE_TARGET);
@@ -452,7 +467,7 @@ void count_hits(line* l, bool fresh, uint32_t hits)
 
 void hp_change(model* m, tracked& v, int32_t delta, uint64_t now, element_fn element, void* ctx)
 {
-    // Exact numbers already showed this change (the hit's own pop-up): the diff that follows is absorbed.
+    // The hit's own pop-up already showed this change.
     if (v.absorb != 0 && within(now, v.absorb_ms, ABSORB_MS) && (v.absorb < 0) == (delta < 0)) {
         const int64_t left = static_cast<int64_t>(delta) - v.absorb;
         if ((delta < 0 && left >= 0) || (delta > 0 && left <= 0)) {
@@ -465,11 +480,11 @@ void hp_change(model* m, tracked& v, int32_t delta, uint64_t now, element_fn ele
         v.absorb = 0;
     }
     const bool damage = delta < 0;
-    // The hit feed named the caster (its amount came from the Forge's Lua thread, so only the diff has it).
+    // Forge amounts come from its Lua thread, so only the diff carries them.
     if (pending* p = pending_for(m, v.handle, now)) {
         bool fresh = false;
         line* l = caster_line(m, damage ? LK_DAMAGE : LK_HEAL, p->actor, p->side, p->seat, p->name, p->action,
-                              p->action_name, now, &fresh);
+                              p->action_name, v.handle, now, &fresh);
         count_hits(l, fresh, p->count);
         add_target(l, v.handle, v.side, v.seat, v.name);
         add_amount(l, delta);
@@ -486,7 +501,12 @@ void hp_change(model* m, tracked& v, int32_t delta, uint64_t now, element_fn ele
     if (a.actor != nullptr) {
         const uint8_t cls = damage ? LK_DAMAGE : LK_HEAL;
         l = mergeable(m, a.actor->handle, a.action, BIT(cls) | BIT(LK_ACTION) | BIT(LK_STATUS), now);
-        if (l == nullptr) {
+        if (l == nullptr && (l = early_loot(m, a.actor->handle, a.action, v.handle, now)) != nullptr) {
+            adopt_loot(l, cls, a.action, a.name);
+            if (a.attack) {
+                l->flags |= LF_ATTACK;
+            }
+        } else if (l == nullptr) {
             l = new_line(m, cls, now);
             set_actor(l, a.actor->handle, a.actor->side, a.actor->seat, a.actor->name);
             l->action = a.action;
@@ -496,7 +516,7 @@ void hp_change(model* m, tracked& v, int32_t delta, uint64_t now, element_fn ele
                 l->flags |= LF_ATTACK;
             }
         } else if (l->cls == LK_ACTION || l->cls == LK_STATUS) {
-            l->cls = cls;   // the action's line gets its number (its first hit: the count stays 1)
+            l->cls = cls;   // the count stays 1
             l->flags |= LF_SINGLE_TARGET;
             if (l->target_count > 1) {
                 l->flags &= static_cast<uint8_t>(~LF_SINGLE_TARGET);
@@ -508,23 +528,17 @@ void hp_change(model* m, tracked& v, int32_t delta, uint64_t now, element_fn ele
             l->count = 1;
         }
     } else if ((l = spill(m, v, damage, now)) != nullptr) {
-        // An area action: the victim is not anyone's target, but a line of the same kind from the other side (the
-        // same side for healing) changed just now. The victim joins it.
         if (l->count < 0xFF) {
             ++l->count;
         }
     } else {
-        // 0.1.64 trim: Poison, Sap and Regen ticks make no line (the HP bar and the status icon already show them, and
-        // in a long fight they were most of the log). Only a tick-sized change counts as a tick (at most 1/8 of max
-        // HP): a big unclaimed hit on a poisoned unit (an untracked foe, a counter, a reflected spell) still shows.
+        // DoT ticks make no line; only changes up to 1/8 of max HP count as ticks.
         const uint64_t size = delta < 0 ? static_cast<uint64_t>(-static_cast<int64_t>(delta)) : static_cast<uint64_t>(delta);
         const bool ticking = (damage && ((v.status >> f::ST_POISON & 1u) != 0 || (v.status >> f::ST_SAP & 1u) != 0)) ||
                              (!damage && (v.status >> f::ST_REGEN & 1u) != 0);
         if (ticking && v.hp_max != 0 && size * TICK_SHARE <= v.hp_max) {
             return;
         }
-        // Nobody known aims at the victim: the victim's own line (not named after a status any more: a change too big
-        // for a tick is something else).
         const uint16_t src = SRC_NONE;
         const char* name = "";
         const uint8_t cls = damage ? LK_DAMAGE : LK_HEAL;
@@ -565,12 +579,11 @@ void hp_change(model* m, tracked& v, int32_t delta, uint64_t now, element_fn ele
 void status_change(model* m, tracked& v, uint32_t bit, bool gained, uint64_t now)
 {
     if (!gained && v.side == SIDE_FOE && !helpful_status(bit)) {
-        return;   // 0.1.64 trim: a foe's ailment wearing off is not news; a foe losing a buff (a Dispel landing) still is
+        return;   // a foe's ailment wearing off is not news; a foe losing a buff (Dispel) is
     }
     const uint8_t icon = static_cast<uint8_t>(bit | (gained ? 0u : ICON_OFF));
     line* l = nullptr;
     if (gained) {
-        // A buff from an ally or a debuff from a foe: the actor whose latest event aims at the victim.
         attribution a = attribute(m, v, now, true, true);
         if (a.actor == nullptr || !a.has_event) {
             a = attribute(m, v, now, false, true);
@@ -578,7 +591,9 @@ void status_change(model* m, tracked& v, uint32_t bit, bool gained, uint64_t now
         if (a.actor != nullptr && a.has_event) {
             l = mergeable(m, a.actor->handle, a.action, BIT(LK_DAMAGE) | BIT(LK_HEAL) | BIT(LK_ACTION) | BIT(LK_STATUS),
                           now);
-            if (l == nullptr) {
+            if (l == nullptr && (l = early_loot(m, a.actor->handle, a.action, v.handle, now)) != nullptr) {
+                adopt_loot(l, LK_STATUS, a.action, a.name);
+            } else if (l == nullptr) {
                 l = new_line(m, LK_STATUS, now);
                 set_actor(l, a.actor->handle, a.actor->side, a.actor->seat, a.actor->name);
                 l->action = a.action;
@@ -592,7 +607,6 @@ void status_change(model* m, tracked& v, uint32_t bit, bool gained, uint64_t now
         }
     }
     if (l == nullptr) {
-        // The unit's own status line: changes of one unit within MERGE_MS share it.
         l = mergeable(m, v.handle, NO_ACTION, BIT(LK_STATUS), now);
         if (l == nullptr) {
             l = new_line(m, LK_STATUS, now);
@@ -611,7 +625,7 @@ void status_change(model* m, tracked& v, uint32_t bit, bool gained, uint64_t now
     touch(l, now);
 }
 
-// A KO line for a party member, a kill line for a foe; the feed's message and the diff of one unit make one line.
+// The feed's message and one unit's diff make one line.
 line* knock_out(model* m, uint32_t handle, uint8_t side, uint8_t seat, const char* name, const char* how,
                 uint64_t now)
 {
@@ -675,24 +689,15 @@ line* revive(model* m, tracked& v, int32_t amount, uint64_t now)
     return l;
 }
 
-// Loot and gil: onto the last kill line while it is fresh, else a reward line of their own.
+// One line per reward, so a chest or later pickup never reads as part of a kill.
 line* reward(model* m, const char* text, uint64_t now)
 {
-    line* l = line_by_id(m, m->last_kill_id);
-    if (l == nullptr || now < m->last_kill_ms || now - m->last_kill_ms > REWARD_MS) {
-        l = mergeable(m, 0, NO_ACTION, BIT(LK_REWARD), now);
-        if (l == nullptr) {
-            l = new_line(m, LK_REWARD, now);
-            l->dot = DOT_REWARD;
-            l->categories = CAT_REWARD;
-            l->count = 1;
-            copy_text(l->body, ACTION_NAME, "Obtained");
-        }
-    }
-    if (l->extra[0] != '\0') {
-        append(l->extra, NAME, ", ");
-    }
-    append(l->extra, NAME, text);
+    line* l = new_line(m, LK_REWARD, now);
+    l->dot = DOT_REWARD;
+    l->categories = CAT_REWARD;
+    l->count = 1;
+    copy_text(l->body, ACTION_NAME, "Obtained");
+    copy_text(l->extra, NAME, text);
     touch(l, now);
     return l;
 }
@@ -716,6 +721,41 @@ line* simple(model* m, uint8_t cls, const who* actor, const char* body, const ch
     if (important) {
         l->flags |= LF_IMPORTANT;
     }
+    return l;
+}
+
+// A steal or poach result takes over its own "Steal on X" action line.
+line* steal_result(model* m, const message& msg, const char* verb, const char* extra, bool poach, uint64_t now)
+{
+    line* l = nullptr;
+    for (uint32_t k = 0; k < MERGE_LOOKBACK && l == nullptr; ++k) {
+        line* c = newest(m, k);
+        if (c == nullptr || !recent(*c, now, STEAL_MS)) {
+            break;
+        }
+        // Self lines (wear-offs, unattributed changes) carry no action of the thief's.
+        const bool carrier = c->cls == LK_ACTION || ((c->cls == LK_DAMAGE || c->cls == LK_HEAL || c->cls == LK_STATUS) &&
+                                                      c->action < SRC_POISON);
+        if (carrier && (c->flags & LF_LOOT) == 0 && c->actor == msg.a.handle && msg.a.handle != 0 &&
+            (c->target_count == 0 || c->target == msg.b.handle)) {
+            l = c;
+        }
+    }
+    if (l == nullptr) {
+        l = simple(m, LK_STEAL, &msg.a, verb, extra, now, false);
+        if (const tracked* t = track_find(m, msg.a.handle)) {
+            l->action = t->action_now;   // its message and hit join this line
+        }
+    } else {
+        if (l->cls == LK_ACTION) {
+            l->cls = LK_STEAL;
+            copy_text(l->body, ACTION_NAME, verb);
+        }
+        copy_text(l->extra, NAME, extra);
+        touch(l, now);
+    }
+    l->flags |= static_cast<uint8_t>(LF_LOOT | (poach ? LF_POACH : 0));
+    add_target(l, msg.b.handle, msg.b.side, msg.b.seat, msg.b.name);
     return l;
 }
 
@@ -749,15 +789,15 @@ const char* unit_note(uint16_t msg)
 
 const char* field_note(uint16_t msg)
 {
-    // Fields 79..96: the drain/seal fields fall and lift in pairs; the rest are single notes.
+    // Fields 79..96: drain/seal fields fall and lift in pairs; the rest are single notes.
     if (msg >= 79 && msg <= 90) {   // NOTADDR: message ids
         return (msg - 79) % 2 == 0 ? "A magick field falls" : "The magick field lifts";
     }
-    // Every note fits a line's body (ACTION_NAME, 23 characters): 0.1.59's magnetic-field notes were cut there.
+    // Every note must fit ACTION_NAME (23 characters).
     switch (msg) {
     case 91: return "Magnetic field falls";    // NOTADDR: message id
     case 92: return "Magnetic field lifts";    // NOTADDR: message id
-    // The vanilla log is blocked, so every note it shows needs a home in ours.
+    // The vanilla log is blocked, so every note it shows needs a home here.
     case 93: return "Magick Pot wants elixir"; // NOTADDR: message id
     case 94: return "Magick Pot rejoices";     // NOTADDR: message id
     case 95: return "Zalera braces itself";    // NOTADDR: message id
@@ -771,12 +811,11 @@ bool is_action_message(uint16_t msg)
     return msg == f::MSG_BEGINS_CASTING || msg == f::MSG_READIES || msg == f::MSG_USES ||
            (msg >= f::MSG_USES_EFFECT_FIRST && msg <= f::MSG_USES_EFFECT_LAST) || msg == 53 || msg == 54 ||
            msg == 57 || msg == 58 || msg == f::MSG_LIBRA_INFO || msg == 60 ||
-           (msg >= 68 && msg <= 73);   // NOTADDR: message ids ("uses X, ..."; 59 the Libra line)
+           (msg >= 68 && msg <= 73);   // NOTADDR: message ids (59 is the Libra line)
 }
 
-}  // namespace
+}
 
-// ---- the model ------------------------------------------------------------------------------------------------------------
 void model_reset(model* m)
 {
     zero_bytes(m, sizeof(model));
@@ -799,9 +838,12 @@ uint32_t model_message(model* m, const message& msg)
             t->event_kind = static_cast<uint8_t>(id);
             copy_text(t->event_name, ACTION_NAME, msg.action_name);
         }
+        if (line* early = early_loot(m, msg.a.handle, msg.action, msg.b.handle, now)) {
+            early->action = msg.action;
+            return early->id;
+        }
         const bool foe = msg.a.side == SIDE_FOE;
-        // Foes' casts and readies are the tells; a party member's "uses" names the action its effects merge into.
-        // A party member's casts and readies wait for their effect (or never show, like the native log's own).
+        // Foes' casts and readies are the tells; party casts wait for their effect, as in the native log.
         if (foe || id == f::MSG_USES || (id >= f::MSG_USES_EFFECT_FIRST && id != f::MSG_BEGINS_CASTING &&
                                          id != f::MSG_READIES)) {
             l = new_line(m, LK_ACTION, now);
@@ -844,7 +886,7 @@ uint32_t model_message(model* m, const message& msg)
         const tracked* t = track_find(m, msg.b.handle);
         if ((t != nullptr && t->seen != 0) ||
             (msg.b.side == SIDE_FOE && !(msg.status >= 0 && msg.status < 32 && helpful_status(static_cast<uint32_t>(msg.status))))) {
-            break;   // the unit's own status diff shows it (a foe's ailment wearing off: no line, 0.1.64 trim)
+            break;   // the unit's own status diff shows it
         }
         if (msg.status >= 0 && msg.status < 32) {
             l = mergeable(m, msg.b.handle, NO_ACTION, BIT(LK_STATUS), now);
@@ -894,12 +936,11 @@ uint32_t model_message(model* m, const message& msg)
         char body[NAME];
         copy_text(body, NAME, msg.item_name);
         if (id == f::MSG_POACHED && body[0] == '\0') {
-            unnamed_item_text(msg.item, body, NAME);   // 0.1.63: gil-marked slots and key items name themselves
+            unnamed_item_text(msg.item, body, NAME);   // gil-marked slots and key items name themselves
         }
-        l = simple(m, LK_STEAL, &msg.a,
-                   id == f::MSG_POACHED ? "poached" : id == f::MSG_POACH_FAILED ? "poach failed" : "steal failed",
-                   id == f::MSG_POACHED ? body : "", now, false);
-        add_target(l, msg.b.handle, msg.b.side, msg.b.seat, msg.b.name);
+        l = steal_result(m, msg,
+                         id == f::MSG_POACHED ? "poached" : id == f::MSG_POACH_FAILED ? "poach failed" : "steal failed",
+                         id == f::MSG_POACHED ? body : "", id == f::MSG_POACHED || id == f::MSG_POACH_FAILED, now);
         l->categories |= CAT_REWARD;
         break;
     }
@@ -910,9 +951,7 @@ uint32_t model_message(model* m, const message& msg)
         if ((id >= f::MSG_OBTAIN_FIRST && id <= f::MSG_OBTAIN_LAST) ||
             (id >= f::MSG_ADDED_FIRST && id <= f::MSG_ADDED_LAST)) {
             char text[NAME] = "";
-            // An unnamed slot names itself where the facts can: a gil-marked u16, a key item (ids from 0x8000; our
-            // name tables hold consumables, equipment and loot only), else "?" until the sampler's log line names
-            // the escaping id.
+            // Name tables hold consumables, equipment and loot only.
             if (msg.item_name[0] == '\0') {
                 unnamed_item_text(msg.item, text, NAME);
             } else {
@@ -926,7 +965,7 @@ uint32_t model_message(model* m, const message& msg)
         } else if (id >= f::MSG_STOLE_FIRST && id <= f::MSG_STOLE_GIL_LAST) {
             char text[NAME] = "";
             if (id >= f::MSG_STOLE_GIL_FIRST) {
-                // The emitter passes the raw slot: 0xE000 | amount (steal emitter 0x46a940). Show the amount.
+                // Raw slot from steal emitter 0x46a940: 0xE000 | amount.
                 append_number(text, NAME, gil_amount(msg.item > 0 ? static_cast<uint32_t>(msg.item) : 0));
                 append(text, NAME, " gil");
             } else if (msg.item_name[0] != '\0') {
@@ -934,11 +973,10 @@ uint32_t model_message(model* m, const message& msg)
             } else {
                 unnamed_item_text(msg.item, text, NAME);
             }
-            l = simple(m, LK_STEAL, &msg.a, "stole", text, now, false);
-            add_target(l, msg.b.handle, msg.b.side, msg.b.seat, msg.b.name);
+            l = steal_result(m, msg, "stole", text, false, now);
             l->categories |= CAT_REWARD;
         } else if (id == f::MSG_CANCEL_INTERRUPT) {
-            // 0.1.64 trim: only an interruption is news; "out of time" / "out of range" cancels were gambit churn.
+            // Only an interruption is news; "out of time" / "out of range" cancels are gambit churn.
             l = simple(m, LK_SYSTEM, &msg.a, msg.action_name, cancel_reason(id), now, false);
             l->action = msg.action;
         } else if (id >= f::MSG_SHIFT && id <= f::MSG_WHITE_WIND_DOWN) {
@@ -951,8 +989,7 @@ uint32_t model_message(model* m, const message& msg)
         } else if (id <= f::MSG_TRAP_LAST) {
             l = simple(m, LK_SYSTEM, &msg.b, "triggered", msg.action_name, now, true);
         }
-        // 0.1.64 trim: the reserve members' restores (30..35) and "target too far" / "cannot reach" (8..10) make no
-        // line: gambits retry those every second, and the reserve restores repeat after every fight.
+        // Reserve restores (30..35) and "target too far" / "cannot reach" (8..10) repeat constantly.
         break;
     }
     return l != nullptr ? l->id : 0;
@@ -960,7 +997,7 @@ uint32_t model_message(model* m, const message& msg)
 
 void model_units(model* m, uint64_t now, const unit_obs* units, uint32_t n, element_fn element, void* ctx)
 {
-    // First every unit's new state (so attribution sees this sample's targets), then the diffs.
+    // New state first so attribution sees this sample's targets.
     struct before {
         tracked* t;
         uint32_t hp;
@@ -999,7 +1036,7 @@ void model_units(model* m, uint64_t now, const unit_obs* units, uint32_t n, elem
         }
         t->sampled_ms = now;
     }
-    // Units someone aims at first, so an area action's line exists before its other victims look for it.
+    // Targeted units first, so an area action's line exists before its other victims look for it.
     uint32_t order[TRACKED];
     uint32_t ordered = 0;
     for (uint32_t pass = 0; pass < 2; ++pass) {
@@ -1017,7 +1054,7 @@ void model_units(model* m, uint64_t now, const unit_obs* units, uint32_t n, elem
         const uint32_t k = order[i];
         tracked& t = *prev[k].t;
         if (prev[k].seen == 0) {
-            t.seen = 1;   // the first sample is a baseline (it already holds whatever exact numbers showed)
+            t.seen = 1;   // the first sample is a baseline
             t.absorb = 0;
             continue;
         }
@@ -1042,21 +1079,20 @@ void model_units(model* m, uint64_t now, const unit_obs* units, uint32_t n, elem
             }
         }
     }
-    // Hits the feed saw that no HP change claimed (the victim was not followed yet, or nothing changed): the caster's
-    // line still names the hit and its tags, without an amount.
+    // Unclaimed hits still name the hit and its tags on the caster's line.
     for (pending& p : m->pend) {
         if (p.victim == 0 || within(now, p.ms, PENDING_MS)) {
             continue;
         }
         bool fresh = false;
-        line* l = caster_line(m, LK_DAMAGE, p.actor, p.side, p.seat, p.name, p.action, p.action_name, p.ms, &fresh);
+        line* l = caster_line(m, LK_DAMAGE, p.actor, p.side, p.seat, p.name, p.action, p.action_name, p.victim, p.ms,
+                              &fresh);
         count_hits(l, fresh, p.count);
         add_target(l, p.victim, p.victim_side, p.victim_seat, p.victim_name);
         l->tags |= p.tags;
         touch(l, p.ms);
         zero_bytes(&p, sizeof(pending));
     }
-    // Forget units nobody sampled or heard from for a while (their slots are reused).
     for (tracked& t : m->units) {
         const uint64_t last = t.sampled_ms > t.event_ms ? t.sampled_ms : t.event_ms;
         if (t.handle != 0 && now > last && now - last > FORGET_MS) {
@@ -1111,10 +1147,9 @@ uint32_t model_hit(model* m, const hit& h)
     const uint8_t no_damage = outcome_tags(h.outcome);
     const uint8_t crit = (h.flags & f::HIT_CRIT) != 0 ? static_cast<uint8_t>(TAG_CRIT) : 0;
     if (no_damage != 0) {
-        // Nothing reaches the victim: the caster's line says so, on its own or merged with the action's other hits.
         bool fresh = false;
         line* l = caster_line(m, LK_DAMAGE, h.caster.handle, h.caster.side, h.caster.seat, h.caster.name, h.action,
-                              h.action_name, now, &fresh);
+                              h.action_name, h.target.handle, now, &fresh);
         count_hits(l, fresh, 1);
         add_target(l, h.target.handle, h.target.side, h.target.seat, h.target.name);
         l->tags |= no_damage;
@@ -1123,14 +1158,13 @@ uint32_t model_hit(model* m, const hit& h)
     }
     const uint8_t weak = h.weak != 0 ? static_cast<uint8_t>(TAG_WEAK) : 0;
     if (h.pinned != 0 && h.amount_count != 0) {
-        // The hit's own numbers: the line now; the victim's diff that follows is absorbed.
         bool heal = true;
         for (uint32_t k = 0; k < h.amount_count && k < AMOUNTS_SHOWN; ++k) {
             heal = heal && h.amounts[k] > 0;
         }
         bool fresh = false;
         line* l = caster_line(m, heal ? LK_HEAL : LK_DAMAGE, h.caster.handle, h.caster.side, h.caster.seat,
-                              h.caster.name, h.action, h.action_name, now, &fresh);
+                              h.caster.name, h.action, h.action_name, h.target.handle, now, &fresh);
         count_hits(l, fresh, 1);
         add_target(l, h.target.handle, h.target.side, h.target.seat, h.target.name);
         for (uint32_t k = 0; k < h.amount_count && k < AMOUNTS_SHOWN; ++k) {
@@ -1150,13 +1184,12 @@ uint32_t model_hit(model* m, const hit& h)
             v->absorb = within(now, v->absorb_ms, ABSORB_MS) ? v->absorb + h.total : h.total;
             v->absorb_ms = now;
             if (v->sampled_ms == 0 && v->event_ms == 0) {
-                v->sampled_ms = now;   // a unit created only for its absorb is kept until it ages out
+                v->sampled_ms = now;   // kept until it ages out
             }
         }
         return l->id;
     }
-    // No amount (the Forge shows it from its Lua thread): the victim's next HP change is this hit's. Hits of one
-    // caster and action on one victim fold into one pending entry.
+    // The Forge shows the amount from its Lua thread, so the victim's next HP change is this hit's.
     pending* slot = nullptr;
     for (pending& p : m->pend) {
         if (p.victim == h.target.handle && p.actor == h.caster.handle && p.action == h.action &&
@@ -1214,7 +1247,7 @@ uint32_t model_kill(model* m, const kill& k)
 
 uint32_t model_lines(const model& m, line* out, uint32_t cap)
 {
-    // The ring holds lines in creation order; born order is the same (a line is born when created).
+    // Ring order is creation order, which is born order.
     uint32_t n = 0;
     const uint32_t first = (m.head + HISTORY - m.count) % HISTORY;
     for (uint32_t k = 0; k < m.count && n < cap; ++k) {
@@ -1226,4 +1259,4 @@ uint32_t model_lines(const model& m, line* out, uint32_t cap)
     return n;
 }
 
-}  // namespace ilc::hud::battle_log
+}

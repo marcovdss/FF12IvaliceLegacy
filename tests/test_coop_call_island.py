@@ -1,23 +1,3 @@
-"""Host tests for call-site hooks by rel32 rewrite (native/coop/src/patch/call_island.*, call_stubs.cpp).
-
-No game run, nothing deployed. The exe is read-only input (SHA-256 pinned by sites.inc), mapped as the image twin.
-
-* static: exactly the PATCH rows whose hook window holds a `call rel32` are call rows (capstone), with the right
-  call offset and callee; the stubs' unwind data is in the DLL's .pdata (slow paths and the shared body have an
-  entry, the entry jumps do not: they are leaves);
-* image twin: install writes only the 20 rel32s (and MinHook's 46 jumps); every call-row failure path (island not
-  made, verify, rollback that cannot restore one row) behaves like the MinHook path;
-* unicorn: for every call row, RESUME skips the callee and returns the faked result, CALL_AROUND with a no-op
-  after-handler equals the original call, an after-handler that edits rax is seen;
-* unwind: for every call row, the real RtlVirtualUnwind of this process, fed the emulator's registers and stack,
-  walks from inside the handler (handler -> dispatcher -> shared body -> slow path) to site+5 with the RSP the
-  original call returns with and every non-volatile register (GPR and XMM6-15) as it was at the site; from inside
-  the callee (CALL_AROUND) through our frames to site+5; from inside the callee with the gate closed or a pre-hook
-  handler straight to site+5 (no frame of ours on the stack). One more step through the game function's own
-  .pdata reaches a planted caller return address.
-
-Needs what test_coop_patch_engine.py needs (pinned g++, IVALICE_LEGACY_GAME, unicorn, capstone).
-"""
 from __future__ import annotations
 
 import ctypes
@@ -64,7 +44,6 @@ if _ntdll is not None:
 
 
 class Context:
-    """A 16-byte aligned CONTEXT for RtlVirtualUnwind, read and written by field offset."""
 
     def __init__(self):
         self.raw = ctypes.create_string_buffer(CTX_SIZE + 16)
@@ -89,7 +68,6 @@ _stack_mapped = []
 
 
 def map_stack_in_process():
-    """The emulator's stack, at the same address in this process, so RtlVirtualUnwind can read it."""
     if not _stack_mapped:
         got = _k32.VirtualAlloc(pe.STACK, pe.STACK_SIZE, 0x3000, 0x04)
         if got != pe.STACK:
@@ -98,8 +76,6 @@ def map_stack_in_process():
 
 
 class Walker:
-    """Unwinds with this process's RtlVirtualUnwind: our DLL through the loader's function tables, the image twin
-    through its own .pdata (mapped at 0x120000; the loader does not know it)."""
 
     def __init__(self, twin: Twin):
         self.twin = twin
@@ -112,7 +88,6 @@ class Walker:
         self.dll = (handle, handle + size)
 
     def frame_register(self, rip: int) -> int:
-        """FrameRegister of the unwind data covering rip (chained entries included), 0 = none."""
         entry = self.twin_entry(rip)
         while entry:
             unwind = struct.unpack('<III', ctypes.string_at(entry, 12))[2]
@@ -165,7 +140,6 @@ def lfanew_of(handle: int) -> int:
 
 
 def capture(uc) -> Context:
-    """The emulator's registers in a CONTEXT, and its stack copied into this process at the same address."""
     ctypes.memmove(pe.STACK, bytes(uc.mem_read(pe.STACK, pe.STACK_SIZE)), pe.STACK_SIZE)
     ctx = Context()
     for name in CTX_OFF:
@@ -203,7 +177,7 @@ class CallRowStaticTest(unittest.TestCase):
         self.assertEqual(set(found), {'UT-01', 'IN-01', 'MV-04', 'MV-07', 'IX-01', 'PT-01', 'CM-02', 'CM-03',
                                       'CM-04', 'CM-05', 'IN-02', 'IN-03', 'IN-05', 'FW-05', 'IX-20', 'LT-01',
                                       'HD-01', 'TI-01', 'HD-02', 'HD-03', 'WM-01', 'RG-01', 'IX-21', 'OV-01',
-                                      'TL-02'})
+                                      'TL-02', 'LM-12', 'IN-G', 'IN-G2', 'HN-1', 'RI-01', 'RI-02', 'RI-03', 'MC-08'})
 
     def test_stub_unwind_data_is_static_pdata(self):
         self.twin.dll.ILCT_IslandCalleeRva.restype = ctypes.c_uint64
@@ -287,8 +261,6 @@ class CallRowTransactionTest(unittest.TestCase):
             self.assertEqual(self.twin.info(call_row).gate_open, 0)
 
     def test_partial_commit_is_undone_inside_the_same_freeze(self):
-        """The rel32 write of a call row j fails after earlier rows were written: those rows get their pinned rel32
-        back inside the same freeze, nothing points at an island, and only then may the page go."""
         row = self.twin.index['MV-07']
         self.assertGreater(self.twin.calls.index(row), 3, 'earlier call rows must have been written first')
         self.twin.dll.ILCT_IslandFailWrite(row, 9999)
@@ -298,8 +270,6 @@ class CallRowTransactionTest(unittest.TestCase):
         self.assertEqual(self.twin.dll.ILCT_IslandRegion(), 0, 'nothing points at the islands: the page is freed')
 
     def test_partial_commit_whose_undo_fails_keeps_the_page_and_reverts_later(self):
-        """Same, but the undo of an earlier row i fails too: row i stays committed, the enabled rollback's revert
-        restores it, and the island page is kept (a thread may have run through row i's island)."""
         row, earlier = self.twin.index['MV-07'], self.twin.index['IN-01']
         self.assertLess(self.twin.calls.index(earlier), self.twin.calls.index(row))
         self.twin.dll.ILCT_IslandFailWrite(row, earlier)
@@ -383,7 +353,6 @@ class CallRowEmulationTest(unittest.TestCase):
             self.emu.write_code(site, patched)
 
     def set_mode(self, row: int, mode: int):
-        """Register a test handler in-process and copy the handler/after tables into the emulator."""
         self.twin.dll.ILCT_IslandSetHandler(row, mode)
         lo, hi = self.emu.dll
         for base, length, state, protect, _ in regions(lo, hi):
@@ -431,7 +400,6 @@ class CallRowEmulationTest(unittest.TestCase):
 
     # ---- unwinding ---------------------------------------------------------------------------------------------
     def walk_to_site(self, ctx: Context, row: int, state: dict, expect_ours: list) -> list:
-        """Walk until the first frame outside our DLL; check our frames, then the game frame (site+5)."""
         r = self.twin.rows[row]
         ret = TWIN_BASE + r['rva'] + call_offset(r) + 5
         lo, hi = self.walker.dll
@@ -461,8 +429,6 @@ class CallRowEmulationTest(unittest.TestCase):
         return named
 
     def site_state(self, row: int, rng: random.Random) -> dict:
-        """A random state with a 16-byte aligned RSP (the game's RSP at a call), and, when the game function keeps a
-        frame pointer, that register pointing into the stack above RSP (as its prolog would have left it)."""
         state = fresh_state(rng)
         state['gpr']['RSP'] &= ~0xF
         r = self.twin.rows[row]
@@ -474,8 +440,6 @@ class CallRowEmulationTest(unittest.TestCase):
         return state
 
     def game_step(self, ctx: Context, row: int):
-        """One step through the game function's own .pdata: plant a caller return address where its unwind data
-        says the return address lives, and the walk must land on it."""
         sentinel = 0x1234_5678_9ABC
         probe = Context()
         ctypes.memmove(probe.addr, ctx.addr, CTX_SIZE)

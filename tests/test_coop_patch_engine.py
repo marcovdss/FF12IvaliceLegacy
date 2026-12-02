@@ -1,21 +1,3 @@
-"""Host tests for the co-op patch layer (native/coop/src/patch, MinHook 1.3.4). No game run, nothing deployed.
-
-* static: the generated site table is current (gen_site_table.py --check), the PATCH rows and their hook windows
-  are sane, no address constant >= SizeOfImage in src/patch is untagged, the MinHook pin and notice are present,
-  and the shipped DLL links MinHook without any new export;
-* image twin: the test DLL maps FFXII_TZA.exe (read-only input, SHA-256 pinned by sites.inc) at 0x120000 in this
-  process and runs the real preflight/install/rollback on it: a wrong byte gives zero writes (image, protections,
-  near-image allocations and MinHook calls all unchanged); install hooks every PATCH row or none; every failure
-  path restores the image byte for byte; the arm flags open exactly the expected gates;
-* unicorn equivalence: for every PATCH row, the original bytes and the hooked path (MinHook's jump, relay, our stub
-  and MinHook's trampoline; for the 16 call rows the retargeted call, the island, our call stub and the callee)
-  run from the same random machine state and must leave the same registers, flags,
-  XMM registers, memory (outside our own module and the dead stack below RSP) and continuation, with the gate
-  closed, with the gate open and stale liveness, and with a fresh liveness and a pass-through handler.
-
-Needs the pinned MSYS2 g++ (ILC_REQUIRE_NATIVE=1 makes its absence a failure), IVALICE_LEGACY_GAME for the exe,
-unicorn and capstone; the site-table drift check also needs ILC_SITE_TABLE (the site table JSON) and numpy.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -37,6 +19,7 @@ COOP = ROOT / 'native' / 'coop'
 sys.path.insert(0, str(COOP))
 
 import build as coop_build  # noqa: E402
+from coop_native_support import scratch_dir  # noqa: E402
 
 try:
     import unicorn
@@ -56,8 +39,19 @@ GAME = os.environ.get('IVALICE_LEGACY_GAME')
 SITE_TABLE = os.environ.get('ILC_SITE_TABLE')
 SITES_INC = COOP / 'src' / 'patch' / 'sites.inc'
 TWIN_BASE, TWIN_SIZE, TIMESTAMP = 0x120000, 0x2F76000, 0x5DCA7FD7
-# PATCH rows in the site table: 81, of which 25 are call-type rows hooked through call islands (the rest by MinHook).
-PATCH_ROWS, CALL_ROWS = 81, 25
+# PATCH rows in the site table: 86, of which 29 are call-type rows hooked through call islands (the rest by MinHook).
+PATCH_ROWS, CALL_ROWS = 90, 33
+STAGE_ROWS = ['LM-12', 'LM-V1', 'LM-V2', 'LM-V3']
+INPUT_ROWS = ['IN-G', 'IN-G2', 'HN-1', *[f'IG-V{k}' for k in range(1, 12)], 'HN-V1', 'HN-V2']
+CHR_GATE_ROWS = ['LM-V9', 'LM-V10', 'LM-V11']
+PARTY_STAGE_ROWS = ['RI-01', 'RI-02', 'RI-03', *[f'RI-V{k}' for k in range(1, 31)]]
+BACKDROP_ROWS = ['BD-01', 'BD-02', 'BD-03', 'BD-04', 'BD-06', 'BD-08', 'BD-09', 'BD-V1', 'BD-V2', 'BD-V4', 'BD-V5',
+                 'BD-V7']
+MENU_AA_ROWS = ['AA-01@', 'AA-01', 'AA-V1', 'AA-V1b', 'AA-V2', 'AA-V2b', 'AA-V5', 'AA-V6', 'AA-V7', 'AA-V7b']
+KO_HOLD_ROWS = ['KH-01', 'KH-02', 'KH-03', 'KH-05', 'KH-06', 'KH-07', 'KH-09', 'KH-10', 'KH-12', 'KH-13']
+CAMERA_CLAMP_ROWS = ['SC-01', 'SC-02', 'SC-03', 'SC-04', 'SC-05', 'SC-06', 'SC-07']
+KO_END_ROWS = ['KH-14', 'KH-15', 'KH-16', 'KH-17', 'KH-18', 'KH-19', 'KH-20', 'KH-21', 'KH-22', 'KH-23', 'KH-24',
+               'KH-25', 'KH-26']
 
 # patch::result
 OK, BAD_BASE, BAD_TIMESTAMP, BAD_SIZE, SITE_MISMATCH = 0, 1, 4, 5, 7
@@ -91,8 +85,6 @@ def checked(row: dict) -> bytes:
 
 
 def untagged_constants(line: str) -> list[str]:
-    """Hex literals >= SizeOfImage on a line without a `// ... VA` or `// ... NOTADDR` tag (every address in our
-    source is an RVA below 0x2F76000, or says it is a VA)."""
     if re.search(r'//.*\b(VA|NOTADDR)\b', line):
         return []
     code = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)  # byte strings are not address constants
@@ -107,8 +99,196 @@ class PatchStaticTest(unittest.TestCase):
         cls.rows = site_rows()
 
     def test_rows_parse(self):
-        self.assertEqual(len(self.rows), 190)   # 0.1.60: + HH-V1..HH-V7 and PH-V1..PH-V4 (verify-only INFO rows)
-        self.assertIn('#define ILC_SITE_COUNT 190', SITES_INC.read_text(encoding='utf-8'))
+        self.assertEqual(len(self.rows), 320)   # HH-V1..HH-V8, PH-V1..PH-V4, the BD, AA, KH and SC rows are verify-only INFO rows
+        self.assertIn('#define ILC_SITE_COUNT 320', SITES_INC.read_text(encoding='utf-8'))
+
+    def test_the_first_log_windows_own_draw_pin(self):
+        rows = [r for r in self.rows if r['id'] == 'HH-V8']
+        self.assertEqual(len(rows), 1, 'HH-V8 present once')
+        r = rows[0]
+        self.assertEqual((r['rva'], r['length'], r['policy'], r['subsystem']), (0x12624B, 16, 'INFO', 'RENDER'))
+        self.assertEqual(checked(r), bytes.fromhex('0f850b0100000fbae11c0f8201010000'),
+                         'starts after the cmp at 0x246245 that Vision No Minimap hooks')
+        ids = [row['id'] for row in self.rows]
+        self.assertEqual(ids.index('HH-V8') + 1, ids.index('DN-01'), 'appended: no earlier row number moves')
+
+    def test_the_never_draw_switch_row(self):
+        rows = [r for r in self.rows if r['id'] == 'DN-01']
+        self.assertEqual(len(rows), 1, 'DN-01 present once')
+        r = rows[0]
+        self.assertEqual((r['rva'], r['length'], r['kind'], r['policy'], r['subsystem']),
+                         (0x12623A, 8, 'DETOUR', 'PATCH', 'RENDER'))
+        self.assertEqual(checked(r), bytes.fromhex('8b4b408bc1c1e818'), 'mov ecx,[rbx+40]; mov eax,ecx; shr eax,18')
+        self.assertEqual(r['hook_len'], 5, 'two whole instructions under the jump; 0x24623F on runs from the site')
+        self.assertTrue(r['flags'] & 0x08, 'OPTIONAL: another mod owning this point skips it, nothing else refused')
+        self.assertFalse(r['flags'] & 0x01, 'no branch lands inside the window')
+        self.assertLessEqual(r['rva'] + 8, 0x126245, "ends before The Insurgent's Vision's hook at 0x246245")
+        ids = [row['id'] for row in self.rows]
+        appended = (STAGE_ROWS + INPUT_ROWS + CHR_GATE_ROWS + ['IG-V12'] + PARTY_STAGE_ROWS +
+                    ['MC-08', *[f'MC-V{k}' for k in range(1, 18)]] + BACKDROP_ROWS + MENU_AA_ROWS + ['RI-V31'] +
+                    KO_HOLD_ROWS + CAMERA_CLAMP_ROWS + KO_END_ROWS)
+        self.assertEqual(ids[ids.index('DN-01') + 1:], appended,
+                         'appended: no earlier row number moves')
+
+    def test_the_main_menu_stage_rows(self):
+        by_id = {r['id']: (k, r) for k, r in enumerate(self.rows)}
+        expect = {'LM-12': (0x10BA5D, 'e86e63f5ff'), 'RI-01': (0x10BEC7, 'e82434f5ff'), 'RI-02': (0x1F4350, 'e85babfdff'),
+                  'RI-03': (0x10BB62, 'e8594a0b00')}
+        for sid, (rva, stock) in expect.items():
+            with self.subTest(sid):
+                r = by_id[sid][1]
+                self.assertEqual((r['rva'], r['length'], r['kind'], r['policy'], r['subsystem'], r['hook_len']),
+                                 (rva, 5, 'CALL', 'PATCH', 'RENDER', 5))
+                self.assertEqual(checked(r), bytes.fromhex(stock))
+                self.assertEqual(r['flags'], 0x08, 'OPTIONAL, no branch inside the call')
+        gates = {'LM-V1': 'LM-12', 'LM-V2': 'LM-12', 'LM-V3': 'LM-12', 'LM-V9': 'LM-12', 'LM-V10': 'LM-12',
+                 'LM-V11': 'LM-12', **{f'RI-V{k}': 'RI-01' for k in range(1, 8)},
+                 **{f'RI-V{k}': 'RI-02' for k in range(8, 13)}, 'RI-V13': 'RI-03',
+                 **{f'RI-V{k}': 'LM-12' for k in range(14, 31)}}
+        for sid, gated in gates.items():
+            with self.subTest(sid):
+                r = by_id[sid][1]
+                self.assertEqual((r['kind'], r['policy'], r['subsystem']), ('VERIFY', 'GATE', 'RENDER'))
+                self.assertEqual(int(r['gate']), by_id[gated][0], f'{sid} gates {gated}')
+        for gone in ('LM-02', 'LM-27', 'RC-1', 'RC-2', 'RC-3', 'RC-4', *[f'RC-V{k}' for k in range(1, 12)],
+                     *[f'LM-V{k}' for k in (4, 5, 6, 7, 8, 12, 13, 14)]):
+            self.assertNotIn(gone, by_id, 'retired rows')
+        stage = {k: by_id[k][1] for k in ('LM-12', 'LM-V1', 'RI-01', 'RI-V7', 'RI-03', 'RI-V13')}
+        self.assertEqual(stage['LM-12']['rva'] + 5, stage['LM-V1']['rva'], 'the gallery block starts after the query')
+        self.assertEqual(stage['RI-V7']['rva'] + stage['RI-V7']['length'], stage['RI-01']['rva'],
+                         'the stock callback pinned up to the draw row')
+        self.assertEqual(stage['RI-03']['rva'] + 5, stage['RI-V13']['rva'], 'the close answer test right after the call')
+
+    def test_the_ko_hold_rows(self):
+        by_id = {r['id']: r for r in self.rows}
+        expect = {'KH-01': (0x307880, 35, '8189940200000000010'), 'KH-02': (0x3072E0, 21, '8b8194020000257ffafdff'),
+                  'KH-03': (0x3072A0, 18, '81899402000000100000668991b6030000c3'),
+                  'KH-05': (0x2FD820, 45, '40565741574883ec70'), 'KH-06': (0x304C40, 64, '48897424105748'),
+                  'KH-07': (0x304010, 39, '80a1b7040000fd'), 'KH-09': (0x2FC410, 36, '40555748'),
+                  'KH-10': (0x3FF240, 127, '48895c2408574883ec20448b4104'), 'KH-12': (0x0EE600, 10, '8bc1480305274fd701c3'),
+                  'KH-13': (0x28B7F0, 99, '4883ec28488bd14885c9')}
+        for sid, (rva, length, head) in expect.items():
+            with self.subTest(sid):
+                r = by_id[sid]
+                self.assertEqual((r['rva'], r['length'], r['kind'], r['policy'], r['subsystem'], r['gate'], r['hook_len']),
+                                 (rva, length, 'VERIFY', 'INFO', 'RENDER', 'ILC_SITE_NO_GATE', 0))
+                self.assertTrue(r['expected'].hex().startswith(head))
+        six = by_id['KH-06']['expected']
+        self.assertEqual(six[55:59], bytes.fromhex('a80d0000'), 'the motion list at context +0xDA8')
+        ten = by_id['KH-10']['expected']
+        self.assertEqual(ten[41:45], bytes.fromhex('488d1c49'), 'entries of 0x30: lea rbx, [rcx + rcx*2]')
+        self.assertEqual(ten[99:102], bytes.fromhex('f60302'), 'test byte [entry], 2')
+        self.assertEqual(ten[123:127], bytes.fromhex('488b4318'), 'M at entry +0x18')
+        self.assertNotIn('KH-11', by_id, 'the lookup is read, not called: no pin on its jmp')
+
+    def test_the_camera_clamp_rows(self):
+        by_id = {r['id']: r for r in self.rows}
+        ids = [r['id'] for r in self.rows]
+        self.assertEqual(ids[-20:-13], CAMERA_CLAMP_ROWS, 'appended after the KH rows: no earlier row number moves')
+        self.assertEqual(ids.index('KH-13') + 1, ids.index('SC-01'))
+        expect = {'SC-01': (0x262A5C, 41, '488d0d'), 'SC-02': (0x262B01, 20, '89b9d4000000c781d000000001000000'),
+                  'SC-03': (0x26222D, 25, '0f1006488d1d'), 'SC-04': (0x2ABD60, 42, '4c8bdc564881ecd0000000'),
+                  'SC-05': (0x2AC0CA, 19, 'f30f1199c4000000c781c000000002000000e9'),
+                  'SC-06': (0x20B03E, 17, '0f57db488bd74c8d8640030000498bcee8'), 'SC-07': (0x262100, 16, '833d')}
+        for sid, (rva, length, head) in expect.items():
+            with self.subTest(sid):
+                r = by_id[sid]
+                self.assertEqual((r['rva'], r['length'], r['kind'], r['policy'], r['subsystem'], r['gate'], r['hook_len']),
+                                 (rva, length, 'VERIFY', 'INFO', 'RENDER', 'ILC_SITE_NO_GATE', 0))
+                self.assertTrue(r['expected'].hex().startswith(head))
+        one = by_id['SC-01']['expected']
+        lo = 0x262A5C + 7 + struct.unpack_from('<i', one, 3)[0] + 0x120000
+        hi = 0x262A5C + 14 + struct.unpack_from('<i', one, 10)[0] + 0x120000
+        self.assertEqual((lo, hi), (0x2AED630, 0x2AEDD30), 'the 8 slots of 0xE0 the stage picks from')
+        self.assertEqual(one[20:26], bytes.fromhex('83b9d0000000'), 'used at slot +0xD0')
+        self.assertEqual(by_id['SC-04']['expected'][29:35], bytes.fromhex('8b81c0000000'), 'mode at rec +0xC0')
+
+    def test_the_ko_end_pose_rows(self):
+        by_id = {r['id']: r for r in self.rows}
+        ids = [r['id'] for r in self.rows]
+        self.assertEqual(ids[-13:], KO_END_ROWS, 'appended after the SC rows: no earlier row number moves')
+        expect = {'KH-14': (0x2F924B, 56, '410fb74518'), 'KH-15': (0x2FA3AF, 31, '410fb74516'),
+                  'KH-16': (0x2F87CB, 32, '410fb74018'), 'KH-17': (0x30A93F, 42, '488bcbe8'),
+                  'KH-18': (0x303A10, 74, '4053'), 'KH-19': (0x3082F5, 30, 'f7839402000000000100'),
+                  'KH-20': (0x30836D, 30, '8b8394020000a820'), 'KH-21': (0x30736D, 21, '8d8ff9dfffff'),
+                  'KH-22': (0x2FDC34, 51, 'b80200000041'), 'KH-23': (0x306CBF, 27, '85d27410'),
+                  'KH-24': (0x307547, 65, '0fb68b0b040000'), 'KH-25': (0x2FC4AA, 76, '8b0d'),
+                  'KH-26': (0x1CE406, 22, '81600cffff7fff')}
+        for sid, (rva, length, head) in expect.items():
+            with self.subTest(sid):
+                r = by_id[sid]
+                self.assertEqual((r['rva'], r['length'], r['kind'], r['policy'], r['subsystem'], r['gate'], r['hook_len']),
+                                 (rva, length, 'VERIFY', 'INFO', 'RENDER', 'ILC_SITE_NO_GATE', 0))
+                self.assertTrue(r['expected'].hex().startswith(head))
+        clip_end = by_id['KH-14']['expected']
+        self.assertEqual(clip_end[39:48], bytes.fromhex('410fb7842496000000'), 'track +0x96')
+        self.assertEqual(clip_end[48:50], bytes.fromhex('a840'), 'bit 6 loops')
+        self.assertEqual(by_id['KH-18']['expected'][-5:], bytes.fromhex('e9e6110000'), 'tail jump to 0x424C40')
+        self.assertEqual(by_id['KH-21']['expected'][11:16], bytes.fromhex('b8a3000000'), '0x2007, 0x2008, 0x200C, 0x200E')
+        self.assertLess(by_id['KH-19']['rva'], by_id['KH-20']['rva'], 'range before once')
+        finish = by_id['KH-22']['expected']
+        self.assertEqual(finish[12:16], bytes.fromhex('66894304'), 'track state 2')
+        self.assertEqual(finish[32:51], bytes.fromhex('488b87c80200' '00480fbae80c488987c8020000'), 'M +0x2C8 bit 12')
+        stance = by_id['KH-23']['expected']
+        self.assertEqual(stance[4:18], bytes.fromhex('80a10b040000fd' '80890b04000001'), 'drawn: +0x40B bit 1 off, bit 0 on')
+        bank = by_id['KH-24']['expected']
+        self.assertEqual(bank[25:31], bytes.fromhex('8b832c040000'), 'drawn: the weapon-type bank +0x42C')
+        self.assertEqual(bank[17:23], bytes.fromhex('8b8330040000'), 'sheathed: the base bank +0x430')
+        self.assertEqual(by_id['KH-25']['expected'][6:12], bytes.fromhex('83e901742683'), 'pass 1 and 2 only filter')
+        step = by_id['KH-26']['expected']
+        self.assertEqual((step[:7], step[15:]), (bytes.fromhex('81600cffff7fff'), bytes.fromhex('814b0c00008000')),
+                         'the pause bit 23 around the gallery\'s own 0x41C410 call')
+
+    @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (exe read-only)')
+    def test_the_ko_hold_signatures_are_unique_in_the_exe(self):
+        exe = (Path(GAME) / 'x64' / 'FFXII_TZA.exe').read_bytes()
+        pe = struct.unpack_from('<I', exe, 60)[0]
+        count, optional = struct.unpack_from('<H', exe, pe + 6)[0], struct.unpack_from('<H', exe, pe + 20)[0]
+        text = None
+        for i in range(count):
+            sec = pe + 24 + optional + 40 * i
+            if exe[sec:sec + 8].rstrip(b'\0') == b'.text':
+                vsize, rva, rsize, offset = struct.unpack_from('<4I', exe, sec + 8)
+                text = (rva, exe[offset:offset + rsize])
+        self.assertIsNotNone(text)
+        legacy = json.loads((COOP / 'tools' / 'sites_legacy.json').read_text(encoding='utf-8'))['sites']
+        for site in (s for s in legacy if s['id'] in KO_HOLD_ROWS + KO_END_ROWS):
+            with self.subTest(site['id']):
+                pattern = re.compile(b''.join(b'.' if t == '??' else re.escape(bytes([int(t, 16)]))
+                                              for t in site['signature']['pattern'].split()), re.S)
+                hits = [text[0] + m.start() for m in pattern.finditer(text[1])]
+                self.assertEqual(hits, [int(site['rva'], 16)], 'one hit, at the row')
+        self.assertEqual(sorted(s['id'] for s in legacy if s['id'] in KO_HOLD_ROWS), KO_HOLD_ROWS)
+        self.assertEqual(sorted(s['id'] for s in legacy if s['id'] in KO_END_ROWS), KO_END_ROWS)
+        for site in (s for s in legacy if s['id'] in CAMERA_CLAMP_ROWS):
+            with self.subTest(site['id']):
+                pattern = re.compile(b''.join(b'.' if t == '??' else re.escape(bytes([int(t, 16)]))
+                                              for t in site['signature']['pattern'].split()), re.S)
+                hits = [text[0] + m.start() for m in pattern.finditer(text[1])]
+                self.assertEqual(hits, [int(site['rva'], 16)], 'one hit, at the row')
+        self.assertEqual(sorted(s['id'] for s in legacy if s['id'] in CAMERA_CLAMP_ROWS), CAMERA_CLAMP_ROWS)
+
+    def test_the_main_menu_input_rows(self):
+        by_id = {r['id']: (k, r) for k, r in enumerate(self.rows)}
+        expect = {'IN-G': (0x1305A3, 'e8187cffff'), 'IN-G2': (0x130666, 'e8557bffff'), 'HN-1': (0x125580, 'e8bb231200')}
+        for sid, (rva, stock) in expect.items():
+            with self.subTest(sid):
+                r = by_id[sid][1]
+                self.assertEqual((r['rva'], r['length'], r['kind'], r['policy'], r['subsystem'], r['hook_len']),
+                                 (rva, 5, 'CALL', 'PATCH', 'RENDER', 5))
+                self.assertEqual(checked(r), bytes.fromhex(stock))
+                self.assertEqual(r['flags'], 0x08, 'OPTIONAL, no branch inside the call')
+        gates = {**{f'IG-V{k}': 'IN-G' for k in range(1, 13)}, 'HN-V1': 'HN-1', 'HN-V2': 'HN-1'}
+        for sid, gated in gates.items():
+            with self.subTest(sid):
+                r = by_id[sid][1]
+                self.assertEqual((r['kind'], r['policy'], r['subsystem']), ('VERIFY', 'GATE', 'RENDER'))
+                self.assertEqual(int(r['gate']), by_id[gated][0], f'{sid} gates {gated}')
+        toggle = by_id['IG-V5'][1]
+        self.assertLessEqual(toggle['rva'] + toggle['length'], 0x164CC4, "ends before The Insurgent's Companions' 0x284CC4")
+        self.assertEqual(by_id['IG-V12'][1]['rva'], 0x164CCD, 'starts after the 3-byte test Companions rewrites')
+        hand = by_id['HN-V1'][1]
+        self.assertEqual(hand['rva'] + hand['length'], by_id['HN-1'][1]['rva'], 'the context build ends at the call')
 
     def test_patch_rows_and_hook_windows(self):
         patch = [r for r in self.rows if r['policy'] == 'PATCH']
@@ -123,14 +303,17 @@ class PatchStaticTest(unittest.TestCase):
                 else:
                     self.assertEqual((r['hook_len'], r['tail']), (0, b''))
         interior = {r['id'] for r in self.rows if r['flags'] & 0x01}
-        # MN-V1 (a verify-only check of the name lookup), WT-V1/WT-V3 (the Wait engine's acquire and aggregate) and
-        # HD-V3 (the HUD's text parameter init) have a possible branch or a dword that could be one into their range;
-        # so do the battle log's gates HR-V1 (its own short jumps over the flag stores), HR-V3, HR-V4 and KR-V1:
-        # harmless for rows that are only compared, never written. So do the Target Info give-back's TI-V1, TI-V5
-        # and TI-V9 (branches inside the owner tick, the window update and the request entry they pin).
-        # 0.1.60: the overlay's hide and party-HUD pins HH-V4, PH-V3 and PH-V4 too (branches into the code they pin).
         self.assertEqual(interior, {'CL-02', 'RT-07', 'MN-V1', 'WT-V1', 'WT-V3', 'HD-V3', 'HR-V1', 'HR-V3', 'HR-V4',
-                                    'KR-V1', 'TI-V1', 'TI-V5', 'TI-V9', 'HH-V4', 'PH-V3', 'PH-V4'})
+                                    'KR-V1', 'TI-V1', 'TI-V5', 'TI-V9', 'HH-V4', 'PH-V3', 'PH-V4',
+                                    'LM-V1', 'LM-V3', 'LM-V9', 'RI-V6', 'RI-V8', 'RI-V11', 'RI-V16', 'RI-V17',
+                                    'RI-V23', 'RI-V30',
+                                    'IG-V1', 'IG-V3', 'IG-V4', 'IG-V5', 'IG-V7', 'IG-V8', 'IG-V9', 'IG-V12',
+                                    *[f'MC-V{k}' for k in (1, 2, 3, 4, 5, 6, 7, 9, 12, 15, 16)],
+                                    'BD-01', 'BD-02', 'BD-06', 'BD-08', 'BD-09', 'BD-V1', 'BD-V2', 'BD-V4', 'BD-V7',
+                                    'AA-01', 'AA-V1', 'AA-V1b', 'AA-V2', 'AA-V2b', 'AA-V5', 'AA-V6', 'AA-V7', 'AA-V7b',
+                                    'KH-01', 'KH-05', 'KH-06', 'KH-09', 'KH-10', 'KH-13',
+                                    'SC-01', 'SC-03', 'SC-04', 'SC-05', 'SC-06', 'KH-15', 'KH-17', 'KH-18',
+                                    'KH-23', 'KH-24', 'KH-25', 'KH-26'})
         self.assertFalse(interior & {r['id'] for r in patch}, 'an INTERIOR row is a port site')
         # Hook windows overlap no other row (INFO rows included).
         for a in patch:
@@ -185,7 +368,7 @@ def built() -> dict:
     if not CAN_BUILD:
         raise AssertionError(f'native toolchain unavailable: {COMPILER} (ILC_REQUIRE_NATIVE=1)')
     if not _built:
-        temp = Path(tempfile.mkdtemp(prefix='ilc-patch-test-'))
+        temp = scratch_dir('ilc-patch-test-')
         _built['manifest'] = coop_build.build(COMPILER.resolve(), temp)
         _built['dll'] = temp / coop_build.DLL_NAME
         _built['test'] = coop_build.build_test_dll(COMPILER.resolve(), temp / 'test')
@@ -248,7 +431,6 @@ class IslandInfo(ctypes.Structure):
 
 
 def call_offset(row: dict):
-    """Offset of the E8 in a call row's window (rel32 rewrite, no MinHook), or None for a MinHook row."""
     e = row['expected']
     if row['policy'] != 'PATCH':
         return None
@@ -260,7 +442,6 @@ def call_offset(row: dict):
 
 
 def written_bytes(row: dict) -> range:
-    """RVAs a hooked row changes: MinHook's five-byte jump, or a call row's four rel32 bytes."""
     k = call_offset(row)
     if k is None:
         return range(row['rva'], row['rva'] + 5)
@@ -297,12 +478,10 @@ def regions(start: int, end: int) -> list[tuple]:
 
 
 def near_private(start: int = 0x10000, end: int = TWIN_BASE + TWIN_SIZE + 0x40000000) -> list[tuple]:
-    """Committed private regions within MinHook's 1 GiB search range around the twin (its buffers land here)."""
     return [r for r in regions(start, end) if r[2] == 0x1000 and r[4] == 0x20000]
 
 
 class Twin:
-    """The test DLL and the image twin, shared by the test classes (one MinHook instance per process)."""
     _instance = None
 
     @classmethod
@@ -380,7 +559,6 @@ class Twin:
         return info
 
     def call_returns(self) -> dict:
-        """Return address -> callee for every call row (what the original `call` pushes and where it goes)."""
         out = {}
         for row in self.calls:
             r = self.rows[row]
@@ -596,7 +774,6 @@ PAGE = 0x1000
 
 
 class Emulator:
-    """One unicorn instance holding the hooked twin, the test DLL and MinHook's buffers, copied from this process."""
 
     budget = 20000  # instructions per emu_start before a run counts as "never left"
 
@@ -664,13 +841,10 @@ class Emulator:
         return True
 
     def write_code(self, address: int, data: bytes):
-        """Write code and drop unicorn's translated blocks, which would otherwise keep running the old bytes."""
         self.uc.mem_write(address, data)
         self.uc.ctl_flush_tb()
 
     def force_gate(self, row: int, open_: bool):
-        """Open or close a row's gate in the emulator only: the gate byte, and for a call row also the slot its
-        entry jumps through (slow path when open, the callee when closed), as recompute_gates would."""
         self.uc.mem_write(self.twin.addresses.gate_array + row, b'\1' if open_ else b'\0')
         if row in self.twin.calls:
             island = self.twin.island(row)
@@ -680,8 +854,6 @@ class Emulator:
         self.write_code(CLOCK_PAGE, b'\x48\xB8' + struct.pack('<Q', value) + b'\xC3')  # mov rax, value; ret
 
     def run(self, start: int, allowed, state: dict, probe=None, on_callee=None) -> dict:
-        """Run from `state` until execution leaves `allowed`; callees are returned from at once. Memory is put back
-        afterwards; `probe(uc)` reads anything else before that."""
         uc = self.uc
         for name, value in state['gpr'].items():
             uc.reg_write(getattr(X, f'UC_X86_REG_{name}'), value)
@@ -702,8 +874,6 @@ class Emulator:
             rsp = uc.reg_read(X.UC_X86_REG_RSP)
             top = struct.unpack('<Q', uc.mem_read(rsp, 8))[0]
             if (insn is None or insn.mnemonic != 'call') and self.call_returns.get(top) == self.exit:
-                # A call row's stub tail-jumped into the callee with the game's own return address on the stack:
-                # the same callee, entered exactly as the original `call` enters it.
                 self.calls.append(self.exit)
                 if on_callee:
                     on_callee(uc, self.exit)
@@ -737,8 +907,6 @@ class Emulator:
 
 
 def fix_state(uc, sid: str, state: dict) -> dict:
-    """Rows whose hook window dereferences a pointer it loaded (FP-04: mov rcx,[rdi+8]; mov rax,[rcx]) need that
-    pointer to be readable: RDI is pointed at a scratch slot that holds a scratch address."""
     if sid == 'FP-04':
         uc.mem_write(SCRATCH + 0x18, struct.pack('<Q', SCRATCH + 0x200))
         state['gpr']['RDI'] = SCRATCH + 0x10
@@ -858,7 +1026,6 @@ class TrampolineEquivalenceTest(unittest.TestCase):
         self.assertEqual(len(passed), len(twin.patch))
 
     def test_instrument_detects_a_wrong_trampoline(self):
-        """Control: corrupt one byte of a trampoline copy in the emulator only; equivalence must fail."""
         twin, emu, uc = self.twin, self.emu, self.emu.uc
         row = twin.index['FW-01']  # lea eax,[rdx-0xB]; cmp eax,0x10
         info = twin.info(row)

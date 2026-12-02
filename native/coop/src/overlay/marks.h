@@ -1,15 +1,11 @@
-// Ivalice Legacy co-op overlay: the themed composites (Phase 8, E2-E4): the command window and its tab, the focused-row
-// bar, the gauges, and the layered marks (glove, chevrons, seat diamond, dot, status icons) drawn from the active
-// theme's tokens and recipes. Pure: reads the active theme (theme.h) and its arguments, writes the batch; no state, no
-// C runtime call; the render thread and the host tests call it.
-//
-//  * window: the theme's shape (rounded, crisp = small radius, chamfered: the top-left and bottom-right corners cut),
-//    the vertical gradient of 2..4 stops (stacked glass bands, each computing the whole window's shape), the rim with
-//    its dimming toward the bottom, the sheen (soft: a band over the top; line: a one-unit highlight under the top edge;
-//    diag: the shader's diagonal sheen), an inner line, an outer ink keyline and a halo as extra quads underneath.
-//  * gauges: A rounded (glass, radius = height / 2), B square with ticks, C slanted (every part skewed by slant x
-//    height, the trail hatched); the fill is clamped to the trough (no stencil).
-//  * recipes: one SDF quad per layer of the icon glyph (THEME-FORMAT.md 3), colours resolved here.
+// Themed composites: the command window and its tab, the focused-row bar, the gauges and the layered marks (glove,
+// chevrons, seat diamond, dot, status icons), from the active theme's tokens and recipes. Pure: reads the active theme
+// and its arguments, writes the batch; no CRT call.
+//   * window: rounded, crisp or chamfered; a 2..4 stop gradient as stacked glass bands, each computing the whole
+//     window's shape; inner line, outer keyline and halo as extra quads underneath.
+//   * gauges: A rounded, B square with ticks, C slanted (every part skewed by slant x height); the fill is clamped to
+//     the trough (no stencil).
+//   * recipes: one SDF quad per layer of the icon glyph (THEME-FORMAT.md 3).
 #pragma once
 
 #include <stdint.h>

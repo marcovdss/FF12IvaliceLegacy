@@ -1,4 +1,3 @@
-"""Clan ledger contracts: validation, grants and per-save sidecar sessions."""
 from pathlib import Path
 import unittest
 

@@ -1,19 +1,18 @@
-// Ivalice Legacy co-op module: the steering remap (see remap.h).
 #include "party/remap.h"
 
 namespace ilc::party {
 namespace {
 
 patch::record_slot<remap_record> g_slot;
-volatile uint32_t g_published = 0;  // game thread: the last sequence published
-volatile uint32_t g_retired = 0;    // co-op thread: the last sequence retired
+volatile uint32_t g_published = 0;  // game thread
+volatile uint32_t g_retired = 0;    // co-op thread
 
 bool newer(uint32_t a, uint32_t b)
 {
     return static_cast<int32_t>(a - b) > 0;
 }
 
-}  // namespace
+}
 
 void remap_publish(uint32_t seq, uint32_t epoch, uint64_t generation, uint32_t mask,
                    const movement::steer_entry* slots, uint64_t now_ms)
@@ -94,4 +93,4 @@ void remap_test_reset()
     __atomic_store_n(&g_retired, 0u, __ATOMIC_RELEASE);
 }
 
-}  // namespace ilc::party
+}

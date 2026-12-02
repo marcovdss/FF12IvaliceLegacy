@@ -120,7 +120,7 @@ class BoardPortTest(unittest.TestCase):
     def test_round_two_role_constraints(self):
         ids = {j['name']:{c['licenseId'] for c in j['cells']} for j in RECIPE['jobs']}
         self.assertFalse(ids['Gunner'] & (set(range(126,136))|{349,350}))
-        # Job stat trainings (0.5.0): deep Battle/Magick Lores and HP Lore 11/12 only as each job's own two.
+        # Job stat trainings: deep Battle/Magick Lores and HP Lore 11/12 only as each job's own two.
         training = json.loads((Path(__file__).resolve().parents[1]/'patches/stat_training.json').read_text(encoding='utf-8'))
         own = {t['job']: {s['licenseId'] for s in t['steps']} for t in training['trainings']}
         for name, values in ids.items():
@@ -136,10 +136,8 @@ class BoardPortTest(unittest.TestCase):
 
 
 class LicenseMovesTest(unittest.TestCase):
-    """BaseJobs 0.7.0 (0.1.35): Telekinesis Knight -> Warrior, White Magick 12 Knight -> White Mage, White Magick 5 off
-    the Lancer, Achilles Mystic -> Gunner. Whole licenses move; no license node (LP, contents, name) changes."""
     OWNERS = {299: {'Warrior'}, 210: {'White Mage'}, 186: {'White Mage'}, 286: {'Gunner'}}
-    # The deployed 0.6.0 boards these six replace, kept as each job's known previous winner.
+    # The deployed boards these six replace, kept as each job's known previous winner.
     PREVIOUS = {'White Mage': 'c8b21578fdde2535953b1b01de5f1190bf0f2c432ac1a00d0ded1141aaca674d',
                 'Lancer': '1fdd02aae60731dac50526ae31890291dee23b95c519e9d929320e40a34824b8',
                 'Gunner': '1bbf86d0dfb3d52276ce234fdea5583fa7f2a4464f1697b6fe88812080490fd4',

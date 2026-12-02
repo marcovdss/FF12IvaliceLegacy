@@ -1,8 +1,3 @@
-"""0.1.35 Proficiency side of the base-jobs release: Zanshin I grants Haste only when the Samurai is not Hasted (S-1),
-Zanshin II-1 is the dodge and II-2 adds parry and block (S-2), Detonate I-3 counts Confused foes (T-1 A), and Suppression
-can never take more than half of a foe's charge between two of its actions (G-1, held by the per-foe push budget).
-
-The budget checks run against the repo runtime and, when IVALICE_LEGACY_COMPOSED names it, the deployable runtime."""
 from pathlib import Path
 import os
 import unittest
@@ -87,7 +82,6 @@ class RulesTest(unittest.TestCase):
         ''')
 
     def test_max_suppression_stack_wants_more_than_half_the_charge(self):
-        # The study's lock: the pure rule asks for 70% of the charge per shot. The runtime budget is what bounds it.
         self.lua.execute('''
           local s = S({job=2, weaponCt=50, targetStatus={slow=true},
                        charge={current=29000, required=30000, last=29000}})

@@ -1,32 +1,3 @@
-"""Host tests for the party list row additions (native/coop/src/hud/party_rows.*). No game run, nothing deployed; the
-exe is only read (IVALICE_LEGACY_GAME, a copy) for the image twin the patch layer installs on.
-
-* the site rows: HD-02 is an OPTIONAL RENDER call row on the party row update's call of the HP digits function,
-  HD-03 one on that function's call of the digit setter; HD-V9/HD-V11 (the HP digits function, the call's arguments)
-  gate HD-02 and HD-V10 (the digit setter) gates HD-03; signatures measured at one hit; on the twin all stock hooks
-  both, a gate or a rewritten call skips only its row, never the install;
-* the anchor table: row k of n at y = G40.y - gap * (n - 1 - k) under the stock and the reduced layout, mapped into
-  the canvas with one scale (15/13) from the stock bottom row at 970; the stock rows land exactly on the measured
-  party-target geometry (790 + 60 * visual row), the reduced bottom row on its reduced form; relayout's state picks
-  the geometry, any other state draws nothing;
-* the rules: time-left formatting (seconds, minutes, Doom/Petrify counters), seat numerals and colours (by seat or by
-  character), the low-HP threshold (the game's HP Critical bit or below a fifth, doubled under Bubble, never at 0 or
-  KO), the glow's pulse, the damage ghost's hold and drain, the status icons' order and cap;
-* the pass on a snapshot and the co-op thread's record: edge and numeral per row (G for gambit allies, struck through
-  with gambits off), the ghost on the HP gauge, statuses with time left, "Choosing..." and the target suffix,
-  party-target hands per seat, nothing for an Esper row, nothing without the record or a known geometry or with the
-  element off, the pass's own command cap; through the frame driver it is the first pass;
-* the co-op thread's record from a synthetic game: rows matched by member, gambits bit, colours by colour mode, the
-  geometry from relayout's state; withdrawn without a world;
-* the HP colour handlers called directly: a low-HP row forces the digits (the cache set to -1 around the call and put
-  back after it) and arms the glow for the digit setter call of that row only; a coloured row that recovers is forced
-  once more with the native colour; the element off or RENDER off is stock;
-* the NumberColors interplay: Legacy's number-colour script (battle pop-ups: the type and style tables, the palette
-  read-only) and this element (the party row's own digit colour argument) share no address;
-* unicorn on the hooked twin: the game's own party row code from the HP digits call: a low-HP row reaches the digit
-  setter with the glow colour and the cache comes back; a row that is not low early-exits as stock; both rows
-  disarmed is the stock path bit for bit.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -73,6 +44,7 @@ HP_GATES = {'HD-V9': ('HD-02', HP_DIGITS, '48 89 6c 24 18 48 89 74 24 20 57 48 8
 WHITE = 0x80808080
 HP_CRITICAL, BUBBLE, KO = 1 << 29, 1 << 28, 1
 PROTECT, SHELL, HASTE, POISON, SLOW, DOOM, PETRIFY, REGEN = 18, 19, 20, 8, 15, 6, 2, 25
+SILENCE = 9
 # relayout layout_state
 L_UNKNOWN, L_UNLOADED, L_INVALID, L_SETTLING, L_REDUCED, L_REDUCED_OTHER, L_FOREIGN, L_FAILED, L_BUSY, L_STOCK = range(10)
 STOCK, REDUCED, NONE = 0, 1, 0xFF
@@ -118,6 +90,7 @@ SIGNATURES = {
     'ILCT_RowsRowColour': ([u32, P(u8), P(u8), u32, u32], u32), 'ILCT_RowsColourRgba': ([u32], u32),
     'ILCT_RowsGhostStep': ([P(Ghost), u32, u32, u32, u64], u32),
     'ILCT_RowsPick': ([P(hd.Unit), u32, P(StatusPick), u32], u32),
+    'ILCT_RowsCycle': ([P(StatusPick), u32, u32, u64], u32),
     'ILCT_RowsReset': ([], None), 'ILCT_RowsPublish': ([P(RowsRecord)], None), 'ILCT_RowsRead': ([P(RowsRecord)], i32),
     'ILCT_RowsSetEnabled': ([i32], None), 'ILCT_RowsSetAttached': ([i32], None), 'ILCT_RowsSetImageBase': ([u64], None),
     'ILCT_RowsForceLayoutState': ([i32], None), 'ILCT_RowsConfigure': ([ctypes.c_void_p], None),
@@ -140,7 +113,6 @@ def declare(d):
 
 
 def scale(v: int) -> int:
-    """Layout units -> canvas units: 15/13, rounded half away from zero (the module's rule)."""
     p = v * 15
     return (p + 6) // 13 if p >= 0 else -((-p + 6) // 13)
 
@@ -304,8 +276,6 @@ class RulesTest(unittest.TestCase):
             self.assertEqual(len({self.anchor(geometry, n - 1, n).top for n in range(1, 5)}), 1)
 
     def test_stock_rows_match_the_measured_party_target_geometry(self):
-        # The measured party-target geometry (game facts): rows at 790 + 60 * visual row, the hand's sprite at x 1184 and
-        # 8 below the row top; reduced: 3/4 about (1972, 1027), 3 lower, 48x40, which the reduced bottom row matches.
         for rows in range(1, 5):
             for index in range(rows):
                 visual = 4 - rows + index
@@ -321,9 +291,6 @@ class RulesTest(unittest.TestCase):
             self.assertEqual(a.name_x, a.cursor_x + a.cursor_w - 2, 'the hand points at the name')
 
     def test_elements_are_placed_by_their_layout_entries(self):
-        # stock: E19 name (540, 8), E6 HP gauge (680, 36, 200, 22), MP number ends at 1040, G50 at (-32, +2) from G40
-        # with E1 (236, 0) and E0 (292, 29, 200); reduced: E19 (405, 3), E6 (510, 27, 150, 17), MP ends at 778, G50 at
-        # (-44, +2), E1 (165, 0), E0 (183, 20, 140).
         facts = {STOCK: dict(name=(540, 8), gauge=(680, 36, 200, 22), mp=1040, g50=(-32, 2), e1=(236, 0),
                              e0=(292, 29, 200), name_x=1246, label=80, numeral=80),
                  REDUCED: dict(name=(405, 3), gauge=(510, 27, 150, 17), mp=778, g50=(-44, 2), e1=(165, 0),
@@ -443,20 +410,49 @@ class RulesTest(unittest.TestCase):
         u = hd.Unit()
         for sid, ticks in ((POISON, 900), (PROTECT, 3000), (HASTE, 600), (SLOW, 6000), (DOOM, 5)):
             u.duration[sid] = ticks
+            u.status_timed |= 1 << sid
         out = (StatusPick * 8)()
         n = self.d.ILCT_RowsPick(ctypes.byref(u), 1, out, 8)
         self.assertEqual([(out[k].id, out[k].seconds) for k in range(n)],
-                         [(HASTE, 2), (PROTECT, 10), (POISON, 3), (DOOM, 4), (SLOW, 20)],
-                         'beneficial first, then the soonest to run out')
+                         [(POISON, 3), (DOOM, 4), (SLOW, 20), (HASTE, 2), (PROTECT, 10)],
+                         'ailments first, then buffs, each by the soonest to run out')
         n = self.d.ILCT_RowsPick(ctypes.byref(u), 1, out, 2)
-        self.assertEqual([out[k].id for k in range(n)], [HASTE, PROTECT])
+        self.assertEqual([out[k].id for k in range(n)], [POISON, DOOM])
         n = self.d.ILCT_RowsPick(ctypes.byref(u), 0, out, 8)
-        self.assertEqual([out[k].id for k in range(n)], [PROTECT, HASTE, DOOM, POISON, SLOW],
+        self.assertEqual([out[k].id for k in range(n)], [DOOM, POISON, SLOW, PROTECT, HASTE],
                          'unknown tick scale: times unknown (then by bit), Doom keeps its counter')
         self.assertEqual(self.d.ILCT_RowsPick(ctypes.byref(hd.Unit()), 1, out, 8), 0)
+
+    def test_which_statuses_are_beneficial(self):
         self.assertEqual([self.d.ILCT_RowsBeneficial(k) for k in (PROTECT, SHELL, HASTE, REGEN, 30, POISON, SLOW, DOOM,
                                                                   17, 27)],
                          [1, 1, 1, 1, 1, 0, 0, 0, 0, 0])
+
+    def test_statuses_without_a_countdown_show(self):
+        u = hd.Unit()
+        u.status_lasting = (1 << PROTECT) | (1 << SHELL)
+        u.status_timed = (1 << SILENCE) | (1 << HASTE) | (1 << 0) | (1 << 29) | (1 << 30)
+        u.duration[HASTE] = 3000
+        out = (StatusPick * 8)()
+        n = self.d.ILCT_RowsPick(ctypes.byref(u), 1, out, 8)
+        self.assertEqual([(out[k].id, out[k].seconds) for k in range(n)],
+                         [(SILENCE, -1), (HASTE, 10), (PROTECT, -1), (SHELL, -1)],
+                         'untimed ailment, timed buff, then gear buffs; KO, HP Critical and Libra hidden')
+
+    def test_an_overflow_cycles_through_the_last_slot(self):
+        def run(ids, slots, now):
+            picks = (StatusPick * 8)()
+            for k, sid in enumerate(ids):
+                picks[k].id = sid
+            n = self.d.ILCT_RowsCycle(picks, len(ids), slots, now)
+            return [picks[k].id for k in range(n)]
+        ids = [SILENCE, POISON, HASTE, PROTECT, SHELL]
+        self.assertEqual(run(ids, 3, 0), [SILENCE, POISON, HASTE])
+        self.assertEqual(run(ids, 3, 2000), [SILENCE, POISON, PROTECT])
+        self.assertEqual(run(ids, 3, 4500), [SILENCE, POISON, SHELL])
+        self.assertEqual(run(ids, 3, 6000), [SILENCE, POISON, HASTE], 'wraps around')
+        self.assertEqual(run(ids[:3], 3, 2000), [SILENCE, POISON, HASTE], 'no overflow: nothing moves')
+        self.assertEqual(run(ids, 0, 0), [])
 
 
 # ---- the pass -------------------------------------------------------------------------------------------------------------
@@ -600,8 +596,9 @@ class PassTest(unittest.TestCase):
 
     def test_statuses_with_time_left(self):
         u = unit(0, seat=1)
-        for sid, ticks in ((POISON, 900), (PROTECT, 3000), (HASTE, 1200)):
+        for sid, ticks in ((PROTECT, 3000), (HASTE, 1200)):
             u.duration[sid] = ticks
+            u.status_timed |= 1 << sid
         self.d.ILCT_RowsPublish(ctypes.byref(record([(0, 0, SAPPHIRE, 0xFFFF)])))
         f = self.draw(party_snapshot([u], tick_scale=1))
         a = self.anchor(REDUCED, 0, 1)
@@ -609,7 +606,7 @@ class PassTest(unittest.TestCase):
         self.assertEqual([(i[4], i[5], i[6], i[7], i[8]) for i in icons],
                          [(HASTE, a.status_x, a.status_y, a.status_w, a.status_h),
                           (PROTECT, a.status_x + a.status_stride, a.status_y, a.status_w, a.status_h)],
-                         'the native status cells (cell = status bit), two at most, beneficial first')
+                         'the native status cells (cell = status bit), two at most')
         self.assertEqual(unpack_rgba(icons[0][9])[3], 0x48, 'Haste (4 s): dimmed in its last 5 s')
         self.assertEqual(unpack_rgba(icons[1][9])[3], 0x80)
         timers = [c for c in cmds(f) if c[0] == 'text'][1:]
@@ -675,6 +672,7 @@ class PassTest(unittest.TestCase):
             u = unit(member, seat=k + 1, target=0x100000 | ((member + 1) % 4))
             for sid in (PROTECT, SHELL, HASTE, POISON):
                 u.duration[sid] = 3000
+                u.status_timed |= 1 << sid
             units.append(u)
         snap = party_snapshot(units)
         for s in range(4):
@@ -1001,9 +999,6 @@ ROW, REC = SCRATCH + 0x70000, SCRATCH + 0x71000
 @native_test
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
 class NativeHpColourTest(unittest.TestCase):
-    """The party row update's own code from its HP digits call (0x29a544) in unicorn on the hooked twin: through
-    HD-02's island and handler into the HP digits function, through HD-03's island to the digit setter (where the run
-    records the colour argument and returns), back to the row update after the call."""
 
     @classmethod
     def setUpClass(cls):

@@ -1,18 +1,3 @@
-"""Host tests for the 0.1.53 co-op options on the native side.
-No game run, nothing deployed.
-
-* "Co-op On means every subsystem works": the arm mask a settings record asks for is every subsystem, less the
-  developer disarm override (honoured only while developer = 1) and less CAMERA while the shared camera is off;
-* the player options word (shared camera, guest interactions, towns, Wait rule, guests' pause, the battle log's line
-  counts and fade time) follows the applied record, falls back to the defaults on bad values, and starts as the
-  native defaults;
-* the Wait rule's ANY / ALL choice over every four-seat case, against a Python oracle;
-* the guests' PAUSE (firewall pulse) and PARTY (frontend) follow guest_pause; P1 is never affected;
-* hook.log: lines are queued without blocking, prefixed, gated by log_level, capped by the ring, handed to the loader's
-  logger by the drain only, and dropped (counted) when no logger is loaded; the logger is found by name among the
-  modules already loaded (no import, no LoadLibrary);
-* the record copies at mid-function detour sites stay inline with the pinned compiler at their new four-seat sizes.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -107,11 +92,26 @@ class SchemaTest(unittest.TestCase):
                 self.assertEqual((f[name]['min'], f[name]['max'], d[name]), (lo, hi, default))
         self.assertEqual(S.enums['town_view'], {'PLAYERS': 0, 'PARTY': 1})
         self.assertEqual(S.enums['wait_pause'], {'ALL': 0, 'ANY': 1})
-        self.assertEqual(S.size('ilc_settings'), 3576)
+        self.assertEqual(S.size('ilc_settings'), 3580)
         self.assertEqual(S.enums['status_icons'], {'OURS': 0, 'VANILLA': 1, 'IMPROVED': 2})
         self.assertEqual((f['hud_status_icons']['min'], f['hud_status_icons']['max'], d['hud_status_icons']), (0, 2, 2),
                          'Status icons: Improved vanilla, shipped in the package')
         self.assertEqual(bytes(d['hud_theme']), bytes(32), 'the HUD theme: all zero = the built-in default')
+        self.assertEqual(S.enums['main_menu'], {'DIORAMA': 0, 'VANILLA': 1})
+        self.assertEqual((f['main_menu']['min'], f['main_menu']['max'], d['main_menu']), (0, 1, 0),
+                         'Main menu: Diorama by default')
+        self.assertEqual(S.enums['vanilla_hud'], {'FORCED_OFF': 0, 'AUTO': 1})
+        self.assertEqual((f['vanilla_hud']['min'], f['vanilla_hud']['max'], d['vanilla_hud']), (0, 1, 0),
+                         'Vanilla HUD: always off by default')
+        self.assertEqual(S.enums['menu_backdrop'], {'BLACK': 0, 'PATTERN': 1, 'SCENE': 2})
+        self.assertEqual((f['menu_backdrop']['min'], f['menu_backdrop']['max'], d['menu_backdrop']), (0, 2, 0),
+                         'Menu backdrop: black by default')
+        self.assertEqual(S.enums['menu_focus'], {'SHARP': 0, 'SOFT': 1})
+        self.assertEqual((f['menu_backdrop_focus']['min'], f['menu_backdrop_focus']['max'], d['menu_backdrop_focus']),
+                         (0, 1, 0), 'Menu backdrop focus: sharp by default')
+        self.assertEqual(S.enums['menu_aa'], {'OFF': 0, 'GAME': 1})
+        self.assertEqual((f['menu_aa']['min'], f['menu_aa']['max'], d['menu_aa']), (0, 1, 1),
+                         "Menu anti-aliasing: the game's own pass by default")
 
     def test_dead_fields_are_gone_and_positions_hold(self):
         names = [f['name'] for f in S.json['structs']['ilc_settings']['fields']]
@@ -121,7 +121,8 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual(names.index('subsystems_disarm'), 16, 'the override took the old mask\'s position')
         self.assertEqual(names[22:], ['shared_camera', 'guest_interactions', 'town_view', 'wait_pause', 'guest_pause',
                                       'log_lines_compact', 'log_lines_expanded', 'log_fade_s', 'hud_theme',
-                                      'hud_status_icons', 'reserved_icons'],
+                                      'hud_status_icons', 'main_menu', 'vanilla_hud', 'menu_backdrop',
+                                      'menu_backdrop_focus', 'menu_aa', 'reserved_menu'],
                          'appended at the end')
 
     def test_hud_element_bits(self):
@@ -324,7 +325,6 @@ class LogTest(unittest.TestCase):
         self.assertIn('log_beat(watch);', boot, 'the co-op thread drains once per beat')
 
     def test_no_detour_or_game_thread_file_posts(self):
-        """Hooks, handlers and the UI tick never touch the log (post is non-blocking, but it is not theirs to call)."""
         for p in list(SRC.rglob('hooks.cpp')) + [SRC / 'runtime/tick.cpp', SRC / 'runtime/guard.cpp', SRC / 'hud/replay.cpp',
                                                   SRC / 'wait/wait.cpp']:
             with self.subTest(p.name):
@@ -340,9 +340,6 @@ class LogTest(unittest.TestCase):
 # ---- record copies at mid-function sites (pinned compiler) ------------------------------------------------------------
 @unittest.skipUnless(os.name == 'nt' and COMPILER.is_file(), 'requires the pinned MSYS2 g++')
 class InlineCopyTest(unittest.TestCase):
-    """movement/planner.h, party/remap.h, interaction/interaction.h: four seats grew the steering and remap records past
-    128 bytes. The pinned g++ expands a fixed __builtin_memcpy of up to 256 bytes inline (SSE, XMM only); a UCRT memcpy
-    call (which may use AVX) would be unsafe at a mid-function site. 512 bytes is the control: it becomes a call."""
 
     def test_256_inline_512_called(self):
         src = '''#include <stdint.h>

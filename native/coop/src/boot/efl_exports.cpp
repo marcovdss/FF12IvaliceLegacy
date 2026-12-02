@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: exports for the External File Loader.
 #include "boot/boot.h"
 #include "ilc/efl.h"
 #include "ilc/version.h"
@@ -19,7 +18,6 @@ extern "C" const char* FF12HgetName(void)
     return module_name;
 }
 
-// Start-up, readiness and shutdown live in src/boot/boot.cpp; DllMain never does any of it.
 extern "C" void FF12Hinit(void)
 {
     ilc::boot::on_init();

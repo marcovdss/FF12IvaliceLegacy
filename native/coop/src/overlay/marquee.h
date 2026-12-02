@@ -1,14 +1,9 @@
-// Ivalice Legacy co-op overlay: the carousel for text wider than its column (the text moves from one side to the other
-// so the full name is readable).
-//
-// A text that fits its column is drawn as it is and never moves. A wider one is clipped to the column (batch::clip, so
-// it never draws under the value column or outside the window) with a soft fade at each clipped edge, no "...":
-//  * unfocused: it shows its start, faded at the right edge;
-//  * focused (the row under a seat's cursor, the Target Info name, an overflowing party name): ping-pong. It holds
-//    the theme's motion.marquee_hold_ms at the start, glides left at motion.marquee_speed units per second until its end meets the
-//    column's right edge, holds there, glides back, and repeats; `since` (the cursor's arrival) restarts it at the start.
-// motion.marquee_on false (the reduced-motion token): focused text behaves like unfocused text.
-// Pure: no state, no game memory; any thread.
+// Carousel for text wider than its column. Text that fits never moves; wider text is clipped to the column
+// (batch::clip) with a soft fade at each clipped edge, no "...":
+//   * unfocused: shows its start, faded at the right edge;
+//   * focused: holds motion.marquee_hold_ms at the start, glides left at motion.marquee_speed units/s until its end
+//     meets the column's right edge, holds, glides back and repeats; `since` restarts it.
+// motion.marquee_on false (reduced motion): focused text behaves like unfocused text. Pure; any thread.
 #pragma once
 
 #include <stdint.h>

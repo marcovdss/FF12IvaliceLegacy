@@ -1,19 +1,7 @@
-// Ivalice Legacy co-op module, host tests only: the loopback replays and the soak simulator. Never linked into the
-// shipped DLL.
-//
-//   * Input replay: a scripted, deterministic input stream (pads on three XInput slots, keys, focus changes, seat
-//     commands through the bridge, settings regenerations) driven through the input_replay device world and the
-//     manual input service, tick by tick on a simulated clock. Every 20 ms beat it digests what the seam's
-//     consumers read: every seat's edge delta through its own cursor, the bridge's events, the snapshot's frames,
-//     action frames and control view, and the pad mirror. The digest skips padding (value bytes only).
-//   * HUD replay: variants of every view the HUD passes draw from (given by the test) are published each beat in a
-//     scripted order, and every frame is composed by the frame driver; the digest covers each frame's result and
-//     its command list and text.
-//   * Soak: both of the above together for hours of simulated time, plus the co-op switches (kill switch on and off
-//     by command and by key), captures, battle-log traffic through its event ring, game-thread jobs, liveness
-//     stalls (no heartbeat for 3 s) and settings regenerations. It reports the peak of every queue and ring.
-// The same seed gives the same stream, so a run with the loopback codec on must give the same digests as one with
-// it off.
+// Host tests only. Input replay: a seeded input stream through input_replay and the manual service on a simulated clock;
+// each 20 ms beat digests what the seam's consumers read (value bytes only). HUD replay: scripted view variants per beat,
+// each frame digested. Soak: both for hours of simulated time with kill switches, captures, log traffic, jobs, 3 s
+// stalls and settings regenerations; reports queue peaks. The digests must match with the loopback codec on or off.
 #include <string.h>
 
 #include "bridge/bridge_internal.h"
@@ -75,7 +63,7 @@ struct digest {
     }
     void u64(uint64_t v) { bytes(&v, sizeof(v)); }
     template <typename T>
-    void value(const T& v)  // value bytes only: independent of padding
+    void value(const T& v)  // independent of padding
     {
         const uint8_t* m = loopback::value_mask<T>();
         const uint8_t* c = reinterpret_cast<const uint8_t*>(&v);
@@ -95,7 +83,7 @@ public:
     uint8_t state[256] = {};
 };
 
-// Keys the stream presses: P2's keyboard layout, the drop-in/out keys and the right mouse button.
+// P2's keyboard layout, the drop-in/out keys and the right mouse button.
 constexpr uint8_t STREAM_KEYS[] = {'W', 'A', 'S', 'D', 0x20, 0x0D, 0x1B, 'F', 'C', 'R', 'T', 0xA0,
                                    0x75, 0x76, 0x02, '1', '3', 'I', 'K', 0x08};
 constexpr uint16_t PAD_BITS[] = {0x1000, 0x2000, 0x4000, 0x8000, 0x0100, 0x0200, 0x0010,
@@ -112,7 +100,6 @@ struct input_rig {
     uint32_t gen = 0;
     uint32_t request = 0;
     edges::edge_cursor cursor = {};
-    // results
     uint64_t commands = 0;
     uint64_t captures_started = 0;
     uint64_t command_busy = 0;
@@ -151,7 +138,7 @@ struct input_rig {
         s.seats[2].device.kind = ILC_DEVICE_XINPUT;
         s.seats[2].device.xinput_slot = 2;
         s.kbm_seat = 2;
-        ilc_status st;  // the bridge may already hold a later generation (an earlier test in this module)
+        ilc_status st;  // the bridge may already hold a later generation
         if (ILC_Bridge(ILC_OP_GET_STATUS, nullptr, 0, &st, sizeof(st)) > 0) {
             gen = st.accepted_generation > st.applied_generation ? st.accepted_generation : st.applied_generation;
         }
@@ -292,7 +279,6 @@ struct input_rig {
         }
     }
 
-    // What the seam's consumers see this beat.
     void observe(digest& d)
     {
         for (uint32_t seat = 1; seat <= ILC_SEATS; ++seat) {
@@ -340,12 +326,12 @@ struct input_rig {
 
 input_rig g_rig;
 
-}  // namespace
+}
 
 extern "C" {
 
-// Input replay. out (at least 12): digest, ticks, beats, events, edge presses, commands, busy, rejected, settings
-// applied, focus losses, disconnects, outbox drops. Returns the number of values written.
+// out (>= 12): digest, ticks, beats, events, edge presses, commands, busy, rejected, settings applied, focus losses,
+// disconnects, outbox drops.
 uint32_t ILCT_LoopbackInputDrill(uint64_t duration_ms, uint32_t seed, uint64_t* out, uint32_t cap)
 {
     input_rig& g = g_rig;
@@ -380,7 +366,6 @@ uint32_t ILCT_LoopbackInputDrill(uint64_t duration_ms, uint32_t seed, uint64_t* 
 
 }  // extern "C"
 
-// ---- HUD replay ------------------------------------------------------------------------------------------------------
 namespace {
 
 struct hud_pools {
@@ -468,12 +453,11 @@ struct hud_rig {
     }
 };
 
-}  // namespace
+}
 
 extern "C" {
 
-// HUD replay over the given view pools. out (at least 8): digest, frames, composed, commands, text bytes, beats,
-// frames not composed, peak commands in one frame.
+// out (>= 8): digest, frames, composed, commands, text bytes, beats, frames not composed, peak commands per frame.
 uint32_t ILCT_LoopbackHudDrill(const hud_pools* p, uint64_t start_ms, uint64_t duration_ms, uint32_t seed,
                                uint64_t* out, uint32_t cap)
 {
@@ -505,7 +489,6 @@ uint32_t ILCT_LoopbackHudDrill(const hud_pools* p, uint64_t start_ms, uint64_t d
 
 }  // extern "C"
 
-// ---- soak ------------------------------------------------------------------------------------------------------------
 namespace {
 
 constexpr uint16_t SOAK_OP = 29;
@@ -523,12 +506,11 @@ uint64_t max64(uint64_t a, uint64_t b)
     return a > b ? a : b;
 }
 
-}  // namespace
+}
 
 extern "C" {
 
-// Soak over hours of simulated time. Needs the patch layer installed, armed and LIVE (the HUD world's setup).
-// out: see the names returned by ILCT_SoakNames (one value each).
+// Needs the patch layer installed, armed and LIVE. out: one value per ILCT_SoakNames name.
 static const char* const SOAK_NAMES[] = {
     "sim_ms", "input_ticks", "beats", "frames", "frames_composed", "stall_count", "stalled_beats",
     "kills", "revives", "kill_key_presses", "captures_started", "settings_applied", "commands", "command_busy",
@@ -587,13 +569,13 @@ uint32_t ILCT_SoakDrill(const hud_pools* p, uint64_t start_ms, uint64_t duration
             break;
         }
         ILCT_SetFixedClock(t);
-        if (t == next_tick) {  // input thread
+        if (t == next_tick) {
             g.script_tick();
             input::manual_step((t - start_ms) * 1000);
             ++g.ticks;
             next_tick += TICK_MS;
         }
-        if (t == next_beat) {  // Lua (POP_EVENTS, commands) and the co-op thread
+        if (t == next_beat) {  // Lua and the co-op thread
             next_beat += BEAT_MS;
             if (g.r.one_in(75)) {
                 g.random_command(d);
@@ -604,14 +586,14 @@ uint32_t ILCT_SoakDrill(const hud_pools* p, uint64_t start_ms, uint64_t duration
             g.observe(d);
             if (t < stall_until) {
                 ++stalled_beats;
-                continue;  // the co-op thread is stalled: no beat, no heartbeat, no jobs, no views
+                continue;  // stalled: no beat, heartbeat, jobs or views
             }
-            if (g.r.one_in(45000)) {  // about every 15 minutes: a 3 s stall starts
+            if (g.r.one_in(45000)) {  // about every 15 minutes: a 3 s stall
                 stall_until = t + 3000;
                 ++stalls;
                 continue;
             }
-            // the kill switch: the Mod Menu action about every 10 minutes (back on after 30 s) and the key now and then
+            // Kill switch: the menu action about every 10 minutes (back on after 30 s), the key now and then.
             if (kill_off_until == 0 && g.r.one_in(30000)) {
                 control::post_kill(true);
                 kill_off_until = t + 30000;
@@ -635,7 +617,7 @@ uint32_t ILCT_SoakDrill(const hud_pools* p, uint64_t start_ms, uint64_t duration
                 gtq::push(SOAK_OP, 0, epoch, gtq::current_generation(), 500, args, &ticket);
             }
             gtq::reap();
-            // battle-log traffic: hook events into the ring, the co-op step drains them into lines and a view
+            // Hook events into the ring; the co-op step drains them.
             for (uint32_t k = g.r.below(3); k > 0; --k) {
                 hud::battle_log::hook_payload hp;
                 memset(&hp, 0, sizeof(hp));
@@ -658,7 +640,7 @@ uint32_t ILCT_SoakDrill(const hud_pools* p, uint64_t start_ms, uint64_t duration
             const gtq::counters* q = gtq::stats();
             peak_in_flight = max64(peak_in_flight, q->pushed - q->drained - q->reaped);
         }
-        if (t == frame_at) {  // the game thread: the UI tick's safe point, the queue, the HUD frame
+        if (t == frame_at) {  // the UI tick's safe point, the queue, the HUD frame
             uint32_t mask = 0;
             if (control::take_reapply(&mask)) {
                 patch::try_apply_subsystems(mask);

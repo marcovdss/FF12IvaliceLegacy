@@ -1,4 +1,3 @@
-"""Tests for the party-member template writer (battle_pack section 16), on synthetic tables."""
 from pathlib import Path
 import struct
 import sys

@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: target circles off (see circles.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -22,7 +21,7 @@ uint8_t g_bytes[8];
 uint64_t g_site_override = 0;
 volatile uint32_t g_fail_cas = 0;
 uint32_t g_restore_failures = 0;  // consecutive failed restores while the bytes are still ours
-constexpr uint32_t RESTORE_TRIES = 8;   // then ownership is dropped (the circles stay off; nothing is retried)
+constexpr uint32_t RESTORE_TRIES = 8;   // then the circles stay off and nothing is retried
 
 void bump(volatile uint64_t& c)
 {
@@ -41,7 +40,7 @@ uint64_t pack(const uint8_t b[8])
     return v;
 }
 
-// Length of one recognised nop form at p (at most `left` bytes), or 0.
+// 0 when no recognised nop form fits.
 uint32_t nop_length(const uint8_t* p, uint32_t left)
 {
     if (left >= 1 && p[0] == 0x90) {
@@ -64,7 +63,7 @@ uint32_t nop_length(const uint8_t* p, uint32_t left)
 
 bool vision_form(const uint8_t w[8])
 {
-    // cmp eax,eax in either encoding, then nops filling the rest of the 7-byte instruction, je kept.
+    // cmp eax,eax in either encoding, then nops to fill the 7-byte instruction; the je is kept.
     if (!((w[0] == 0x39 || w[0] == 0x3B) && w[1] == 0xC0) || w[7] != nf::CIRCLE_JE) {
         return false;
     }
@@ -123,7 +122,7 @@ void publish(uint32_t state, uint32_t site, const uint8_t window[8])
     }
 }
 
-}  // namespace
+}
 
 uint32_t classify(const uint8_t w[8])
 {
@@ -150,7 +149,7 @@ uint32_t ensure_off()
     const uint32_t site = classify(w);
     switch (site) {
     case SITE_STOCK: {
-        g_owned = 0;  // whatever we wrote before is gone (someone put the stock bytes back)
+        g_owned = 0;  // someone put the stock bytes back
         uint64_t stock = 0;
         uint64_t ours = 0;
         stock_and_ours(&stock, &ours);
@@ -176,7 +175,7 @@ uint32_t ensure_off()
         return CIRCLES_OFF_ADOPTED;
     case SITE_VISION:
         if (g_owned != 0) {
-            g_owned = 0;  // Vision wrote over ours: its bytes now, and it restores them itself
+            g_owned = 0;  // Vision wrote over ours and restores its own bytes
             bump(g_counters.dropped);
         }
         bump(g_counters.adopted);
@@ -211,7 +210,7 @@ int32_t restore()
     if (!exchange(ours, stock)) {
         bump(g_counters.write_failed);
         if (read_window(w) && classify(w) != SITE_OURS) {
-            g_owned = 0;  // changed under us: not ours any more
+            g_owned = 0;  // changed under us
             g_restore_failures = 0;
             bump(g_counters.dropped);
             return RESTORE_GONE;
@@ -273,4 +272,4 @@ void test_fail_cas(bool fail)
     g_fail_cas = fail ? 1u : 0u;
 }
 
-}  // namespace ilc::hud::circles
+}

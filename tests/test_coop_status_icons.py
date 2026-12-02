@@ -1,23 +1,3 @@
-"""Host tests for the Mod Menu's "Status icons" option (0.1.61; native/coop/src/overlay/icons, the overlay's SPRITE
-mode, the Lua row). No game run, nothing deployed.
-
-* ILSI v1 (Ivalice Legacy's improved set): a well-formed file decodes to its digest; every refusal of the spec (magic,
-  version, count, cols, rows, levels, level order, raw_size, file size, RLE run 0, RLE over- and underflow, digest);
-* the texture layout (every level one block under the other, a 1-pixel gutter per cell) and the cell picked for a box
-  (the smallest level that still covers it, else the largest); the area resample keeps a flat cell flat;
-* the vanilla read from a synthetic partytop_4_c page in a synthetic image: the table, the entry's name, the TIM2 header,
-  the sprite table, the CLUT group, the CSM1 order, PS2 alpha, the art centred in the 64-pixel cell, the cell with no art
-  (vanilla HP Critical) left to its token; and each refusal (no table, another texture, another picture, a cell out of
-  bounds, a CLUT alpha above 0x80);
-* the module's chain: OURS draws no set; VANILLA the game's; IMPROVED its own, else the game's; a texture the render thread
-  could not make drops that set; the improved file read from the package folder, refused when broken;
-* the scene: Target Info's statuses as SPRITE quads from the drawn set, a token for a status the set has no art for, the
-  theme's icons only for OURS;
-* the shader: mode 5 samples the icon texture (t1) and the state guard saves PS.srv1;
-* the Lua row: three choices, encoded as hud_status_icons; "Restore Legacy settings" puts it back to its default.
-With ILC_TEX2PACK (a vanilla extract of tex2pack_ys.bin), the real partytop_4_c page is read through the same path
-and compared with an independent Python decode.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -93,7 +73,6 @@ def rle(data: bytes) -> bytes:
 
 
 def level_pixels(px, ink=lambda i: True):
-    """One level: cell i filled with an opaque colour (premultiplied: a = 255) when ink(i), else transparent."""
     rows = bytearray(4 * px * 8 * px * 4)
     pitch = 8 * px * 4
     for i in range(32):
@@ -120,8 +99,6 @@ def ilsi(levels=(16, 8), ink=lambda i: True, version=1, count=32, cols=8, rows=4
 
 # ---- a synthetic partytop_4_c page ---------------------------------------------------------------------------------------
 def tim2_picture(clut_type=0x83, img_type=5, w=1024, h=512, alpha=0x80, frame_w=52, bad_frame=None):
-    """A TIM2 picture header with its eXt sprite table, the 8-bit pixels and three CLUTs. Cell k: u = (k % 8) * 64,
-    v = (k // 8) * 64, 52 x 64 (cell 29: 6 x 6, no art); even cells CLUT 0 (group 0), odd cells CLUT 2 (group 1 + 1)."""
     frame_off, clutgrp_off = 0x24, 0x20
     ud = bytearray(0x24 + 32 * 8)
     ud[0:4] = b'eXt\0'
@@ -163,7 +140,6 @@ def place_page(img: Image, picture: bytes, name=b'partytop_4_c\0', table_ok=True
 
 
 def expected_cell(k, linear=True):
-    """The module's decode of synthetic cell k, as a 64 x 64 premultiplied RGBA cell."""
     cell = bytearray(64 * 64 * 4)
     if k == 29:
         fw, fh = 6, 6
@@ -315,7 +291,6 @@ class VanillaReadTest(unittest.TestCase):
                 self.assertEqual(cells[k * 16384:(k + 1) * 16384], expected_cell(k))
 
     def test_the_csm1_order(self):
-        """clut_type without bit 7: entries 8..15 and 16..23 of every 32 swap places (the PS2 order)."""
         place_page(self.img, tim2_picture(clut_type=0x03))
         r, cells, _ = self.read()
         self.assertEqual(r, OK)
@@ -367,7 +342,6 @@ class VanillaReadTest(unittest.TestCase):
 
 
 def reference_cells(d: bytes, p: int) -> bytes:
-    """The 32 status cells decoded by the TIM2 rules (CSM1 order, PS2 alpha), premultiplied, centred in 64 x 64."""
     total, clut_size, img_size, hdr_size, clut_colors, _, _, clut_type, img_type, w, h = struct.unpack_from(
         '<IIIHHBBBBHH', d, p)
     ud = p + 0x30
@@ -470,7 +444,6 @@ class ChainTest(unittest.TestCase):
                          'cell 0 at the 64 level, past its gutter')
 
     def test_a_page_that_changes_between_reads_is_not_published(self):
-        """A torn read while the game loads the page: two reads must agree before the set is drawn."""
         pic = place_page(self.img, tim2_picture())
         self.d.ILCT_IcConfigure(VANILLA)
         self.d.ILCT_IcStep(1000)
@@ -508,14 +481,13 @@ class ChainTest(unittest.TestCase):
 
 PACKAGED_ATLAS = (Path(__file__).resolve().parents[1] / 'package' / 'x64' / 'scripts' / 'config' / 'IvaliceLegacy' /
                   'icons' / 'improved-vanilla' / 'status-icons.atlas')
-PACKAGED_ATLAS_SHA256 = 'e2b70229fc165670c04eb6a3f7e5502ea6d2343576aaa35c8977e29fb5742056'   # the reviewed set, shipped
+PACKAGED_ATLAS_SHA256 = 'e2b70229fc165670c04eb6a3f7e5502ea6d2343576aaa35c8977e29fb5742056'   # the shipped set
 PACKAGED_RAW_SHA256 = '7d9b1ece2e7296163cac2e0f98a1736c4afd07d1d2fa515d8e36b5df7ec544bb'
 
 
 @native_test
 @unittest.skipUnless(PACKAGED_ATLAS.is_file(), 'the improved-vanilla atlas is derived from game art and is not in the public repo')
 class PackagedSetTest(unittest.TestCase):
-    """The improved set the package ships: exactly the reviewed draft 2, and the module accepts it."""
 
     @classmethod
     def setUpClass(cls):

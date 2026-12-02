@@ -1,8 +1,4 @@
-// Ivalice Legacy co-op module: DllMain.
-//
-// The mingw-w64 DLL start-up (DllMainCRTStartup) is the image entry point; it initializes the C runtime and
-// runs static constructors, then calls this function. DllMain itself does nothing, ever: all module start-up
-// belongs in FF12Hinit, and nothing starts from DLL_PROCESS_ATTACH. At exit the module never unpatches.
+// Empty on purpose: start-up runs from FF12Hinit, and the module never unpatches at exit.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 

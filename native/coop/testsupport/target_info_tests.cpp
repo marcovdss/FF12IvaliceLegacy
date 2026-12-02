@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the expanded Target Info (ILCT_Ti*).
+// Host tests only: the expanded Target Info.
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -29,7 +29,7 @@ bool fake_names(void* ctx, uint16_t item, char* out, uint32_t cap)
 
 hud::canvas g_cv;
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -59,12 +59,44 @@ int32_t ILCT_TiSelect(const hud::hud_snapshot* snap, int32_t* target_index)
     return ti::select_seat(*snap, target_index);
 }
 
-int32_t ILCT_TiEngaged(const hud::hud_snapshot* snap, uint32_t stance_mask)
+uint32_t ILCT_TiWantSizes(uint32_t* out, uint32_t cap)
 {
-    return ti::engaged(*snap, stance_mask) ? 1 : 0;
+    const uint32_t sizes[] = {sizeof(ti::want_in), sizeof(ti::want_state), sizeof(ti::want)};
+    const uint32_t n = sizeof(sizes) / sizeof(sizes[0]);
+    for (uint32_t k = 0; k < n && k < cap; ++k) {
+        out[k] = sizes[k];
+    }
+    return n;
 }
 
-void ILCT_TiForceEngaged(int32_t state) { ti::test_force_engaged(state); }
+void ILCT_TiWantStep(ti::want_state* st, const ti::want_in* in, const hud::hud_snapshot* snap, uint64_t now,
+                     ti::want* out)
+{
+    *out = ti::want_step(st, *in, *snap, now);
+}
+
+int32_t ILCT_TiLeftPress(uint32_t seat, uint32_t act_pressed, uint32_t pad_pressed, int32_t menu_closed,
+                         int32_t stock_frontend)
+{
+    return ti::left_press(seat, act_pressed, pad_pressed, menu_closed != 0, stock_frontend != 0) ? 1 : 0;
+}
+
+int32_t ILCT_TiSelectWants(const hud::hud_snapshot* snap, const ti::want* wants, int32_t* target_index)
+{
+    static hud::hud_snapshot copy;
+    memcpy(&copy, snap, sizeof(copy));
+    ti::apply_wants(&copy, wants);
+    return ti::select_seat(copy, target_index);
+}
+
+int32_t ILCT_TiBuildWants(const hud::hud_snapshot* snap, uint64_t now, const ti::want* wants, ti::view* out)
+{
+    return ti::test_build_wants(*snap, now, wants, out) ? 1 : 0;
+}
+
+void ILCT_TiForceSeats(int32_t on) { ti::test_force_seats(on); }
+
+int32_t ILCT_TiStockFrontend(void) { return ti::test_stock_frontend(); }
 
 uint32_t ILCT_TiGate(uint32_t party, uint32_t libra_known, uint32_t libra, uint32_t anti, uint32_t anti_stock)
 {
@@ -142,7 +174,6 @@ void ILCT_TiPublish(const ti::view* v) { ti::test_publish(*v); }
 
 int32_t ILCT_TiLatest(ti::view* out) { return ti::latest(*out) ? 1 : 0; }
 
-// The pass as the driver runs it: a canvas, the snapshot, now.
 uint32_t ILCT_TiDraw(const hud::hud_snapshot* snap, uint64_t now, hud::frame* out)
 {
     g_cv.begin(snap != nullptr ? snap->head.epoch : 0, now);
@@ -178,7 +209,6 @@ void ILCT_TiStats(ti::counters* out)
 
 void ILCT_TiStatus(ti::status_view* out) { *out = ti::status(); }
 
-// ---- the native window's give-back and the target mode's aim ----------------------------------------------------
 uint32_t ILCT_TiGbSizes(uint32_t* out, uint32_t cap)
 {
     const uint32_t sizes[] = {sizeof(gb::counters), sizeof(gb::status_view)};

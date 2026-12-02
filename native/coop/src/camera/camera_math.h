@@ -1,26 +1,4 @@
-// Ivalice Legacy co-op module: the shared camera's maths (no game memory, no threads; host-testable).
-//
-// One group camera frames every player on the field: the focus follows the group centre (upper actor biased, so
-// stairs keep the higher player in view) with a deadzone and a critically damped spring, leads in the direction of
-// motion, and the boom grows as the players spread (out quickly, in slowly). It is N-member generic; Legacy uses it
-// for P1..P3 (ILC_ACTIVE_SEATS_MAX).
-//
-//  * controller: group focus, lead and zoom. Velocity history is keyed by SEAT, not by list position: a member who
-//    drops out (KO, parked) and back in starts a fresh history, and the remaining members never inherit another
-//    member's previous position.
-//  * limited_extra: the collision limiter. The extra boom freezes (not zeroes) while the game reports its camera
-//    against a wall, steps back and recovers slowly under sustained collision pressure, and stays out of the way of
-//    P1's own orbit (the caller turns it off for a moment after a manual orbit).
-//  * latch_guard: recognises a native boom collapse caused by geometry INSIDE the party corridor (its counters come
-//    from the collision wrapper). The decision is computed and reported; applying it needs a game-thread write of
-//    the rig and is not done (see camera.h).
-//  * corridor: capsules between every pair of members far enough apart (a pair-wise "N-capsule" corridor), at
-//    camera height, length-clamped, radius capped by the boom; the collision wrapper repeats a collision query whose
-//    first hit lies inside any of them, so geometry between the players does not collapse the boom.
-//  * focus_escape: when the camera focus is away from every actor's head, hits right next to the ray's origin are
-//    treated as internal too.
-//
-// The constants are the tuned values of the reference behaviour, restated.
+// No game memory or threads. Constants are the tuned reference values.
 #pragma once
 
 #include <stdint.h>
@@ -89,16 +67,16 @@ struct tuning {
     double native_seed_max_distance = 16.0;
 };
 
-constexpr uint32_t MAX_MEMBERS = ILC_SEATS;  // arrays; Legacy fills at most ILC_ACTIVE_SEATS_MAX
+constexpr uint32_t MAX_MEMBERS = ILC_SEATS;  // arrays; at most ILC_ACTIVE_SEATS_MAX are filled
 constexpr uint32_t MAX_CAPSULES = ILC_ACTIVE_SEATS_MAX * (ILC_ACTIVE_SEATS_MAX - 1) / 2;  // every pair
 
 struct member {
-    uint32_t seat;       // 0-based seat index: with actor_key, the velocity history's key
-    uint32_t actor_key;  // actor_key_of(the seat's actor): a seat that changes body starts a fresh history
+    uint32_t seat;       // with actor_key, the velocity history's key
+    uint32_t actor_key;  // a seat that changes body starts a fresh history
     vec3 position;
 };
 
-// A 32-bit key of an actor pointer (0 = unknown, then the seat alone keys the history).
+// 0 = unknown: the seat alone keys the history.
 constexpr uint32_t actor_key_of(uint64_t actor)
 {
     return actor == 0 ? 0u : (static_cast<uint32_t>(actor ^ (actor >> 32)) | 1u);
@@ -149,16 +127,16 @@ struct controller {
     double last_output_extra;
 };
 
-void reset(controller& c);  // a new reset epoch (the renderer and the hooks snap instead of flying in)
-// The group focus target: centroid X/Z; Y = mean + bias * (highest - mean) + target height.
+void reset(controller& c);  // renderer and hooks snap instead of flying in
+// Centroid X/Z; Y = mean + bias * (highest - mean) + target height.
 vec3 focus_target(const tuning& t, const member* m, uint32_t n);
 double widest_separation(const member* m, uint32_t n);
-// One step (dt clamped to 1..50 ms). n = 0 keeps the last focus.
+// dt clamped to 1..50 ms. n = 0 keeps the last focus.
 frame update(controller& c, const member* m, uint32_t n, double dt);
-// The extra boom the hooks may add this step (the collision limiter, auto-orbit off).
+// The collision limiter's allowance; auto-orbit off.
 double limited_extra(controller& c, double actual_boom, double native_boom, double dt, bool new_native_sample,
                      bool native_back_on_wall, bool allow_limiter, bool wall_release_requested);
-// Distance from the game's own focus to the party target (area-entry readiness), or -1 if not finite.
+// Area-entry readiness; -1 if not finite.
 double native_focus_distance(const tuning& t, const vec3& native_focus, const member* m, uint32_t n);
 
 struct latch_guard {
@@ -189,13 +167,13 @@ struct capsule {
     float vertical_r2;
 };
 static_assert(sizeof(capsule) == 32, "capsule layout (the collision record)");
-// Capsules for every pair at least min_separation apart; none when the native boom is below the gate (8.0 to turn
-// on, kept down to 6.0 once on). native_boom < 0 = unknown (no boom gate). Returns the count.
+// Pairs at least min_separation apart; none while the native boom is below the gate (8.0 on, 6.0 off).
+// native_boom < 0 = unknown.
 uint32_t corridor(const tuning& t, const member* m, uint32_t n, double native_boom, bool previously_active,
                   capsule out[MAX_CAPSULES]);
-// The squared maximum hit distance of the focus escape, or 0 when it does not apply.
+// 0 when the escape does not apply.
 float focus_escape(const tuning& t, const member* m, uint32_t n, const vec3& camera_focus);
-// The collision wrapper's classification (single precision, as the game's floats): is this hit inside a capsule?
+// Single precision, as the game's floats.
 bool inside_capsule(const capsule& c, const float hit[3]);
 
-}  // namespace ilc::camera
+}

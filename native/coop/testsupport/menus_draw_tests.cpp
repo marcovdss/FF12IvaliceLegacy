@@ -1,7 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the co-op menus in the native window style (ILCT_Hm*).
-//
-// The geometry, the layout and the drawing are pure and passed through; the view is built from the menu test seats
-// (testsupport/menu_tests.cpp) with name doubles, or published as the test gives it.
+// Host tests only: the co-op menus in the native window style.
 #include <string.h>
 
 #include "frontend/rules.h"
@@ -29,8 +26,7 @@ void put(char* out, uint32_t cap, const char* text)
     out[n] = '\0';
 }
 
-// Name doubles: an action is "Act" + its id in decimal, a character its name (or "M" + id), a foe the game text at
-// the pointer the test gives (decoded as the live reader would).
+// Name doubles: action "Act<id>", character its name or "M<id>", foe the game text the test points at.
 bool test_action(void*, uint32_t action, char* out, uint32_t cap)
 {
     if (action == 0xFFFE) {
@@ -78,7 +74,7 @@ bool test_foe(void*, uint64_t text, char* out, uint32_t cap)
     return menus_draw::decode_game_text(raw, len, out, cap) != 0;
 }
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -122,7 +118,7 @@ void ILCT_HmLayout(const menus_draw::menu_view* v, const hud_snapshot* s, uint32
     menus_draw::layout(*v, *s, commands, text, out);
 }
 
-// Draws on a fresh canvas after `prefill` commands of another pass (one short text each); the frame comes back.
+// After `prefill` commands of another pass.
 uint32_t ILCT_HmDraw(const menus_draw::menu_view* v, const hud_snapshot* s, uint64_t now_ms, uint32_t layout_mode,
                      uint32_t prefill, frame* out)
 {
@@ -135,7 +131,7 @@ uint32_t ILCT_HmDraw(const menus_draw::menu_view* v, const hud_snapshot* s, uint
     return n;
 }
 
-// draw_seats() on a fresh canvas after `prefill` commands of another pass; returns the seats left out.
+// After `prefill` commands of another pass; returns the seats left out.
 uint32_t ILCT_HmDrawDropped(const menus_draw::menu_view* v, const hud_snapshot* s, uint64_t now_ms, uint32_t prefill,
                             frame* out)
 {
@@ -149,7 +145,7 @@ uint32_t ILCT_HmDrawDropped(const menus_draw::menu_view* v, const hud_snapshot* 
     return dropped;
 }
 
-// The open windows' floor (commands, text bytes).
+// Commands, text bytes.
 void ILCT_HmFloor(const menus_draw::menu_view* v, const hud_snapshot* s, uint32_t* commands, uint32_t* text)
 {
     const menus_draw::footprint f = menus_draw::floor_cost(*v, *s);
@@ -161,7 +157,6 @@ uint32_t ILCT_HmLastDropped(void) { return menus_draw::last_dropped(); }
 
 void ILCT_HmForceDropped(uint32_t mask) { menus_draw::test_force_dropped(mask); }
 
-// The menu pass on a fresh canvas.
 void ILCT_HmPass(const hud_snapshot* s, uint64_t now_ms, uint32_t layout_mode, frame* out)
 {
     g_cv.begin(1, now_ms);
@@ -181,7 +176,6 @@ uint32_t ILCT_HmDecode(const uint8_t* in, uint32_t len, char* out, uint32_t cap)
     return menus_draw::decode_game_text(in, len, out, cap);
 }
 
-// One seat's window from a menu test seat's model (or a selector / candidates the test gives), with the name doubles.
 void ILCT_HmBuildSeat(uint32_t test_seat, uint32_t seat, uint32_t member, const frontend::selector* sel,
                       const targets::candidate_list* cands, menus_draw::seat_view* out)
 {
@@ -193,7 +187,7 @@ void ILCT_HmBuildSeat(uint32_t test_seat, uint32_t seat, uint32_t member, const 
                                          sel,
                                          static_cast<uint16_t>(member),
                                          static_cast<uint8_t>(seat),
-                                         {}};
+                                         0, 0, 0, 0};
     memset(out, 0, sizeof(*out));
     menus_draw::build_seat(src, n, out);
 }

@@ -1,5 +1,3 @@
-"""Accessory effects (prototypes/accessory_effects.lua) through the prototype Proficiency runtime on the synthetic
-battle (tests/runtime_world.py): each stage fires from the hook that dispatches it, and its control does not."""
 from pathlib import Path
 import sys
 import unittest
@@ -184,7 +182,6 @@ class AccessoryEffectsTest(unittest.TestCase):
         self.assertEqual((by_ally, by_foe), (1, 1))
 
     def test_a_fight_opened_by_a_foe_spell_hastes_the_wearer_once_before_any_party_hit(self):
-        """Forge 222 sees every foe action on the party, so a spell, a status or a hit that deals nothing opens the fight."""
         opened, again, later, ally_cast, after_hit = self.run_lua(self.HERMES + '''
           PARTY_IDS = {1, 2}
           local foe = unit({type=1, address=900, hp=9000, maxHp=9000})

@@ -1,25 +1,3 @@
-"""Host tests for the co-op battle menus drawn in the native window style (native/coop/src/hud/menus_draw*). No game
-run, nothing deployed; the exe is only read (IVALICE_LEGACY_GAME, a copy) for the image twin the frame driver runs on.
-
-* static: the drawing half never blocks, allocates, calls the C runtime or reads game memory; the frame driver's menu
-  pass draws the menus; the boot builds the view after the HUD snapshot and before guest interactions, configures the
-  seat colours with the other settings and stops it at exit; nothing here stamps the presenter;
-* geometry: Player 1's window sits on the native command window's values (field layout group 14 list origin, group 11
-  help strip, group 15 LEADER and flag, group 30 footer icons) at 1920x1080, 1366x768 and 1280x720; with
-  ILC_MRP_PACK the same values are read from the game's own pack; the party rows (stock and reduced) a guest's window
-  slides out of;
-* layout: every page kind for 1..4 seats over party sizes 1..4, stock and reduced: no window overlaps another, Player
-  1's window, help strip or footer, the party list, Target Info or the battle log; everything on screen at the three
-  resolutions; the frame share is never exceeded (rows squeezed, then extras dropped, then windows);
-* the slide: a guest's window and its link sit on its own party row; the slide-in starts at the row side and ends in
-  place after the native open table's 150 ms;
-* page rendering from the menu model: a real catalog (the menu tests' fixture tables) opened in a menu test seat and
-  turned into the view: names, greys, MP costs, item counts, the Gambits plate, the help line; target pages with A..Z
-  letters and the LB/RB footer; the selectors;
-* seat edge colours for every colour in both colour modes; the drawing is a pure function of (view, snapshot, time);
-* the menu pass on the published view (epoch, staleness, withdrawal) and inside the frame driver (menus last);
-* names read from the game's own text with the live reader, on the real battle pack (ILC_BATTLE_PACK).
-"""
 from __future__ import annotations
 
 import ctypes
@@ -142,7 +120,6 @@ def declare(d):
 
 # ---- helpers ----------------------------------------------------------------------------------------------------------
 def snapshot(rows=4, seats=(1, 2, 3, 4), leader=0, epoch=EPOCH) -> thd.Snapshot:
-    """Rows in HUD order; seats[k] = the seat (1..4, 0 none) holding row k's character (party ids 0.. in row order)."""
     s = thd.snapshot(epoch=epoch)
     s.member_count, s.leader = rows, leader
     for k in range(rows):
@@ -190,7 +167,6 @@ def tup(b: Box) -> tuple:
 
 
 def to_screen(rect, res) -> tuple:
-    """Authoring units -> pixels: the HUD's 1920x1080 space scaled uniformly and centred, as the game maps its windows."""
     w, h = res
     s = min(w / 1920, h / 1080)
     ox, oy = (w - 1920 * s) / 2, (h - 1080 * s) / 2
@@ -220,7 +196,6 @@ def frame_bytes(frame: th.Frame) -> bytes:
 
 
 class Dll:
-    """The world's test DLL (the patch layer on the image twin), with the menu exports declared."""
     hw = None
     d = None
 
@@ -344,9 +319,6 @@ class GeometryTest(unittest.TestCase):
         self.assertEqual(group(21)[0][:2], PANEL_STOCK)
 
     def test_party_rows_stock_and_reduced(self):
-        # The party rows' own anchors (party_rows.h): layout y = G40.y - gap * (rows - 1 - index), mapped into the
-        # canvas with one scale (15/13) so that the stock bottom row's top is at 970; the box starts at the row's
-        # party-target hand (stock 1184, reduced 1381) and runs to the right edge.
         def scale(v):
             p = v * 15
             return (p + 6) // 13 if p >= 0 else -((-p + 6) // 13)
@@ -441,8 +413,6 @@ class LayoutTest(unittest.TestCase):
                     self.assertEqual(w.frame.y, G14[1], "one row: the glass is group 14's rect")
 
     def test_a_guests_window_slides_out_of_its_own_row(self):
-        # One guest at each row: the window's right edge 12 units left of the row's leftmost piece (kept clear of the
-        # expanded log's column), its bottom on its row's bottom, its link on its row's middle.
         for reduced in (1, 0):
             for rows in range(1, 5):
                 for index in range(rows):
@@ -464,8 +434,6 @@ class LayoutTest(unittest.TestCase):
                             self.assertEqual((bottom, w.pushed), (row.y + row.h, 0), 'on its own row')
                             self.assertEqual(w.connector, 1, 'one line across to the row')
                         elif row.y + row.h > HELP_RECT[1] - 12:
-                            # The stock list starts further left: a low row's window rises above P1's help strip
-                            # and the link goes down to its row.
                             self.assertEqual((bottom, w.pushed, w.connector), (HELP_RECT[1] - 12 - 8, 1, 2))
                         else:
                             self.assertEqual((bottom, w.pushed), (row.y + row.h, 0))
@@ -485,8 +453,6 @@ class LayoutTest(unittest.TestCase):
         return c.value, t.value
 
     def test_the_floor_is_the_least_room_that_keeps_every_window(self):
-        # The frame driver keeps exactly this back for the menu pass: with it every open window is drawn; one command
-        # (or one text byte) less and a window has to go.
         cases = 0
         for reduced in (True, False):
             for rows in (1, 4):
@@ -509,8 +475,6 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(self.floor(menu_view({}), snapshot()), (0, 0), 'nothing open: nothing kept back')
 
     def test_the_worst_floor_meets_the_static_bound(self):
-        # Every seat open on a target page, Player 1 leading, every string at its field's full length, every row with
-        # a value and the ON/OFF plate, both scroll arrows: exactly FLOOR_COMMANDS_MAX commands.
         def worst(seat):
             sv = seat_view(kind=WK_TARGET, rows=8, cursor=1, member=seat, first=1, total=40, values=True, group=0)
             sv.title, sv.name, sv.help = b'T' * 32, b'N' * 24, b'H' * 64
@@ -721,7 +685,6 @@ class DrawTest(unittest.TestCase):
 # ---- page rendering from the menu model ------------------------------------------------------------------------------
 @native_test
 class PageRenderingTest(unittest.TestCase):
-    """A real catalog (the menu tests' fixture tables) in a menu test seat, turned into the view with name doubles."""
 
     SEAT = 2
 
@@ -919,8 +882,6 @@ class SeatColourTest(unittest.TestCase):
 
     def test_defaults_follow_characters(self):
         idx = u8()
-        # Native defaults: colours follow characters (Vaan sapphire, Ashe pink, Fran amethyst, Balthier bronze,
-        # Basch emerald, Penelo gold); a character outside 0..5 takes the seat's colour (P2 emerald).
         for member, want in ((0, 0), (1, 2), (2, 5), (3, 6), (4, 3), (5, 4)):
             with self.subTest(member=member):
                 self.assertEqual(self.d.ILCT_HmSeatColour(1, member, ctypes.byref(idx)), seat_rgba(want))

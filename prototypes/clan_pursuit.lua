@@ -1,8 +1,5 @@
--- Pilot Clan line "Pursuit": a base Hunter's ordinary Attack with a dagger
--- deals more damage to a target already hindered by an ailment.
--- Wraps the dagger/bow damage function (Forge66): the original runs first,
--- then only the current formula's scratch power changes. Actor and shared
--- item records are never written.
+-- Clan line "Pursuit": a base Hunter's dagger Attack deals more damage to a target hindered by an ailment.
+-- Wraps Forge 66 after the original; only the formula's scratch power changes.
 local M = {}
 
 M.HUNTER = 8
@@ -23,8 +20,7 @@ function M.ailment(formula)
   return nil
 end
 
--- deps.active() -> true while a Legacy campaign is loaded
--- deps.context(caster) -> {kind = "main-party", actorId = n} for a canonical party actor
+-- deps.active() -> true while a Legacy campaign is loaded; deps.context(caster) -> {kind = "main-party", actorId = n};
 -- deps.weaponCategory(caster) -> native weapon category, or nil
 function M.applies(formula, caster, deps)
   if deps.active() ~= true or formula.action ~= M.ATTACK then return nil end

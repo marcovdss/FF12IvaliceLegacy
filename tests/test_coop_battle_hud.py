@@ -1,17 +1,3 @@
-"""Host tests for the Battle HUD settings: the schema fields, the Identify binding, the native wiring of every element
-switch (native/coop/src/hud/battle_hud.*), the page's report, and the Mod Menu's Battle HUD page (page.lua, store.lua).
-No game run, nothing deployed.
-
-* schema: IDENTIFY is an action P1 may bind; the defaults give each guest a key and a pad control no other action of
-  that seat uses (and nothing that reaches the game: guest input is isolated), P1 none; the HUD fields and their
-  defaults (Battle HUD on, every element on, log All, no expand button);
-* native: each element bit sets exactly its own switch (and nothing else); Battle HUD off turns every one off; the log
-  fields pass through and the expanded state survives a new record; Identify presses reach the diamonds only while
-  they are on; the frame-hook call bytes are classified (stock, ours, Vision's NOPs, foreign) into the report;
-* Lua: the store keeps the Battle HUD state in coop.json and in the record both ways, repairs bad values one by one;
-  the page has every row, the status line follows the report and Insurgent's Vision's file (read only), and a toggle
-  changes only its own element.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -107,7 +93,6 @@ class SchemaTest(unittest.TestCase):
                 self.assertFalse(mine & others, 'no other action of the seat uses the same key or control')
 
     def test_no_game_or_menu_path_reads_identify(self):
-        """The firewall, the P1 parity pulses, the menus, the frontend gate and the isolation never see IDENTIFY."""
         readers = set()
         for p in SRC.rglob('*.cpp'):
             if 'ILC_ACTION_IDENTIFY' in p.read_text(encoding='utf-8'):
@@ -221,7 +206,6 @@ class NativeSwitchTest(unittest.TestCase):
         return self.switches()
 
     def test_defaults_turn_on_the_standard_elements(self):
-        """The default record is the Mod Menu's Standard preset: every element but the status timers."""
         native = (ctypes.c_uint8 * S.size('ilc_settings'))()
         self.d.ILCT_BhDefaults(native)
         self.assertEqual(bytes(native), S.defaults(), 'the native defaults are the schema defaults')
@@ -232,6 +216,25 @@ class NativeSwitchTest(unittest.TestCase):
         self.assertEqual(self.d.ILCT_BhElements(), ALL & ~HUD['PARTY_TIMERS'])
         sw = self.configure(hud_elements=ALL)
         self.assertEqual((sw['rows_parts'], self.d.ILCT_BhElements()), (0x3F, ALL), 'Full: every element')
+
+    def test_circles_off_turns_the_target_circle_on_and_the_list_stays_drawn(self):
+        d = self.d
+        d.ILCT_TcEnabledNow.restype = i32
+        d.ILCT_TcSetAttached.argtypes = [i32]
+        d.ILCT_TcReset()
+        try:
+            self.assertEqual(self.configure()['native_parts'], N_SHRINK | N_CIRCLES, 'not registered: the old rule')
+            self.assertEqual(d.ILCT_TcEnabledNow(), 1)
+            d.ILCT_TcSetAttached(1)
+            self.assertEqual(self.configure()['native_parts'], N_SHRINK, 'registered: the list is drawn')
+            self.assertEqual(d.ILCT_TcEnabledNow(), 1)
+            sw = self.configure(hud_elements=ALL & ~HUD['CIRCLES_OFF'])
+            self.assertEqual((sw['native_parts'], d.ILCT_TcEnabledNow()), (N_SHRINK, 0), 'off: no circle requested')
+            self.configure(hud_enabled=0)
+            self.assertEqual(d.ILCT_TcEnabledNow(), 0, 'Battle HUD off')
+        finally:
+            d.ILCT_TcSetAttached(0)
+            d.ILCT_TcReset()
 
     def test_battle_hud_off_turns_every_element_off(self):
         sw = self.configure(hud_enabled=0)
@@ -253,8 +256,6 @@ class NativeSwitchTest(unittest.TestCase):
                 self.assertEqual(self.d.ILCT_BhElements(), ALL & ~bit)
 
     def test_party_timers_and_hands_follow_their_own_elements(self):
-        """0.1.53: the status timers and the guests' party-target hands are elements (PARTY_TIMERS, GUEST_CURSORS),
-        no longer hard-wired on; the party rows themselves stay on while the HUD is on."""
         sw = self.configure(hud_elements=0)
         self.assertEqual(sw['rows_parts'], 0)
         self.assertEqual((sw['rows'], sw['native'], sw['native_parts']), (1, 1, 0))
@@ -438,8 +439,6 @@ class StoreTest(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 class PageTest(unittest.TestCase):
-    """The Battle HUD part of the page (HUD > status, preset, Elements, Battle log, colours) with the real modules, the
-    enforcing Mod Menu double and a Vision settings table."""
 
     def setUp(self):
         self.env = PageEnv()
@@ -455,13 +454,16 @@ class PageTest(unittest.TestCase):
 
     def test_every_row(self):
         env = self.env
-        self.assertEqual(env.sub_ids('hud'), ['hudStatus', 'hudPreset', 'hudTheme', 'hudStatusIcons', 'hudElements', 'hudLog',
+        self.assertEqual(env.sub_ids('hud'), ['hudStatus', 'hudPreset', 'hudTheme', 'hudStatusIcons', 'mainMenu', 'menuBackdrop', 'menuFocus', 'menuAa',
+                                               'vanillaHud',
+                                               'hudElements', 'hudLog',
                                                'colourMode'])
         self.assertEqual(env.sub_ids('hudElements'), ['hud_partyTimers', 'hud_guestCursors', 'hud_seatLines',
-                                                      'hud_seatDiamonds', 'hud_battleLog', 'hud_targetInfo'])
+                                                      'hud_circlesOff', 'hud_seatDiamonds', 'hud_battleLog',
+                                                      'hud_targetInfo'])
         self.assertEqual(env.sub_ids('hudLog'), ['hudLogCompact', 'hudLogExpanded', 'hudLogFade', 'hudLogExpand',
                                                  'hudLogFilter', 'hudLogSeat'])
-        for gone in ('hudOn', 'hudIdentify1', 'visionMinimap', 'visionOverheadHp', 'visionCombatLog', 'hud_circlesOff',
+        for gone in ('hudOn', 'hudIdentify1', 'visionMinimap', 'visionOverheadHp', 'visionCombatLog',
                      'hud_aoeRing', 'hud_partyShrink', 'hudDivider_party'):
             self.assertIsNone(env.row(gone), gone)
         self.assertIsNotNone(env.row('hudTestDraw'), 'the test draw lives under Advanced > Developer')
@@ -476,7 +478,7 @@ class PageTest(unittest.TestCase):
         self.assertLess(sets['Light'], sets['Standard'])
         self.assertLess(sets['Standard'], sets['Full'])
         for n, keep in sets.items():
-            self.assertIn('circlesOff', keep, "the game's target circles stay hidden in " + n)
+            self.assertIn('circlesOff', keep, 'the target circle on the highlighted foe shows in ' + n)
             self.assertIn('aoeRing', keep, 'the area ring while aiming stays in ' + n)
         self.assertEqual(sets['Full'] - sets['Standard'], {'partyTimers'})
         self.assertEqual(sets['Standard'] - sets['Light'],
@@ -605,7 +607,6 @@ class PageTest(unittest.TestCase):
         self.assertEqual(self.status(REP['RENDER_OFF']), 'Off', 'the preset is the reason, not an error')
 
     def test_render_off_names_the_real_reason(self):
-        """The first session's HUD said "stopped after an error" while the cause was the developer override."""
         render = self.env.C.enums.subsystem.RENDER
         off = REP['RENDER_OFF']
         no_render = 0xFF & ~render

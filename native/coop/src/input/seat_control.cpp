@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: seat commands on the input thread. See seat_control.h for the rules.
 #include "input/seat_control.h"
 
 #include <string.h>
@@ -86,7 +85,7 @@ bool pairing_active(const control_state& st)
     return st.pairing.stage != PAIR_IDLE;
 }
 
-// Ends the pairing session; a Player 1 provisional pad is dropped with it (the change is undone).
+// A Player 1 provisional pad is dropped with it.
 void end_pairing(control_state& st, event_sink& out, uint8_t outcome, uint8_t other_seat)
 {
     pairing_session& p = st.pairing;
@@ -102,7 +101,7 @@ void end_capture(control_state& st, event_sink& out, uint8_t outcome, uint8_t ki
 {
     capture_session& k = st.capture;
     emit_capture(out, k.seat, k.request_id, outcome, k.action, k.slot, kind, code);
-    // The seat whose input the capture held: its own, or for the co-op on/off key the keyboard's seat.
+    // For the co-op on/off key, the keyboard's seat.
     const uint8_t held = k.seat != 0 ? k.seat : k.kbm_seat;
     if (held >= 1 && held <= SEATS) {
         st.reseed_now[held - 1] = 1;
@@ -110,14 +109,13 @@ void end_capture(control_state& st, event_sink& out, uint8_t outcome, uint8_t ki
     memset(&k, 0, sizeof(k));
 }
 
-// Mouse buttons by virtual-key code: 0x01 left, 0x02 right, 0x04 middle, 0x05/0x06 X1/X2.
+// VK 0x01 left, 0x02 right, 0x04 middle, 0x05/0x06 X1/X2.
 bool mouse_vk(uint32_t vk)
 {
     return vk == 0x01 || vk == 0x02 || (vk >= 0x04 && vk <= 0x06);
 }
 
-// The co-op on/off key: keyboard keys and the right mouse button, from the keyboard whichever seat owns it. Pads,
-// the left button and the other mouse buttons are not looked at, so they neither capture nor end the session.
+// Keyboard keys and the right mouse button only; pads and other mouse buttons neither capture nor end it.
 void kill_capture_step(control_state& st, const key_state& keys, bool focused, uint8_t kbm_seat, uint64_t now,
                        event_sink& out)
 {
@@ -156,7 +154,7 @@ void kill_capture_step(control_state& st, const key_state& keys, bool focused, u
     }
 }
 
-// Does a configured device name a pad in this group (directly, or as a live SDL member of it)?
+// Directly, or as a live SDL member of the group.
 bool device_in_group(const core& c, const seat_config& dev, uint8_t group)
 {
     if (dev.kind == ILC_DEVICE_XINPUT) {
@@ -203,7 +201,7 @@ void decide(control_state& st, const core& c, uint8_t target_pad, int32_t target
         }
         others |= 1u << v.group;
         if (n >= XINPUT_SLOTS && v.auto_slot < 0) {
-            unknown_sdl = true;  // an SDL pad that is not just SDL's own view of an XInput slot
+            unknown_sdl = true;  // an SDL pad that is not SDL's own view of an XInput slot
         }
     }
     p.learned_slot = NO_SLOT;
@@ -232,7 +230,6 @@ void decide(control_state& st, const core& c, uint8_t target_pad, int32_t target
         }
         return;
     }
-    // Player 1.
     if (target_owner == 1 || mirror_owner == 1) {
         end_pairing(st, out, ILC_PAIR_IDENTIFIED, 0);
         return;
@@ -241,7 +238,7 @@ void decide(control_state& st, const core& c, uint8_t target_pad, int32_t target
         end_pairing(st, out, ILC_PAIR_OWNED_BY_SEAT, target_owner >= 2 ? target_owner : mirror_owner);
         return;
     }
-    // The guarded change: the new pad drives Player 1 from the next tick; a fresh A on it keeps it.
+    // The new pad drives Player 1 from the next tick; a fresh A on it keeps it.
     memset(&st.override_device, 0, sizeof(st.override_device));
     if (target_node < static_cast<int32_t>(XINPUT_SLOTS)) {
         st.override_device.kind = ILC_DEVICE_XINPUT;
@@ -336,8 +333,7 @@ void capture_step(control_state& st, const core& c, const key_state& keys, bool 
     }
     const ilc_seat_input_frame& frame = c.frames[k.seat - 1];
     const bool pad_live = (frame.flags & ILC_FRAMEF_CONNECTED) != 0;
-    // Hysteresis: a control counts as held at the start from 0.55, and a capture needs a firm press of 0.72, so
-    // a resting trigger or a stick slightly off centre is neither captured nor blocks a capture forever.
+    // Hysteresis (held from 0.55, capture at 0.72) so a resting trigger or off-centre stick never captures or blocks.
     uint32_t held = 0, firm = 0;
     if (pad_live) {
         for (uint32_t i = 0; i < ILC_PAD_CONTROL_COUNT; ++i) {
@@ -365,7 +361,7 @@ void capture_step(control_state& st, const core& c, const key_state& keys, bool 
     }
     k.pad_baseline &= held;
     for (uint32_t i = 0; i < 8; ++i) {
-        // Unfocused: nothing can be read, so whatever is down when the window comes back must be released first.
+        // Unfocused nothing can be read, so whatever is down when focus returns must be released first.
         k.key_baseline.down[i] = keys_on ? (k.key_baseline.down[i] & keys.down[i]) : 0xFFFFFFFFu;
     }
     const uint32_t fresh_pad = usable & ~k.pad_baseline;
@@ -389,7 +385,7 @@ void capture_step(control_state& st, const core& c, const key_state& keys, bool 
     }
 }
 
-}  // namespace
+}
 
 void control_reset(control_state& st)
 {
@@ -410,12 +406,11 @@ void control_on_settings(control_state& st, const core& c, const config& old_cfg
     if (!st.override_active || same_device(old_cfg.seats[0], new_cfg.seats[0])) {
         return;
     }
-    // Player 1's configured pad changed during the guarded change.
     const int32_t node = core_node_of_entry(c, st.pairing.proof_entry);
     const bool names_target = node >= 0 ? device_in_group(c, new_cfg.seats[0], core_node(c, node).group)
                                         : same_device(new_cfg.seats[0], st.override_device);
     if (names_target && st.pairing.stage == PAIR_COMMIT_WAIT) {
-        // The commit: the settings now name the new pad. The session ends quietly (CONFIRMED was sent).
+        // The settings name the new pad; the session ends quietly since CONFIRMED was sent.
         st.override_active = 0;
         st.reseed_now[0] = 1;
         memset(&st.pairing, 0, sizeof(st.pairing));
@@ -500,8 +495,7 @@ void control_command(control_state& st, const core& c, const command_msg& m, uin
             end_capture(st, out, ILC_CAPT_CANCELLED, ILC_BIND_NONE, 0);
         }
         if (m.seat == 0) {
-            // The co-op on/off key (the bridge checked arg0 == 0 and the slot). The keyboard is always there, so
-            // there is no NO_INPUT answer: unfocused, the session simply waits for the window to come back.
+            // The keyboard is always present: unfocused, the session waits for focus.
             capture_session& k = st.capture;
             memset(&k, 0, sizeof(k));
             k.active = 1;
@@ -587,7 +581,7 @@ void control_suppressed(const control_state& st, uint8_t kbm_seat, uint8_t out[S
         out[st.pairing.seat - 1] = 1;
     }
     if (st.capture.active) {
-        // A seat-0 capture reads the keyboard: whoever owns it reads neutral actions, as for its own capture.
+        // Whoever owns the keyboard reads neutral actions during a seat-0 capture.
         const uint8_t seat = st.capture.seat != 0 ? st.capture.seat : kbm_seat;
         if (seat >= 1 && seat <= SEATS) {
             out[seat - 1] = 1;
@@ -605,4 +599,4 @@ bool control_kill_capture(const control_state& st)
     return st.capture.active && st.capture.seat == 0;
 }
 
-}  // namespace ilc::input
+}

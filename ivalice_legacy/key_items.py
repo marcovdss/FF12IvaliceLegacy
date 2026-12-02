@@ -1,13 +1,8 @@
-"""Proficiency Writs as real key items: names, Key Items menu descriptions and the section-35 item rows.
-
-Key items are content IDs 0x8000 + index. Their records are battle pack sections 33, 34, 35 and 36 in that order
-(64 + 32 + 416 + 0 rows), so index 496 is section 35 row 400. A section-35 row is u16 index (0 = unused), u16 sort,
-u8 icon, u8 0, u16 help link, u16 name link. Names are battle pack section 61 sub-table 12 (entry = two zero bytes,
-name, plural and article, each ended by a zero, padded to four bytes). The Key Items menu description of index i is
-record i of listhelp_daijinamono.bin (st2e rows, then a one-sub-table text block whose records are offsets to
-shared zero-terminated strings). Every other record keeps its exact bytes; the help links of section 35 are left alone (they are shared
-with licence descriptions).
-"""
+"""Proficiency Writs as real key items: names, Key Items descriptions and section-35 item rows."""
+# Key items are content IDs 0x8000 + index, records in battle pack sections 33-36 (64 + 32 + 416 + 0 rows), so index 496
+# is section 35 row 400. Section-35 row: u16 index (0 = unused), u16 sort, u8 icon, u8 0, u16 help link, u16 name link.
+# Names: battle pack section 61 sub-table 12 (two zero bytes, name, plural, article, each zero-ended, padded to 4).
+# Description of index i: record i of listhelp_daijinamono.bin. Section-35 help links are shared with licence text.
 import hashlib
 import struct
 
@@ -98,13 +93,8 @@ def key_item_rows(section35, patch):
 
 
 def set_strings(raw, rows, strings, what):
-    """An ST2E file whose rows are followed by a one-sub-table text block (listhelp_*.bin, penelosdiary.bin):
-    point the given (empty) records at new zero-terminated strings appended after the last string.
-
-    Records are offsets to zero-terminated strings and strings may be shared (empty records point at an empty
-    string; some texts are reused), so only the changed records' offsets, the end fields and the appended bytes
-    differ from the source.
-    """
+    """Point empty records of an ST2E file with a one-sub-table text block at new strings appended after the last one."""
+    # Strings may be shared, so only the changed offsets, the end fields and the appended bytes differ.
     require(raw[:4] == b'st2e', f'Expected ST2E {what}')
     count, stride, start, zero, text = struct.unpack_from('<IIIII', raw, 4)
     require((count, stride, start, zero) == (rows, 4, 32, 0) and text == start + count * stride, f'Unsupported {what}')
@@ -164,8 +154,7 @@ PROFICIENCY_LUA = {
 
 
 def build(game, out):
-    """Proficiency package: the runtime and Forge adapters, the three Writ key-item resources and the Clan Primer
-    tip (four handbook/title files)."""
+    """Proficiency package: runtime, Forge adapters, the three Writ resources and the Clan Primer tip."""
     import json
     from pathlib import Path
     from .__main__ import ROOT, write_package

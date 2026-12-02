@@ -1,7 +1,4 @@
-"""Build a separate, source-pinned Paladin pilot after native review gates pass.
-
-This command never installs or deploys files. Run with --help for inputs.
-"""
+"""Build a separate, source-pinned Paladin pilot after native review gates pass. Never installs or deploys files."""
 from pathlib import Path, PurePosixPath
 import argparse
 import hashlib
@@ -55,8 +52,7 @@ def lua(value):
     if type(value) is int:
         return str(value)
     if isinstance(value, str):
-        # UTF-8 octal/hex shortcuts differ across Lua versions; JSON escapes are
-        # not Lua escapes. Decimal escapes are unambiguous for every byte.
+        # Decimal escapes are unambiguous for every byte across Lua versions; JSON escapes are not Lua escapes.
         return '"'+''.join('\\'+f'{byte:03d}' for byte in value.encode('utf-8'))+'"'
     if isinstance(value, (bytes, bytearray, list, tuple)):
         return '{'+','.join(lua(item) for item in value)+'}'

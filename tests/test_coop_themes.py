@@ -1,19 +1,3 @@
-"""Host tests for the HUD themes (Phase 8: native/coop/src/overlay/theme*, font, marks; the hud_theme setting).
-
-* the built-ins: legacy-bold (C, the default), legacy-humanist (A) and legacy-crisp (B) read from their embedded
-  theme.json with the loader's own rules; their tokens are the theme files' values (shape, tab, focus bar, gauge, sizes,
-  the carousel defaults), every engine icon name resolves, the tables are in order;
-* player themes read from a folder: a valid package (the artist's crisp package under another id) passes, and every
-  refusal rule refuses without crashing (bad JSON, format, version, id, folder name, a built-in's id, contrast, ranges,
-  seats, stops, cut corners, an icon outside the set, an icons file outside the folder, a damaged or truncated atlas,
-  a digest that does not match, oversized files);
-* the module: the folder scan lists the built-ins then the valid player themes and counts the refused ones; a wanted
-  theme is read on the co-op beat and taken at a render-frame boundary; a missing or broken one keeps the default; a
-  texture failure falls back to the default for the launch;
-* the font: UTF-8 decoding, accents kerning as their base letter, the space floor, measure and fit with the extra advance;
-* the settings field: hud_theme validated by the bridge (id characters, zeros after), GET_THEMES' reply.
-No game run, nothing deployed.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -30,7 +14,7 @@ from test_coop_input_service import fresh_test_dll
 
 ROOT = Path(__file__).resolve().parents[1]
 THEMES_SRC = ROOT / 'native' / 'coop' / 'src' / 'overlay' / 'themes'
-PACKAGES = Path(os.environ.get('ILC_HUD_THEMES', 'E:/Modding/games/ff12/workspace/hud-art-20261116/themes'))
+PACKAGES = Path(os.environ.get('ILC_HUD_THEMES', 'missing-hud-themes'))
 
 u8, u16, u32, u64, i32, f32 = ctypes.c_uint8, ctypes.c_uint16, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_int32, ctypes.c_float
 P = ctypes.POINTER
@@ -174,7 +158,6 @@ class BuiltinTest(ThemeCase):
         self.assertEqual(i.trail_hatch, 1)
 
     def test_motion_and_tracking_are_the_files_values(self):
-        """The artist's motion and text.tracking in all three built-ins (THEME-FORMAT.md 2's names)."""
         want = {0: ('legacy-bold', (36.0, 1100, 14.0, 1), FACE_TITLE, 0.05, 0.05),
                 2: ('legacy-crisp', (40.0, 1000, 12.0, 1), FACE_TITLE, 0.07, 0.09),
                 1: ('legacy-humanist', (40.0, 1000, 12.0, 1), FACE_BODY, 0.0, 0.06)}
@@ -192,8 +175,6 @@ class BuiltinTest(ThemeCase):
         self.assertEqual(self.d.ILCT_ThGaugeTicks(0.1) - self.d.ILCT_ThGaugeTicks(0.0), 9, 'crisp: nine inner ticks')
 
     def test_the_default_icon_order_is_the_converters(self):
-        """Inherited recipes are remapped from DEFAULT_ICON_NAMES positions; make_builtin refuses a default
-        whose atlas has another order (it reads here, so the order holds)."""
         what = ctypes.create_string_buffer(96)
         self.assertEqual(self.d.ILCT_ThSelectBuiltin(0, what, 96), 1, what.value)
         self.assertEqual(self.info().icons, 22)
@@ -204,7 +185,6 @@ class JsonRuleTest(ThemeCase):
         self.assertEqual(self.read_json(theme_doc()), (OK, ''))
 
     def test_motion_tokens(self):
-        """The spec's ranges (speed 10..120, hold 0..5000, fade 0..40, marquee_on a bool), no unknown key."""
         doc = theme_doc()
         doc['motion'] = {'marquee_speed': 60, 'marquee_hold_ms': 500, 'marquee_fade': 8, 'marquee_on': False}
         self.assertEqual(self.read_json(doc)[0], OK)
@@ -225,7 +205,6 @@ class JsonRuleTest(ThemeCase):
                                                         'marquee_hold_ms, marquee_fade, marquee_on)'))
 
     def test_tracking_keys_are_the_specs(self):
-        """Text.tracking = {page_face, title_em, header_em}; the old engine names are refused by name."""
         doc = theme_doc()
         doc['text']['tracking'] = {'page_face': 'title', 'title_em': 0.3, 'header_em': 0.0}
         self.assertEqual(self.read_json(doc)[0], OK)
@@ -246,8 +225,6 @@ class JsonRuleTest(ThemeCase):
         self.assertEqual(self.read_json(d), (BAD_VALUE, 'text.tracking must be an object'))
 
     def test_gauge_ticks(self):
-        """Ticks_every 0 (none) or 0.02..0.5; the old probe (1e-9) and 1e-6 are refused, and the drawing is
-        bounded on its own: floor(1 / ticks) ticks, at most 50, for any value the tokens might hold."""
         for value, code in ((0, OK), (0.02, OK), (0.5, OK), (0.25, OK), (1e-9, BAD_VALUE), (1e-6, BAD_VALUE),
                             (0.0199, BAD_VALUE), (0.51, BAD_VALUE)):
             with self.subTest(ticks=value):
@@ -265,8 +242,6 @@ class JsonRuleTest(ThemeCase):
                 self.assertEqual(self.d.ILCT_ThGaugeTicks(ticks) - base, inner)
 
     def test_contrast_uses_the_drawn_outline(self):
-        """The 7:1 and 4.5:1 rules are checked against text.ink when the theme gives one (it is the outline
-        every text style draws with), else colors.ink."""
         d = theme_doc()
         d['text']['ink'] = list(d['colors']['core'])
         code, what = self.read_json(d)
@@ -289,7 +264,6 @@ class JsonRuleTest(ThemeCase):
         self.assertEqual(self.read_json(d), (BAD_VALUE, 'colors.core vs colors.ink (the text outline) below 7:1'))
 
     def test_object_member_cap(self):
-        """At most 512 members in one object, refused before the (quadratic) duplicate check."""
         d = theme_doc()
         d['sparkles'] = {f'k{n:03d}': n for n in range(512)}
         self.assertEqual(self.read_json(d)[0], OK, 'an unknown section of 512 keys is still ignored')
@@ -297,8 +271,6 @@ class JsonRuleTest(ThemeCase):
         self.assertEqual(self.read_json(d)[0], BAD_JSON)
 
     def test_inherited_status_layers_resolve_by_name(self):
-        """A {name} layer of the default's status recipe, inherited by a theme with its own status order, is
-        resolved by status name (glyph[k] = pic_<status k>), not by the default's slot index."""
         names = ['glove_body', 'glove_cuff', 'chevron_up', 'chevron_down', 'chevron_left', 'chevron_right', 'diamond',
                  'dot', 'badge', 'badge_ring', 'pic_poison', 'det_poison', 'pic_slow', 'det_slow', 'pic_protect',
                  'det_protect', 'pic_haste', 'det_haste', 'pic_sleep', 'det_sleep', 'pic_oil', 'det_oil']
@@ -415,7 +387,6 @@ class PlayerThemeTest(ThemeCase):
         self.assertEqual(self.load(self.package(with_icons=False))[0], OK)
 
     def test_device_like_names_that_are_not_devices_pass(self):
-        """The DOS device rule matches the stem exactly: 'console', 'com10' and 'nulls' are ordinary names."""
         def edit(doc, dst):
             (dst / 'console').mkdir()
             shutil.copyfile(dst / 'icons' / 'icons.json', dst / 'console' / 'com10.json')
@@ -423,8 +394,6 @@ class PlayerThemeTest(ThemeCase):
         self.assertEqual(self.load(self.package('device-like', edit=edit)), (OK, ''))
 
     def test_missing_motion_and_tracking_take_the_spec_defaults(self):
-        """THEME-FORMAT.md 2: without text.tracking and motion a theme gets body / 0 / 0.06 and 40 / 1000 / 12 / true,
-        whatever theme it starts from (the default's own are title / 0.05 / 0.05 and 36 / 1100 / 14)."""
         def edit(doc, dst):
             doc['text'].pop('tracking', None)
             doc.pop('motion', None)
@@ -443,7 +412,6 @@ class PlayerThemeTest(ThemeCase):
         self.assertAlmostEqual(i.header_track, 0.2, places=5)
 
     def test_valid_themes_past_the_list_are_logged_as_ignored(self):
-        """Nit: a valid player theme past the 13 player slots gets its own hook.log line, not a silent refusal."""
         for n in range(14):
             self.package(f'theme-{n:02d}')
         self.d.ILCT_ThReset()
@@ -466,8 +434,6 @@ class PlayerThemeTest(ThemeCase):
         self.assertEqual((st.players_valid, st.players_refused, st.players_ignored), (13, 0, 1))
 
     def test_ignored_and_refused_are_counted_apart(self):
-        """Nit (theme.cpp scan): with a broken package and a folder that is not an id beside 14 valid themes, the
-        refused count is exactly those two; the valid theme past the slots is counted as ignored only."""
         for n in range(14):
             self.package(f'theme-{n:02d}')
         self.package('zzz-broken', atlas_edit=lambda d: d[:-50])
@@ -630,8 +596,6 @@ class FontTest(ThemeCase):
         cut, width = i32(), f32()
         keep = self.d.ILCT_FtFitX(FACE_BODY, 20.0, text, 99, base * 0.6, 0.7, ctypes.byref(cut), ctypes.byref(width))
         self.assertEqual(cut.value, 1)
-        # The cut width is what glyph_run draws: the kept letters, the kerning from the last one to the first '.', then
-        # the dots: exactly measure(prefix + "...") (nit: the kerning before the dots was left out).
         cut_text = text[:keep] + b'...'
         self.assertAlmostEqual(width.value, self.d.ILCT_FtMeasureX(FACE_BODY, 20.0, cut_text, len(cut_text), 0.7),
                                places=3)
@@ -652,7 +616,7 @@ class FontTest(ThemeCase):
     def test_small_size_tracking_and_the_space_floor(self):
         self.d.ILCT_FtSetPixelScale(1.0)
         big = self.d.ILCT_FtMeasureX(FACE_BODY, 30.0, b'AAAA', 4, 0.0)
-        self.d.ILCT_FtSetPixelScale(0.5)   # 30 units = 15 px: below the theme's 19 px, +0.02 em a glyph
+        self.d.ILCT_FtSetPixelScale(0.5)
         self.assertAlmostEqual(self.d.ILCT_FtMeasureX(FACE_BODY, 30.0, b'AAAA', 4, 0.0), big + 4 * 0.02 * 30.0, places=3)
         self.d.ILCT_FtSetPixelScale(1.0)
         self.assertGreaterEqual(self.d.ILCT_FtMeasureX(FACE_BODY, 20.0, b' ', 1, 0.0), 0.22 * 20.0 - 1e-3)

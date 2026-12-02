@@ -1,8 +1,3 @@
-"""patches/arsenal_0160.json: the gear recipe that produces the shipped 0.1.60 battle_pack section 13.
-
-patches/arsenal.json is the older 0.7.2 experimental Arsenal package recipe (its own tests pin it); this recipe is the 0.1.41
-equipment recipe plus the seven approved 2026-11-16 gear changes. The static checks need no game; the build check runs with
-IVALICE_LEGACY_GAME."""
 import json
 import hashlib
 import os
@@ -44,7 +39,7 @@ class Arsenal0160Static(unittest.TestCase):
         self.assertEqual(miracle['set']['status'], [[], ['Protect', 'Shell']])   # Equip Slow gone
 
     def test_ensanguined_shield_never_harms_its_wearer(self):
-        # Marco 2026-11-16: a downside never damages or debuffs the wielder (2026-11-17 audit); evade 60 / magick evade 0 stays
+        # A downside never damages or debuffs the wielder; evade 60 / magick evade 0 stays
         by_user = {u: b for b in BLOCKS.values() for u in b['users']}
         self.assertEqual(by_user[ENSANGUINED]['set']['status'], [['Poison', 'Sap', 'Slow'], []])
         self.assertEqual(ITEMS[ENSANGUINED]['set']['evade'], [90, 60])

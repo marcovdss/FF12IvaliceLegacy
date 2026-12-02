@@ -1,4 +1,3 @@
-"""Actual Lua source with synthetic memory only; no running-game access."""
 from pathlib import Path
 import hashlib
 import tempfile

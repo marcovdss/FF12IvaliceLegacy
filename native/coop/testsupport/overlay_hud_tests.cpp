@@ -1,6 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the HUD elements on the overlay (hud_scene), the vanilla pieces they
-// hide (hide), their feed (feed), the Legacy script states (states), the seat colour rules (world_marks) and the Wait
-// line's freeze view (wait).
+// Host tests only: HUD elements on the overlay, the vanilla pieces they hide, feed, script states, seat colours, Wait.
 #include <string.h>
 
 #include "hud/menus_draw.h"
@@ -22,8 +20,9 @@ using namespace ilc::overlay;
 namespace {
 
 batch g_hud_batch;
-uint32_t g_hs_icon_set = 0;      // ILCT_HsIcons: the status icon set compose draws with (0: none)
-uint8_t g_hs_theme_icons = 1;    // ... and whether the theme's icons come before the tokens (the OURS choice)
+uint32_t g_hs_icon_set = 0;      // 0: none
+uint32_t g_hs_picker = 0;         // 0 none
+uint8_t g_hs_theme_icons = 1;    // the theme's icons before the tokens
 
 uint32_t copy_out(quad* out, uint32_t cap)
 {
@@ -48,13 +47,14 @@ hud_scene::input make_input(const hud::hud_snapshot* s, const hud::party_rows::r
     in.states = st;
     in.now = now;
     in.boss_gauge = (boss & 1u) != 0 ? 1 : 0;
-    in.party_on = (boss & 2u) != 0 ? 0 : 1;   // bit 1: the party list element switched off
+    in.party_on = (boss & 2u) != 0 ? 0 : 1;   // bit 1: the party list element off
     in.theme_icons = g_hs_theme_icons;
+    in.picker_handle = g_hs_picker;
     in.icon_set = icons::get(g_hs_icon_set);
     return in;
 }
 
-// states::test_resolve's lookup: pairs of (record address, handle).
+// Pairs of (record address, handle).
 uint64_t g_map_records[16];
 uint32_t g_map_handles[16];
 uint32_t g_map_count = 0;
@@ -68,11 +68,10 @@ uint32_t map_handle(void*, uint64_t record)
     return 0;
 }
 
-}  // namespace
+}
 
 extern "C" {
 
-// ---- layouts ------------------------------------------------------------------------------------------------------------
 uint32_t ILCT_OhSizes(uint32_t* out, uint32_t cap)
 {
     const uint32_t v[] = {sizeof(feed::row), sizeof(feed::record), sizeof(states::foe), sizeof(states::word),
@@ -87,15 +86,14 @@ uint32_t ILCT_OhSizes(uint32_t* out, uint32_t cap)
     return n;
 }
 
-// ---- hud_scene (pure) ---------------------------------------------------------------------------------------------------
-// The Status icons option as compose sees it: the published set `id` (0 none) and the theme's icons first (OURS).
+// The published set `id` (0 none) and whether the theme's icons come first.
 void ILCT_HsIcons(uint32_t id, uint32_t theme_icons)
 {
     g_hs_icon_set = id;
     g_hs_theme_icons = theme_icons != 0 ? 1 : 0;
 }
 
-// which: 0..2 one element (hud_scene::element) within `budget`, 3 or more compose(). Returns the quads in the batch.
+// which 0..2: one element within `budget`; 3 or more: compose(). Returns the quads.
 uint32_t ILCT_HsCompose(uint32_t which, uint32_t budget, const hud::hud_snapshot* s,
                         const hud::party_rows::rows_record* rows, const feed::record* f,
                         const hud::menus_draw::menu_view* v, const hud::target_info::view* ti,
@@ -103,7 +101,7 @@ uint32_t ILCT_HsCompose(uint32_t which, uint32_t budget, const hud::hud_snapshot
                         quad* out, uint32_t cap, hud_scene::output* o, uint32_t batch_room)
 {
     g_hud_batch.clear();
-    // Fill the batch to leave only `batch_room` quads (0 = all of it): the full-batch drill.
+    // Leave only `batch_room` quads (0 = all).
     if (batch_room != 0 && batch_room < QUAD_CAP) {
         for (uint32_t k = 0; k < QUAD_CAP - batch_room; ++k) {
             solid(g_hud_batch, 0, 0, 1, 1, rgba(1, 1, 1, 255));
@@ -126,7 +124,7 @@ uint32_t ILCT_HsCompose(uint32_t which, uint32_t budget, const hud::hud_snapshot
     if (o != nullptr) {
         *o = res;
     }
-    // Hand back only the element's quads (the filler stays out).
+    // Only the element's quads, not the filler.
     uint32_t n = 0;
     for (uint32_t k = start; k < g_hud_batch.count() && n < cap; ++k) {
         out[n++] = g_hud_batch.at(k);
@@ -152,16 +150,16 @@ uint32_t ILCT_HsSeatRgba(const hud::party_rows::rows_record* rows, uint32_t seat
     return hud_scene::seat_rgba(rows, static_cast<uint8_t>(seat));
 }
 
-// ---- hide -------------------------------------------------------------------------------------------------------------
 uint32_t ILCT_HideWanted(const hide::want_in* in) { return hide::wanted(*in); }
+void ILCT_HsPicker(uint32_t handle) { g_hs_picker = handle; }
+int32_t ILCT_HsPickerRow(const hud::hud_snapshot* s, uint32_t handle) { return hud_scene::picker_row(s, handle); }
+void ILCT_HidePickerShown(uint64_t now) { overlay::note_picker_shown(now); }
 int32_t ILCT_HideMayHide(uint64_t handler, uint64_t expected, uint32_t flags)
 {
     return hide::may_hide(handler, expected, flags) ? 1 : 0;
 }
-int32_t ILCT_HideMayGiveBack(uint64_t handler, uint64_t held, uint32_t flags)
-{
-    return hide::may_give_back(handler, held, flags) ? 1 : 0;
-}
+uint32_t ILCT_HideModeOf(uint32_t piece) { return hide::mode_of(piece); }
+void ILCT_HideForceNeverDraw(int32_t ready) { hide::test_force_never_draw(ready); }
 int32_t ILCT_HideFieldUi(uint32_t flag, uint32_t actor) { return hide::field_ui(flag, actor) ? 1 : 0; }
 void ILCT_HideReset(void) { hide::test_reset(); }
 void ILCT_HideSetBase(uint64_t base) { hide::test_set_image_base(static_cast<uintptr_t>(base)); }
@@ -169,13 +167,14 @@ void ILCT_HideForcePins(int32_t s) { hide::test_force_pins(s); }
 void ILCT_HideForceGate(int32_t s) { hide::test_force_gate(s); }
 void ILCT_HideForceP1(int32_t s) { hide::test_force_p1_ours(s); }
 void ILCT_HideForceLive(int32_t s) { hide::test_force_live(s); }
+void ILCT_HideSetForced(int32_t on) { hide::set_forced(on != 0); }
+void ILCT_HideForcePresent(int32_t s) { hide::test_force_present(s); }
 void ILCT_HideForceElements(int32_t mask) { hide::test_force_elements(mask); }
 void ILCT_HideNote(uint32_t element, uint64_t now) { hide::note_presented(element, now); }
 void ILCT_HideTick(int32_t live) { hide::tick(live != 0); }
 void ILCT_HideStale(void) { hide::stale(); }
 void ILCT_HideExit(void) { hide::restore_at_exit(); }
-// The co-op beat's watch: the UI tick stopped with pieces hidden. The fault guard is installed first (the
-// module installs it at the overlay's attach).
+// The UI tick stopped with pieces hidden. The fault guard is installed first, as the overlay's attach does.
 void ILCT_HideWatch(uint64_t now)
 {
     guard::attach();
@@ -191,7 +190,6 @@ void ILCT_HideSample(uint64_t now) { hide::sample(now); }
 void ILCT_HideStatus(hide::status_view* out) { *out = hide::status(); }
 void ILCT_HideStats(hide::counters* out) { memcpy(out, const_cast<hide::counters*>(hide::stats()), sizeof(*out)); }
 
-// ---- feed ---------------------------------------------------------------------------------------------------------------
 uint32_t ILCT_FeedGauge(int32_t set, uint32_t action, uint32_t state, int32_t charge, int32_t need)
 {
     return feed::gauge_percent(set != 0, static_cast<uint16_t>(action), static_cast<uint8_t>(state), charge, need);
@@ -205,7 +203,6 @@ int32_t ILCT_FeedBuild(const hud::hud_snapshot* s, uint64_t now, feed::record* o
     return feed::test_build(*s, now, out) ? 1 : 0;
 }
 
-// ---- states -------------------------------------------------------------------------------------------------------------
 const char* ILCT_StTagName(uint32_t tag) { return states::tag_name(tag); }
 const char* ILCT_StWordLabel(uint32_t kind) { return states::word_label(kind); }
 int32_t ILCT_StWordLive(uint32_t kind, uint32_t value)
@@ -234,14 +231,12 @@ void ILCT_StPublish(const states::record* r) { states::test_publish(*r); }
 int32_t ILCT_StRead(states::record* out) { return states::read(*out) ? 1 : 0; }
 uint64_t ILCT_StPushes(void) { return states::stats()->pushes; }
 
-// ---- world marks: the seat colours ------------------------------------------------------------------------------------
 void ILCT_WmLineCluts(const uint8_t* colours, uint8_t* out) { hud::world_marks::line_cluts(colours, out); }
 int32_t ILCT_WmGemTint(uint32_t colour, uint32_t* rgb)
 {
     return hud::world_marks::gem_tint(static_cast<uint8_t>(colour), rgb) ? 1 : 0;
 }
 
-// ---- HP warning steps and rare drops ------------------------------------------------------------------------------------
 uint32_t ILCT_HsHpStep(uint32_t hp, uint32_t hp_max, uint32_t status) { return hud_scene::hp_step_of(hp, hp_max, status); }
 int32_t ILCT_HsDropRare(uint32_t kind, uint32_t slot_flags)
 {
@@ -251,12 +246,11 @@ int32_t ILCT_HsDropRare(uint32_t kind, uint32_t slot_flags)
     return hud_scene::drop_rare(d) ? 1 : 0;
 }
 
-// ---- the carousel -----------------------------------------------------------------------------------------------------
 float ILCT_MqOffset(uint64_t now, uint64_t since, float text_w, float col_w, float speed, uint32_t hold_ms)
 {
     return marquee::offset(now, since, text_w, col_w, speed, hold_ms);
 }
-// Draws one carousel text into a fresh batch; returns the quads, hands them back.
+// Returns the quads.
 uint32_t ILCT_MqText(const char* s, float x, float col_w, uint64_t now, uint64_t since, int32_t focused, quad* out,
                      uint32_t cap)
 {
@@ -271,10 +265,8 @@ uint32_t ILCT_MqText(const char* s, float x, float col_w, uint64_t now, uint64_t
 }
 int32_t ILCT_MqClipOn(void) { return g_hud_batch.clip.on; }
 
-// ---- the windows' built-in help lines ---------------------------------------------------------------------------------
 const char* ILCT_HmBuiltinHelp(uint32_t index) { return hud::menus_draw::builtin_help(index); }
 
-// ---- wait: the freeze view ---------------------------------------------------------------------------------------------
 int32_t ILCT_WaitFrozenAfter(const wait::engine_in* in, const wait::engine_out* out)
 {
     return wait::frozen_after(*in, *out) ? 1 : 0;

@@ -13,8 +13,6 @@ STAGED = os.environ.get('IVALICE_LEGACY_STAGED')
 
 
 def deployed(relative):
-    """A deployed file, or its staged replacement when IVALICE_LEGACY_STAGED names a folder of game-relative files
-    (a release candidate checked before it is installed)."""
     staged = Path(STAGED)/relative if STAGED else None
     return staged.read_bytes() if staged and staged.is_file() else (Path(GAME)/relative).read_bytes()
 
@@ -39,7 +37,7 @@ class FusedPaladinTest(unittest.TestCase):
     def test_recipe_is_whole_union_and_safe(self):
         raw = validate_fused(self.recipe, self.sources, self.licenses)
         self.assertEqual(len(raw), 1160)
-        self.assertEqual(len(self.recipe['cells']), 162)  # 163 until BaseJobs 0.7.0 moved Telekinesis to the Warrior
+        self.assertEqual(len(self.recipe['cells']), 162)  # Telekinesis belongs to the Warrior
         self.assertNotIn(299, {c['licenseId'] for c in self.recipe['cells']})
         self.assertNotIn((13, 14), {(c['x'], c['y']) for c in self.recipe['cells']})
 

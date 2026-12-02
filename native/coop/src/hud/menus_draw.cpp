@@ -1,7 +1,4 @@
-// Ivalice Legacy co-op module: the co-op battle menus in the native window style, the drawing half (see menus_draw.h).
-//
-// Everything here runs on the game thread inside the frame driver's guarded menu pass, or is a pure function the host
-// tests call: no game memory, no game call, no C runtime call (bulk copies are `rep movsb`), no allocation, no wait.
+// Game thread inside the guarded menu pass, or pure: no game memory or call, no CRT (bulk copies are `rep movsb`).
 #include "hud/menus_draw.h"
 #include "runtime/loopback.h"
 
@@ -15,41 +12,35 @@ namespace {
 using detail::copy_bytes;
 using detail::zero_bytes;
 
-// ---- the native layout (field MRP section 1 of the stock pack, 1920x1080 authoring units) ---------------------------
-// Group 14: the battle command window's header and list origin. E0 is the first row's quad, E1 the character's name;
-// E2 embeds group 15 ('LEADER' + the leader flag) at (0, 0).
+// Field MRP section 1, 1920x1080. Group 14: header and list origin; E0 = first row's quad, E1 = name, E2 embeds group 15.
 constexpr box G14 = {80, 816, 704, 220};
 constexpr box G14_E0 = {42, 132, 256, 68};
 constexpr box G14_E1 = {122, 44, 256, 28};
 constexpr box G15_E0 = {86, 92, 240, 28};
 constexpr box G15_E1 = {18, 104, 50, 38};
-// Group 11: a strip near the command window (E0, a flat quad; text at scale 75), used here as the help line's place.
-// The game's own top-left help line is field layout group 7 (rect 106, 60, 1708, 128: a "?" sprite and a text), not
-// this group [hud-hide study 2026-11-16].
+// Group 11: strip near the command window (E0 flat quad, text scale 75), used for help. Stock help is field group 7.
 constexpr box G11 = {426, 764, 512, 256};
 constexpr box G11_E0 = {108, 160, 360, 36};
 constexpr int16_t HELP_SCALE = 75;
-// Group 30: the target footer, with the shoulder-button icons of groups 31 and 32 (buttonicon page 0 sheet 4).
+// Group 30: target footer, with the shoulder icons of groups 31 and 32 (buttonicon page 0 sheet 4).
 constexpr box G30 = {210, 978, 640, 80};
 constexpr box G31 = {46, 30, 64, 40};
 constexpr box G31_E0 = {4, 2, 50, 34};
 constexpr box G32 = {485, 30, 60, 40};
 constexpr box G32_E0 = {6, 2, 50, 34};
-// ---- Player 1's window around the native pieces -----------------------------------------------------------------------
-constexpr int16_t P1_PITCH = 44;          // row pitch (the runtime row-pitch global is not read here)
+constexpr int16_t P1_PITCH = 44;          // the runtime row-pitch global is not read
 constexpr int16_t P1_SCALE = 100;
 constexpr int16_t P1_MAX_ROWS = 8;
 constexpr int16_t P1_MIN_ROWS = 4;
-constexpr int16_t P1_FRAME_X = 60;        // the glass encloses the hand slot (E3, x 76) and the right slot (E4, x 422)
+constexpr int16_t P1_FRAME_X = 60;        // encloses the hand slot (E3, x 76) and the right slot (E4, x 422)
 constexpr int16_t P1_FRAME_W = 384;
-constexpr int16_t P1_HEADER = 142;        // from the frame's top to the rows (G14.y to G14 E0.y + 10 at one row)
-constexpr int16_t P1_NAME_UP = 98;        // name, LEADER and flag above the rows: exactly G14's at one row
+constexpr int16_t P1_HEADER = 142;        // G14.y to G14 E0.y + 10 at one row
+constexpr int16_t P1_NAME_UP = 98;        // exactly G14's at one row
 constexpr int16_t P1_LEADER_UP = 50;
 constexpr int16_t P1_FLAG_UP = 38;
 constexpr int16_t P1_HAND_X = 76;         // G14 E3
 constexpr int16_t P1_ARROW_X = 386;       // G14 E4
 
-// ---- a guest's window ---------------------------------------------------------------------------------------------
 constexpr int16_t G_WIDTH = 280;
 constexpr int16_t G_PITCH = 32;
 constexpr int16_t G_SCALE = 80;
@@ -60,19 +51,17 @@ constexpr int16_t G_PAD = 10;
 constexpr int16_t G_HEADER = 32;
 constexpr int16_t G_HELP = 26;
 constexpr int16_t G_FOOTER = 30;
-constexpr int16_t G_EDGE = 4;             // the seat-colour edge
-constexpr int16_t G_ROW_GAP = 12;         // between a window and its party row's leftmost piece (the target hand)
-constexpr int16_t G_STACK_GAP = 8;        // between two guests' windows
-constexpr int16_t G_TOP = 40;             // nothing above this
+constexpr int16_t G_EDGE = 4;
+constexpr int16_t G_ROW_GAP = 12;         // gap to the party row's target hand
+constexpr int16_t G_STACK_GAP = 8;
+constexpr int16_t G_TOP = 40;
 
-// ---- assets (atlas, page, sheet, cell) ------------------------------------------------------------------------------
-// bt_win_0_c 0.0: the battle glass 9-slice (corners 83x43, middle row 50 high, 2-unit stretches); 0.1: the 2x2 body
-// fill the glass drawer tints (used here as a solid quad: seat edge, connector, help strip).
+// bt_win_0_c 0.0: battle glass 9-slice (corners 83x43, middle row 50, 2-unit stretches); 0.1: body fill.
 constexpr int16_t GLASS_CORNER_W = 83;
 constexpr int16_t GLASS_CORNER_H = 43;
 constexpr uint16_t FILL_CELL = 4;
-// cursol_4_p 0.0 cell 0: the hand (64x54); 0.6: the gold scroll arrows (38x27), cell 0 down, cell 1 up.
-// battle_4_c 14.2: the ON/OFF plate (88x40), cell 0 on, cell 1 off. buttonicon 0.4: L1 (cell 0) and R1 (cell 1).
+// cursol_4_p 0.0 cell 0: hand (64x54); 0.6: gold scroll arrows (38x27), cell 0 down, 1 up.
+// battle_4_c 14.2: ON/OFF plate (88x40), cell 0 on, 1 off. buttonicon 0.4: L1 (cell 0), R1 (cell 1).
 
 constexpr rgba TEXT_WHITE = {0x80, 0x80, 0x80, 0x80};
 constexpr rgba TEXT_GREY = {0x48, 0x48, 0x4C, 0x80};
@@ -82,13 +71,12 @@ constexpr rgba TEXT_NAME = {0x80, 0x80, 0x80, 0x6E};    // G14 E1's colour
 constexpr rgba TEXT_LEADER = {0x80, 0x80, 0x80, 0x66};  // G15 E0's colour
 constexpr rgba TEXT_TITLE = {0x60, 0x70, 0x80, 0x80};
 constexpr rgba HELP_FILL = {0x04, 0x0A, 0x1C, 0x50};
-constexpr uint32_t WL_NO_HELP = 0x01;      // window_layout.reserved: the frame share dropped its help line
+constexpr uint32_t WL_NO_HELP = 0x01;      // window_layout.reserved: help line dropped for room
 
 counters g_counters = {};
 
 void bump(volatile uint64_t& c) { __atomic_add_fetch(&c, 1, __ATOMIC_RELAXED); }
 
-// ---- the published view (co-op thread writes; the menu pass reads) ---------------------------------------------------
 struct slot_t {
     volatile uint32_t seq;
     volatile uint32_t valid;
@@ -96,13 +84,13 @@ struct slot_t {
 };
 slot_t g_slot = {};
 
-// Game-thread copies: two buffers, the last good one kept for a torn read.
+// The last good copy is kept for a torn read.
 menu_view g_copy[2];
-uint32_t g_good = 2;         // index of the last good copy (2 = none)
-uint32_t g_prepared = 0;     // prepare() ran for the coming menu pass
-uint32_t g_view_ok = 0;      // ... and found a usable view (g_copy[g_good])
-uint32_t g_last_dropped = 0; // the seats the last menu pass left out
-uint32_t g_test_dropped = 0; // host tests: seats reported left out whatever was drawn
+uint32_t g_good = 2;         // 2 = none
+uint32_t g_prepared = 0;
+uint32_t g_view_ok = 0;
+uint32_t g_last_dropped = 0;
+uint32_t g_test_dropped = 0; // host tests
 
 uint32_t length(const char* s, uint32_t cap)
 {
@@ -128,7 +116,6 @@ box inflate(const box& b, int16_t by)
             static_cast<int16_t>(b.h + 2 * by)};
 }
 
-// Player 1's window at its tallest (the zone the guests keep clear of, whether or not it is open).
 box p1_zone()
 {
     const int16_t top = static_cast<int16_t>(p1_native().list_y - P1_MAX_ROWS * P1_PITCH - P1_HEADER);
@@ -137,11 +124,11 @@ box p1_zone()
 
 int32_t text_estimate(const char* s, uint32_t cap, int32_t scale)
 {
-    // About 15 units per character at scale 100 (digits are the common case); only used to right-align values.
+    // About 15 units per character at scale 100; only used to right-align values.
     return static_cast<int32_t>(length(s, cap)) * 15 * scale / 100;
 }
 
-// ---- per-window cost (canvas commands and encoded text bytes) -------------------------------------------------------
+// Canvas commands and encoded text bytes per window.
 struct cost {
     uint32_t commands;
     uint32_t text;
@@ -168,13 +155,13 @@ cost window_cost(const seat_view& sv, const window_layout& w, bool p1, bool lead
         add_text(&c, sv.name, ROW_TEXT);
         if (leads) {
             add_text(&c, "LEADER", 8);
-            c.commands += 1;  // the leader flag
+            c.commands += 1;
         }
         if (sv.kind != WK_LIST || sv.depth > 1) {
             add_text(&c, sv.title, TITLE_TEXT);
         }
     } else {
-        c.commands += 1;  // the seat edge
+        c.commands += 1;
         add_text(&c, sv.title, TITLE_TEXT);
     }
     for (uint32_t k = w.start; k < static_cast<uint32_t>(w.start) + w.visible && k < sv.row_count; ++k) {
@@ -185,7 +172,7 @@ cost window_cost(const seat_view& sv, const window_layout& w, bool p1, bool lead
         }
     }
     if (sv.cursor != 0xFF && sv.cursor >= w.start && sv.cursor < w.start + w.visible) {
-        c.commands += 2;  // hand and selection bar
+        c.commands += 2;
     }
     if (sv.first + w.start > 0) {
         c.commands += 1;
@@ -200,16 +187,14 @@ cost window_cost(const seat_view& sv, const window_layout& w, bool p1, bool lead
         }
     }
     if (sv.kind == WK_TARGET) {
-        c.commands += 2;  // the shoulder-button icons
+        c.commands += 2;
         add_text(&c, group_name(sv.group) != nullptr ? group_name(sv.group) : "", TITLE_TEXT);
     }
     c.commands += w.connector;
     return c;
 }
 
-// The worst-case floor of one window in the cost model above: rows at the minimum, each with its name, value and
-// ON/OFF plate; cursor, both arrows, the target footer; no help line, help glass or connector. Text: every string at
-// its field's full length (length() stops at the field's end) plus its NUL.
+// Worst-case floor: minimum rows with name, value, plate, cursor, arrows, footer; text at full field length plus NUL.
 constexpr uint32_t P1_FLOOR_COMMANDS = 9 + 1 + 2 + 1 + 3 * P1_MIN_ROWS + 2 + 2 + 3;   // glass, name, LEADER+flag, title
 constexpr uint32_t G_FLOOR_COMMANDS = 9 + 1 + 1 + 3 * G_MIN_ROWS + 2 + 2 + 3;         // glass, edge, title
 constexpr uint32_t P1_FLOOR_TEXT = (ROW_TEXT + 1) + 7 + (TITLE_TEXT + 1) +
@@ -224,7 +209,7 @@ int16_t guest_height(const seat_view& sv, int32_t rows)
     return static_cast<int16_t>(2 * G_PAD + G_HEADER + rows * G_PITCH + G_HELP + (sv.kind == WK_TARGET ? G_FOOTER : 0));
 }
 
-// The guest's party row: the snapshot row its seat holds (HUD order), 0xFF if none.
+// 0xFF if the seat holds no row.
 uint8_t row_of(const hud_snapshot& snap, uint32_t seat)
 {
     const uint32_t rows = snap.member_count < SNAP_MEMBERS ? snap.member_count : SNAP_MEMBERS;
@@ -242,14 +227,54 @@ uint32_t rows_of(const hud_snapshot& snap)
     return rows == 0 ? 1 : rows;
 }
 
+// Rows scroll only at the window's edges.
+struct scroll_mark {
+    uint8_t valid;
+    uint8_t kind;
+    uint8_t page;
+    uint8_t depth;
+    uint16_t total;
+    uint16_t at;
+};
+scroll_mark g_scroll[SEATS] = {};
+
 void set_start(const seat_view& sv, window_layout* w)
 {
     const int32_t v = w->visible;
+    const int32_t most = sv.row_count > v ? sv.row_count - v : 0;
     int32_t start = 0;
     if (sv.cursor != 0xFF) {
-        start = clamp(static_cast<int32_t>(sv.cursor) - v / 2, 0, sv.row_count > v ? sv.row_count - v : 0);
+        start = clamp(static_cast<int32_t>(sv.cursor) - v / 2, 0, most);
+        const scroll_mark& m = g_scroll[w->seat < SEATS ? w->seat : 0];
+        if (w->seat < SEATS && v > 0 && m.valid != 0 && m.kind == sv.kind && m.page == sv.page && m.depth == sv.depth &&
+            m.total == sv.total) {
+            const int32_t cur = static_cast<int32_t>(sv.first) + sv.cursor;
+            int32_t at = m.at;
+            if (cur < at) {
+                at = cur;
+            } else if (cur >= at + v) {
+                at = cur - v + 1;
+            }
+            start = clamp(at - static_cast<int32_t>(sv.first), 0, most);
+        }
     }
     w->start = static_cast<uint8_t>(start);
+}
+
+void note_scroll(const menu_view& v, const frame_layout& fl)
+{
+    scroll_mark next[SEATS] = {};
+    for (uint32_t k = 0; k < fl.count; ++k) {
+        const window_layout& w = fl.w[k];
+        if (w.kind == WK_NONE || w.seat >= SEATS) {
+            continue;
+        }
+        const seat_view& sv = v.seats[w.seat];
+        next[w.seat] = scroll_mark{1, sv.kind, sv.page, sv.depth, sv.total, static_cast<uint16_t>(sv.first + w.start)};
+    }
+    for (uint32_t s = 0; s < SEATS; ++s) {
+        g_scroll[s] = next[s];
+    }
 }
 
 void place_p1(const seat_view& sv, window_layout* w)
@@ -265,8 +290,7 @@ void place_p1(const seat_view& sv, window_layout* w)
     w->row_index = 0xFF;
 }
 
-// Guests' windows in one column, each sliding out of its own row: processed from the lowest row up, each starts with
-// its bottom on its row's bottom and moves up past anything it would overlap.
+// From the lowest row up: each window starts bottom-aligned on its row and moves up past any overlap.
 bool place_guests(const menu_view& v, const hud_snapshot& snap, frame_layout* fl)
 {
     const bool reduced = (v.head.flags & VIEW_REDUCED) != 0;
@@ -276,7 +300,7 @@ bool place_guests(const menu_view& v, const hud_snapshot& snap, frame_layout* fl
     const box log_area = from(layout::log_zone(snap.layout, boss));
     const box forbidden[] = {inflate(p1_zone(), 8), inflate(p1_native().help, 12),
                              inflate(box{G30.x, G30.y, G30.w, G30.h}, 4), ti_zone, log_area, party_list(rows, reduced)};
-    // Order: lowest row first (a guest without a row counts as below every row).
+    // A guest without a row counts as below every row.
     uint8_t order[SEATS];
     uint32_t n = 0;
     for (uint32_t k = 0; k < fl->count; ++k) {
@@ -307,15 +331,14 @@ bool place_guests(const menu_view& v, const hud_snapshot& snap, frame_layout* fl
         const uint32_t ri = w.row_index == 0xFF ? rows - 1 : w.row_index;
         const box row = party_row(ri, rows, reduced);
         const int16_t h = guest_height(sv, w.visible);
-        // Left of the row, but never into Player 1's or Target Info's column (the stock party list starts further
-        // left than the reduced one: there the window rises above the list instead).
+        // Never into P1's or Target Info's column; over the wider stock party list the window rises above it.
         const box p1 = p1_zone();
         const box ti = ti_zone;
         const int32_t left_min = (p1.x + p1.w > ti.x + ti.w ? p1.x + p1.w : ti.x + ti.w) + 2 * G_STACK_GAP;
         int32_t right_edge = row.x - G_ROW_GAP;
         const box lz = log_area;
         if (right_edge > lz.x - G_STACK_GAP) {
-            right_edge = lz.x - G_STACK_GAP;   // the column stays clear of the expanded battle log above it
+            right_edge = lz.x - G_STACK_GAP;   // clear of the expanded battle log above
         }
         if (right_edge - G_WIDTH < left_min) {
             right_edge = left_min + G_WIDTH;
@@ -355,7 +378,6 @@ bool place_guests(const menu_view& v, const hud_snapshot& snap, frame_layout* fl
         w.pitch = G_PITCH;
         w.text_scale = G_SCALE;
         if (w.connector != 0) {
-            // One line at the row's middle while the window spans it, else down from the window and across.
             const int32_t mid = row.y + row.h / 2;
             w.connector = (mid >= w.frame.y + 10 && mid <= w.frame.y + w.frame.h - 10) ? 1 : 2;
         }
@@ -363,7 +385,7 @@ bool place_guests(const menu_view& v, const hud_snapshot& snap, frame_layout* fl
     return fits;
 }
 
-// The smoothstep of the slide-in at `now` (0..256).
+// Smoothstep, 0..256.
 int32_t ease(uint64_t opened, uint64_t now)
 {
     if (now <= opened) {
@@ -373,7 +395,7 @@ int32_t ease(uint64_t opened, uint64_t now)
     if (t >= SLIDE_MS) {
         return 256;
     }
-    const int32_t p = static_cast<int32_t>(t * 256 / SLIDE_MS);     // 0..255
+    const int32_t p = static_cast<int32_t>(t * 256 / SLIDE_MS);
     return p * p * (768 - 2 * p) / (256 * 256);                       // 3p^2 - 2p^3, scaled
 }
 
@@ -418,7 +440,6 @@ void text(canvas& cv, int32_t x, int32_t y, const char* s, uint32_t cap, rgba c,
     }
 }
 
-// Rows, cursor, values, Gambits plate, scroll arrows: the same for every window.
 void draw_rows(canvas& cv, const seat_view& sv, const window_layout& w, int32_t dx, int32_t e, bool p1)
 {
     const int32_t scale = w.text_scale;
@@ -521,7 +542,7 @@ void draw_guest(canvas& cv, const seat_view& sv, const window_layout& w, const h
                 uint64_t now)
 {
     const int32_t e = ease(sv.opened_ms, now);
-    const int32_t dx = (256 - e) * SLIDE_DISTANCE / 256;    // out of the row: from the right, leftwards
+    const int32_t dx = (256 - e) * SLIDE_DISTANCE / 256;    // out of the row, leftwards
     const rgba seat = faded(unpack(sv.colour | 0x80000000u), e);   // NOTADDR: full alpha
     const box f = {static_cast<int16_t>(w.frame.x + dx), w.frame.y, w.frame.w, w.frame.h};
     glass(cv, f, e);
@@ -536,7 +557,6 @@ void draw_guest(canvas& cv, const seat_view& sv, const window_layout& w, const h
         draw_footer(cv, sv, f.x + 18, f.x + f.w - 52, y, 70, 0, e);
     }
     if (w.connector != 0 && w.row_index != 0xFF) {
-        // The link to its party row: a short seat-colour line at the row's middle (and up to the window if pushed).
         const box row = party_row(w.row_index, rows_of(snap), reduced);
         const int32_t mid = row.y + row.h / 2;
         const int32_t x0 = f.x + f.w;
@@ -550,9 +570,8 @@ void draw_guest(canvas& cv, const seat_view& sv, const window_layout& w, const h
     }
 }
 
-}  // namespace
+}
 
-// ---- geometry -----------------------------------------------------------------------------------------------------
 p1_geometry p1_native()
 {
     p1_geometry g;
@@ -572,8 +591,7 @@ p1_geometry p1_native()
 
 box party_row(uint32_t index, uint32_t rows, bool reduced)
 {
-    // The rows' own anchors (party_rows.h: the field layout's rows mapped into the canvas). The box starts at the
-    // row's leftmost piece, the party-target hand, and runs to the screen's right edge.
+    // From the party-target hand to the screen's right edge.
     if (rows == 0) {
         rows = 1;
     }
@@ -606,7 +624,7 @@ box p1_window_zone() { return p1_zone(); }
 
 namespace {
 
-// Every open window of `v` at its full size (rows capped), before placement and the frame share.
+// Rows capped, before placement and the frame share.
 void init_windows(const menu_view& v, const hud_snapshot& snap, frame_layout* out)
 {
     zero_bytes(out, sizeof(frame_layout));
@@ -629,13 +647,11 @@ void init_windows(const menu_view& v, const hud_snapshot& snap, frame_layout* ou
     }
 }
 
-}  // namespace
+}
 
 footprint floor_cost(const menu_view& v, const hud_snapshot& snap)
 {
-    // The state the frame share in layout() reaches just before it would leave a window out: connectors and P1's
-    // help glass gone, every window at its minimum rows (or fewer if it has fewer), every help line gone. The cost
-    // does not depend on where a window is placed.
+    // State just before a window would be left out: no connectors or help, minimum rows.
     frame_layout fl;
     init_windows(v, snap, &fl);
     footprint total = {0, 0};
@@ -661,7 +677,6 @@ footprint floor_cost(const menu_view& v, const hud_snapshot& snap)
 void layout(const menu_view& v, const hud_snapshot& snap, uint32_t commands, uint32_t text_room, frame_layout* out)
 {
     init_windows(v, snap, out);
-    // The column must fit on screen: fewer rows for the tallest guest window until it does.
     for (uint32_t guard = 0; guard < 32; ++guard) {
         if (place_guests(v, snap, out)) {
             break;
@@ -678,8 +693,7 @@ void layout(const menu_view& v, const hud_snapshot& snap, uint32_t commands, uin
         }
         --tallest->visible;
     }
-    // The frame share: drop the connectors, then P1's help glass, then rows (guests first), then help lines, then
-    // windows (the last seats first).
+    // Drop order: connectors, P1's help glass, rows (guests first), help lines, then windows (last seats first).
     for (uint32_t guard = 0; guard < 64; ++guard) {
         uint32_t cmds = 0;
         uint32_t txt = 0;
@@ -765,7 +779,6 @@ void layout(const menu_view& v, const hud_snapshot& snap, uint32_t commands, uin
     }
 }
 
-// ---- drawing ------------------------------------------------------------------------------------------------------------
 uint32_t draw(canvas& cv, const menu_view& v, const hud_snapshot& snap, uint64_t now_ms, uint8_t layout_mode)
 {
     return draw_seats(cv, v, snap, now_ms, layout_mode, nullptr);
@@ -774,7 +787,7 @@ uint32_t draw(canvas& cv, const menu_view& v, const hud_snapshot& snap, uint64_t
 uint32_t draw_seats(canvas& cv, const menu_view& v, const hud_snapshot& snap, uint64_t now_ms, uint8_t layout_mode,
                     uint32_t* dropped)
 {
-    (void)layout_mode;  // couch; the online layout (each screen its own seat) is a seam that draws the same way
+    (void)layout_mode;  // the online layout is a seam that draws the same way
     if (dropped != nullptr) {
         *dropped = 0;
     }
@@ -787,13 +800,14 @@ uint32_t draw_seats(canvas& cv, const menu_view& v, const hud_snapshot& snap, ui
     frame_layout fl;
     layout(v, snap, free_cmds < COMMAND_CAP ? free_cmds : COMMAND_CAP, free_text < TEXT_CAP ? free_text : TEXT_CAP,
            &fl);
+    note_scroll(v, fl);
     const bool reduced = (v.head.flags & VIEW_REDUCED) != 0;
     uint32_t drawn = 0;
     uint32_t lost = 0;
     for (uint32_t k = 0; k < fl.count; ++k) {
         const window_layout& w = fl.w[k];
         if (w.kind == WK_NONE) {
-            lost |= 1u << w.seat;   // left out for room: that seat's menu is not on screen
+            lost |= 1u << w.seat;   // left out for room
             continue;
         }
         const seat_view& sv = v.seats[w.seat];
@@ -807,7 +821,7 @@ uint32_t draw_seats(canvas& cv, const menu_view& v, const hud_snapshot& snap, ui
             draw_guest(cv, sv, w, snap, reduced, now_ms);
         }
         if (cv.refused() != refused) {
-            lost |= 1u << w.seat;   // the canvas refused part of it (not expected: the layout fits the room)
+            lost |= 1u << w.seat;   // canvas refused part of it (not expected)
         }
         ++drawn;
     }
@@ -841,7 +855,7 @@ footprint prepare(const driver::pass_input& in)
     if (got) {
         g_good = next;
     } else if (__atomic_load_n(&g_slot.valid, __ATOMIC_ACQUIRE) == 0) {
-        g_good = 2;   // withdrawn (not torn): the last good copy is not shown either
+        g_good = 2;   // withdrawn, not torn: no last good copy either
     }
     if (g_good > 1) {
         return {0, 0};
@@ -858,7 +872,7 @@ footprint prepare(const driver::pass_input& in)
 bool pass(canvas& cv, const driver::pass_input& in)
 {
     if (g_prepared == 0) {
-        prepare(in);   // a direct call (not prepared by the frame driver this frame)
+        prepare(in);   // not prepared by the frame driver this frame
     }
     g_prepared = 0;
     g_last_dropped = g_test_dropped;
@@ -886,10 +900,9 @@ void test_force_dropped(uint32_t mask)
     g_test_dropped = mask;
 }
 
-// ---- publication -----------------------------------------------------------------------------------------------------------
 void publish(const menu_view& v_in)
 {
-    ILC_LOOPBACK_COPY_STATIC(menu_view, FAM_MENU_VIEW, v_in, v);  // the seam (host tests: the loopback codec)
+    ILC_LOOPBACK_COPY_STATIC(menu_view, FAM_MENU_VIEW, v_in, v);  // host tests: the loopback codec
     const uint32_t odd = (g_slot.seq + 1u) | 1u;
     __atomic_store_n(&g_slot.seq, odd, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
@@ -926,12 +939,13 @@ const counters* stats()
     return &g_counters;
 }
 
-// Game-thread state reset (host tests; the rest of test_reset is in menus_draw_view.cpp).
+// The rest of test_reset is in menus_draw_view.cpp.
 void reset_draw_state()
 {
     g_good = 2;
     g_prepared = 0;
     g_view_ok = 0;
+    zero_bytes(g_scroll, sizeof(g_scroll));
     g_last_dropped = 0;
     g_test_dropped = 0;
     zero_bytes(const_cast<counters*>(&g_counters), sizeof(counters));
@@ -939,4 +953,4 @@ void reset_draw_state()
     g_counters.withdrawn = 0;
 }
 
-}  // namespace ilc::hud::menus_draw
+}

@@ -1,4 +1,3 @@
-"""Accessory renames in the word table's equipment-name sub-table."""
 import json
 import os
 import struct

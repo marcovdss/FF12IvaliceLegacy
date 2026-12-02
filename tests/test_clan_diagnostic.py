@@ -1,4 +1,3 @@
-"""No-game diagnostic contracts; native integration is verified separately."""
 from pathlib import Path
 import unittest
 

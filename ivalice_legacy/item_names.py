@@ -1,9 +1,5 @@
-"""Renames in the equipment-name sub-table of the word table (battle pack section 61, sub-table 1).
-
-Each entry is two zero bytes, the name, its plural form and its article, each ended by a zero, padded to four bytes.
-Renamed entries keep a "pair of" form; others take "a"/"an" by the new name's first letter and a plain "s" plural.
-The sub-table is rebuilt with new offsets, so a name may be longer than the one it replaces.
-"""
+"""Renames in the equipment-name sub-table of the word table (battle pack section 61, sub-table 1)."""
+# Entry: two zero bytes, name, plural, article, each zero-ended, padded to four bytes. The sub-table is rebuilt with new offsets.
 import hashlib
 import struct
 

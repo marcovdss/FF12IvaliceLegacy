@@ -1,22 +1,3 @@
-"""Action layer and seat commands of the co-op module, through the real code (no game run, nothing deployed).
-
-The host-test DLL (the shipped sources plus testsupport/) drives the input service tick by tick on a scripted
-device world and a scripted keyboard, with the service clock as a fake clock (milliseconds below). Seat commands go
-through the real ILC_Bridge (COMMAND), and their outcomes come back through POP_EVENTS.
-
-The tables restate the module's rules as pass/fail rows:
-* bindings: defaults, the four-binding limit, own-pad resolution, keyboard ownership and foreground, decide swap;
-* edges and repeat: 0.250 s then 0.100 s, fast 0.100 s then 0.035 s, the fast cap, no bursts, independent history;
-* hold absorption on every discontinuity (no edge from a held control or key until it is released; held and
-  strength still count): start, reconnect, settings, keyboard transfer, focus, seat move, park, pairing, capture;
-* pairing proof: held A, two pads, mirrors, Player 1's lock, another guest's pad (refuse, then a confirmed swap),
-  timeout, disconnect, stale session, cancel; Player 1's guarded change (confirm, revert, commit window);
-* capture, park and seat move; seat 0 captures the co-op on/off key (keys and the right mouse button only, from the
-  keyboard whoever owns it), and the co-op switches leave their keys alone meanwhile;
-* replay: a recorded run replays to the same action frames and events.
-
-ILC_REQUIRE_NATIVE=1 makes a missing toolchain a failure instead of a skip.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -52,7 +33,6 @@ def abit(*names) -> int:
 
 
 class Rig(Service):
-    """The test DLL with the action layer, the scripted keyboard and seat commands."""
 
     def __init__(self, dll):
         super().__init__(dll)
@@ -164,7 +144,6 @@ def clear_device(record, seat):
 
 
 def seat_sdl(record, seat, guid, path=None, ordinal=0, name=b'Pad'):
-    """The seat on an SDL identity (the device record cleared first, so no XInput slot is left behind)."""
     clear_device(record, seat)
     put(record, ['seats', seat - 1, 'device', 'kind'], S.e('device_kind', 'SDL'))
     prefix = ['seats', seat - 1, 'device', 'sdl']
@@ -236,9 +215,6 @@ class RigCase(unittest.TestCase):
         return r
 
 
-# =====================================================================================================
-# A. Bindings
-# =====================================================================================================
 @native_test
 class BindingTableTest(RigCase):
     def test_defaults_cover_every_action_and_p1_has_exactly_its_eight(self):
@@ -247,7 +223,7 @@ class BindingTableTest(RigCase):
         p1_actions = {a for a, _, _ in defaults_bindings(1)}
         self.assertEqual(p1_actions, {ACT[n] for n in ('MENU_UP', 'MENU_DOWN', 'MENU_LEFT', 'MENU_RIGHT', 'CONFIRM',
                                                        'CANCEL', 'PARTY', 'PAUSE')})
-        for seat in (2, 3, 4):  # four seats (0.1.53): P4 has the guest layout too
+        for seat in (2, 3, 4):  # four seats: P4 has the guest layout too
             with self.subTest(seat=seat):
                 self.assertEqual({a for a, _, _ in defaults_bindings(seat)}, set(range(S.const['ACTIONS'])))
                 kinds = {(a, k) for a, k, _ in defaults_bindings(seat)}
@@ -417,7 +393,7 @@ class BindingTableTest(RigCase):
         self.s.keyboard()
         self.s.begin()
         self.at(0)
-        self.s.xinput(1, lx=16384)        # half right: (0.5 - 0.24) / 0.76 after the deadzone
+        self.s.xinput(1, lx=16384)
         self.tick()
         f = self.s.act(2)
         self.assertEqual(f['held'], 0, 'below half strength is not held')
@@ -446,9 +422,6 @@ class BindingTableTest(RigCase):
         self.assertEqual(f['held'], abit('CONFIRM'), 'only the bound A counts')
 
 
-# =====================================================================================================
-# B. Edges and repeat (fake clock)
-# =====================================================================================================
 @native_test
 class RepeatTimingTest(RigCase):
     def setUp(self):
@@ -462,7 +435,6 @@ class RepeatTimingTest(RigCase):
         self.s.xinput(1, buttons=buttons)
 
     def pulses(self, times, action='MENU_DOWN'):
-        """Step at each time; return (pressed times, repeat times)."""
         pressed, repeated = [], []
         for t in times:
             self.at(t)
@@ -558,9 +530,6 @@ class RepeatTimingTest(RigCase):
         self.assertEqual(down, [450, 550])
 
 
-# =====================================================================================================
-# C. Hold absorption on every discontinuity
-# =====================================================================================================
 @native_test
 class AbsorptionTest(RigCase):
     def test_start_absorbs_a_held_toggle_and_a_held_button(self):
@@ -737,9 +706,6 @@ class AbsorptionTest(RigCase):
         self.assertEqual((f['pressed'], f['absorbed']), (abit('MOVE_RIGHT'), 0))
 
 
-# =====================================================================================================
-# D. Pairing proof
-# =====================================================================================================
 @native_test
 class PairingTest(RigCase):
     def setUp(self):
@@ -846,7 +812,7 @@ class PairingTest(RigCase):
         self.s.xinput(1)
         self.s.sdl(40, guid=DS4, path='HID#mirrored', name='Mirrored pad')
         self.s.sdl(41, guid=XBOX, path='XInput#1', name='Virtual pad')
-        self.until(self.t + 300)                  # slot 1 is probed every 0.250 s while absent
+        self.until(self.t + 300)
         entry = self.s.entry(name=b'Mirrored pad')
         request = self.s.pair(2, entry)
         self.tick()
@@ -882,8 +848,6 @@ class PairingTest(RigCase):
                                            (2, r3, PR['OWNED_BY_SEAT'], 3, 0xFF, p3)])
 
     def test_the_offered_swap_is_one_settings_record(self):
-        # P2 on the free pad, P3 on XInput 2. P2 picks P3's pad: refused with P3 named; the Mod Menu asks
-        # "Swap with P3?" and, on yes, sends one record that swaps the two devices. Both seats reseed.
         r = bytearray(self.record)
         self.s.gen += 1
         put(r, ['header', 'generation'], self.s.gen)
@@ -1054,9 +1018,6 @@ class PlayerOneIdentifyTest(RigCase):
         self.assertEqual([(e['outcome'], e['request']) for e in events], [(PR['TIMEOUT'], request)])
 
 
-# =====================================================================================================
-# E. Player 1's guarded pad change
-# =====================================================================================================
 @native_test
 class PlayerOneChangeTest(RigCase):
     def setUp(self):
@@ -1090,7 +1051,7 @@ class PlayerOneChangeTest(RigCase):
 
     def test_confirm_then_commit(self):
         self.provisional()
-        self.s.xinput(0, buttons=['DPAD_UP'])     # the old pad no longer drives Player 1
+        self.s.xinput(0, buttons=['DPAD_UP'])
         self.tick()
         self.assertEqual(self.s.frame(1).held & (1 << (PADC['DPAD_UP'] - 1)), 0)
         self.press_new(False)
@@ -1174,9 +1135,6 @@ class PlayerOneChangeTest(RigCase):
         self.assertEqual([(e['outcome'], e['other']) for e in events], [(PR['OWNED_BY_SEAT'], 3)])
 
 
-# =====================================================================================================
-# F. Capture
-# =====================================================================================================
 @native_test
 class CaptureTest(RigCase):
     def setUp(self):
@@ -1206,19 +1164,19 @@ class CaptureTest(RigCase):
         self.assertFalse(f['flags'] & F_SUPPRESSED)
 
     def test_a_capture_needs_a_firm_press_after_a_rest(self):
-        self.s.xinput(1, rt=160)                   # 0.63: resting on the trigger at the start
+        self.s.xinput(1, rt=160)
         self.tick()
         self.s.command('CAPTURE_START', 2, ACT['FLEE'], 2)
         self.tick(2)
-        self.s.xinput(1, rt=230)                   # 0.90, but never released below 0.55
+        self.s.xinput(1, rt=230)
         self.tick(3)
         self.assertEqual(self.captures(), [])
-        self.s.xinput(1, rt=120)                   # 0.47: released
+        self.s.xinput(1, rt=120)
         self.tick()
-        self.s.xinput(1, rt=170)                   # 0.67: held, not firm
+        self.s.xinput(1, rt=170)
         self.tick(3)
         self.assertEqual(self.captures(), [])
-        self.s.xinput(1, rt=200)                   # 0.78: firm
+        self.s.xinput(1, rt=200)
         self.tick()
         self.assertEqual(self.captures(), [(2, CO['CAPTURED'], ACT['FLEE'], 2, BK['PAD'], PADC['RT'])])
 
@@ -1296,9 +1254,6 @@ class CaptureTest(RigCase):
         self.assertEqual(self.captures(), [(1, CO['CAPTURED'], ACT['PARTY'], 1, BK['PAD'], PADC['BACK'])])
 
 
-# =====================================================================================================
-# F2. The co-op on/off key (seat 0)
-# =====================================================================================================
 VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 = 0x01, 0x02, 0x04, 0x05, 0x06
 VK_F8, VK_ESCAPE = 0x77, 0x1B
 KILL = S.const['CAPTURE_KILL_SWITCH_ACTION']
@@ -1497,8 +1452,6 @@ class OnOffKeyCaptureTest(RigCase):
         self.assertEqual(self.word() & 1, 0)
 
     def test_the_co_op_switches_hold_their_keys_while_the_service_captures(self):
-        """End to end: the real bridge, input service and co-op switches in one module. F8 is the kill switch and F7
-        P3's toggle (P2 owns the keyboard); the switches read their own scripted keyboard, so both get each key."""
         d = self.s.dll
         d.ILCT_CtlConfigure.argtypes = [ctypes.c_char_p]
         d.ILCT_CtlKey.argtypes = [ctypes.c_uint32, ctypes.c_int32]
@@ -1554,9 +1507,6 @@ class OnOffKeyCaptureTest(RigCase):
         self.assertNotEqual(d.ILCT_CtlState(), 0, 'control: F8 turns co-op off')
 
     def test_the_kill_key_is_held_during_the_keyboard_seats_own_capture(self):
-        """The keyboard player (P2) captures a key for one of its actions and tries F8: the capture reads the whole
-        keyboard, so the switches hold the kill switch as for the on/off key's capture. Falsifier: P3's capture (pad
-        only, P3 does not own the keyboard) reads no key and F8 still turns co-op off."""
         d = self.s.dll
         d.ILCT_CtlConfigure.argtypes = [ctypes.c_char_p]
         d.ILCT_CtlKey.argtypes = [ctypes.c_uint32, ctypes.c_int32]
@@ -1610,16 +1560,11 @@ class OnOffKeyCaptureTest(RigCase):
         self.tick()
 
 
-# =====================================================================================================
-# F3. Drop-in/out keys of guests that do not own the keyboard
-# =====================================================================================================
 TOGGLE = abit('TOGGLE_CONTROL')
 
 
 @native_test
 class DropInOutKeyTest(RigCase):
-    """A guest that does not own the keyboard still reads its own TOGGLE_CONTROL keys (foreground only) as its own
-    action edge, at the input service's 125 Hz, so the co-op switches read no key for it any more."""
 
     def setUp(self):
         super().setUp()
@@ -1657,8 +1602,6 @@ class DropInOutKeyTest(RigCase):
         self.tick()
 
     def test_a_tap_shorter_than_a_co_op_beat_is_seen_once(self):
-        """Timing: the key used to be sampled by the switches every 20 ms beat (a tap between two beats was lost);
-        now it is an action edge at 125 Hz kept in the edge history, so an 8 ms tap reaches a slow reader once."""
         self.s.dll.ILCT_EdgeSince.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
         cur = self.cursor()
         self.since(cur, 3)                         # seeds
@@ -1709,8 +1652,6 @@ class DropInOutKeyTest(RigCase):
         self.assertEqual(self.s.act(3)['pressed'], TOGGLE)
 
     def test_a_mouse_button_is_never_a_drop_in_out_key_without_the_keyboard(self):
-        # P2's CANCEL leaves the right button first: the validator refuses a guest's join button that the keyboard
-        # player also binds.
         def p3_toggle(r):
             binding(r, 2, 'CANCEL', 2, 'NONE', 0)
             binding(r, 3, 'TOGGLE_CONTROL', 1, 'MOUSE', 2)
@@ -1748,9 +1689,6 @@ class DropInOutKeyTest(RigCase):
                 self.s.results('CAPTURE_RESULT')
 
 
-# =====================================================================================================
-# G. Park
-# =====================================================================================================
 @native_test
 class ParkTest(RigCase):
     def test_park_is_live_and_settings_take_over_again(self):
@@ -1803,9 +1741,6 @@ class ParkTest(RigCase):
         self.assertEqual(self.s.command('PARK', 1, 1)[0], E['BAD_FIELD'], 'Player 1 cannot be parked')
 
 
-# =====================================================================================================
-# H. Replay
-# =====================================================================================================
 @native_test
 class ReplayTest(unittest.TestCase):
     def scenario(self, rig: Rig, record: bool):
@@ -1868,8 +1803,6 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(mismatches, 0)
 
     def test_pairing_adds_no_device_call(self):
-        # The proof reads what the core already read: the same run with and without a pairing session makes
-        # exactly the same device calls.
         sizes = []
         for pair in (False, True):
             rig = Rig(fresh_test_dll())
@@ -1893,9 +1826,6 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(sizes[0], sizes[1])
 
 
-# =====================================================================================================
-# I. Static checks
-# =====================================================================================================
 class StaticTest(unittest.TestCase):
     def test_seat_commands_and_actions_never_touch_a_device(self):
         for name in ('actions.cpp', 'seat_control.cpp', 'actions.h', 'seat_control.h'):

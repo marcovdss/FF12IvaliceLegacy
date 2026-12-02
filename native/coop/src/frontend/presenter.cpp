@@ -1,13 +1,12 @@
-// Ivalice Legacy co-op module: proof that the co-op menus are on screen (see presenter.h).
 #include "frontend/presenter.h"
 
 namespace ilc::frontend::presenter {
 namespace {
 
-volatile uint64_t g_drawn_ms = 0;  // written only by the overlay (note_drawn)
-volatile uint64_t g_dropped_since[SEATS] = {};  // first presented frame of the seat's current run left out (0 = shown)
+volatile uint64_t g_drawn_ms = 0;  // written only by the overlay
+volatile uint64_t g_dropped_since[SEATS] = {};  // first left-out frame of the seat's current run (0 = shown)
 volatile int32_t g_simulate = -1;  // host tests only
-// The overlay's run (one writer: the render thread; note_drawn(0) may also come from the HUD frame driver's fault).
+// One writer, the render thread; note_drawn(0) may also come from the HUD frame driver's fault path.
 volatile uint32_t g_run_frames = 0;
 volatile uint32_t g_run_missed = 0;
 volatile uint64_t g_run_since = 0;
@@ -15,7 +14,7 @@ volatile uint64_t g_run_last = 0;
 volatile uint64_t g_failed_ms = 0;
 volatile uint64_t g_gpu_drawn_ms = 0;
 
-}  // namespace
+}
 
 void note_drawn(uint64_t now_ms)
 {
@@ -32,7 +31,7 @@ void note_run(uint64_t now_ms)
     const uint32_t frames = __atomic_load_n(&g_run_frames, __ATOMIC_ACQUIRE);
     const bool continues = frames != 0 && last != 0 && now >= last && now - last <= RUN_GAP_MS;
     if (!continues) {
-        // A new run: the count goes to zero first, so a reader never pairs the old count with the new since/last.
+        // Zero the count first so a reader never pairs the old count with the new since/last.
         __atomic_store_n(&g_run_frames, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&g_run_since, now, __ATOMIC_RELEASE);
     }
@@ -144,4 +143,4 @@ void test_reset()
     __atomic_store_n(&g_gpu_drawn_ms, uint64_t{0}, __ATOMIC_RELEASE);
 }
 
-}  // namespace ilc::frontend::presenter
+}

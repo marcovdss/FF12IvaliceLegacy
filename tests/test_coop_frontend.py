@@ -1,25 +1,3 @@
-"""Host tests for the co-op battle menus at run time (native/coop/src/frontend). No game run, nothing deployed; the
-exe is only read (IVALICE_LEGACY_GAME, a copy) for the image twin the patch layer installs on.
-
-* the input bindings (pure): guests open with BATTLE_MENU and keep CONFIRM for the world, P1 opens with CONFIRM
-  unless A goes to a highlighted prompt; cursor and page movement with repeat and opposite pairs; LB/RB (and
-  left/right) cycle target groups; CONFIRM/CANCEL; BATTLE_MENU closes; PARTY with the menu closed;
-* external frontends (pure): adopted after 0.04 s, resumed 0.20 s after they close (a modal or a loss of control
-  restarts that wait), aborted by a load, a cutscene or a role change; a Party request defers adoption to itself;
-* the native Party request (pure): Wait's release first, then one pulse, acknowledged only by a native screen after
-  the pulse; cancelled by the pause screen, another screen opening first, a modal, a session gate and the 1.25 s
-  timeout; a stock command tree drains first;
-* the party-down recovery latch (pure): all native while down, until the recovery's screen has closed for 0.20 s
-  (2 s when no screen ever showed);
-* the layer with doubles of its game readers: P1's battle menu is a co-op menu (A opens it, the report carries
-  p1_menus and the firewall's gate arms; it expires two beats after the layer stops posting and drops at once when
-  the menus' subsystem may not act); a guest opens, navigates, targets with LB/RB and submits through the request
-  slot; a guest's CONFIRM inside its open menu is not an interaction; external frontends suspend and resume the
-  menus where they were; a load aborts; the Party request pulses PARTY from the requesting seat through the
-  firewall's scheduler (after Wait gives its pause back) and times out cleanly; all regulars down gives the stock
-  recovery the battle UI; the Wait request follows every participant's menu (benched and dead seats excluded);
-  a character change and a new epoch close the menus.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -81,7 +59,7 @@ LAYOUTS = [SeatEdges, Suspension, ScreenIn, PartyRequest, PartyIn, PartyOut, Rec
 A_BATTLE, A_UP, A_DOWN, A_LEFT, A_RIGHT, A_PREV, A_NEXT = 7, 8, 9, 10, 11, 12, 13
 A_CONFIRM, A_CANCEL, A_PARTY, A_PAUSE = 15, 16, 17, 18
 CMD = {'OPEN': 0x1, 'CLOSE': 0x2, 'UP': 0x4, 'DOWN': 0x8, 'PAGE_UP': 0x10, 'PAGE_DOWN': 0x20, 'GROUP_PREV': 0x40,
-       'GROUP_NEXT': 0x80, 'CONFIRM': 0x100, 'BACK': 0x200, 'PARTY': 0x400, 'SELECT': 0x800}
+       'GROUP_NEXT': 0x80, 'CONFIRM': 0x100, 'BACK': 0x200, 'PARTY': 0x400, 'SELECT': 0x800, 'REPEAT': 0x1000}
 SEL_NONE, SEL_LEADER, SEL_CHARACTER, SEL_KO = 0, 1, 2, 3
 SELE_NONE, SELE_MOVED, SELE_CHOSEN, SELE_CLOSED = 0, 1, 2, 3
 NO_MEMBER, NO_SEAT = 0xFFFF, 0xFF
@@ -191,7 +169,9 @@ class BindingTest(PureCase):
     def test_list_movement(self):
         g = False
         self.assertEqual(self.cmds(g, LIST, pressed=[A_DOWN]), CMD['DOWN'])
-        self.assertEqual(self.cmds(g, LIST, repeated=[A_UP], held=[A_UP]), CMD['UP'], 'a held direction repeats')
+        self.assertEqual(self.cmds(g, LIST, repeated=[A_UP], held=[A_UP]), CMD['UP'] | CMD['REPEAT'],
+                         'a held direction repeats, marked as a repeat (it stops at the ends instead of wrapping)')
+        self.assertEqual(self.cmds(g, LIST, pressed=[A_UP], repeated=[A_UP], held=[A_UP]), CMD['UP'], 'a press wraps')
         self.assertEqual(self.cmds(g, LIST, pressed=[A_UP], held=[A_DOWN]), 0, 'an opposite pair cancels')
         self.assertEqual(self.cmds(g, LIST, pressed=[A_PREV]), CMD['PAGE_UP'], 'a guest pages with LB')
         self.assertEqual(self.cmds(g, LIST, pressed=[A_RIGHT]), CMD['PAGE_DOWN'])
@@ -417,7 +397,6 @@ class LayerCase(unittest.TestCase):
         self.d.ILCT_TownSessionPublish(ctypes.byref(rec))
 
     def beat(self, seats=None, firewall=True, dt=20):
-        """One co-op beat: an input tick with these edges, then the layer, then the firewall."""
         self.now += dt
         d = self.d
         d.ILCT_SetFixedClock(self.now)
@@ -468,7 +447,6 @@ class LayerCase(unittest.TestCase):
                                                               issuer_handle=0x100001 + seat)), 0)
 
     def party_of(self, members):
-        """[(member, hp, status)] -> the picker's party rows (HUD order)."""
         return [(0x100001 + k, m, hp, st) for k, (m, hp, st) in enumerate(members)]
 
     def selector(self, seat) -> Selector:
@@ -675,8 +653,6 @@ class ExternalFrontendTest(LayerCase):
 
 
 class NativeScreenPulseTest(LayerCase):
-    """E11 composed: while a native screen is up the co-op menus are suspended and take nothing; the guests' edges
-    reach the screen as the firewall's pulses on P1's device, one edge per beat in priority order."""
 
     def test_guest_edges_drive_the_native_screen_not_the_suspended_menu(self):
         self.press(2, A_BATTLE)
@@ -871,8 +847,6 @@ class SeatPresenterRuleTest(PureCase):
 
 
 class SeatPresenterLayerTest(LayerCase):
-    """A seat whose window the overlay left out of its frame: its menu takes no input and holds no Wait; left out for
-    longer than LIVE_MS it closes. The other seats go on."""
 
     def setUp(self):
         super().setUp()
@@ -919,9 +893,6 @@ class SeatPresenterLayerTest(LayerCase):
 
 
 class P1WindowLeftOutTest(LayerCase):
-    """Player 1's own window left out of a presented frame: P1 gets the stock battle menu and leader select back on
-    the next beat (well inside the 250 ms contract), the invisible menu closes and takes no input; the co-op menus take
-    P1's buttons back only once seat 0 is shown again and P1_GIVEBACK_MS has passed. Guests go on."""
 
     def setUp(self):
         super().setUp()
@@ -1044,8 +1015,6 @@ class P1WindowLeftOutTest(LayerCase):
 
 
 class NoPresenterLayerTest(LayerCase):
-    """No overlay: nothing writes the drawn stamp (this build), so the layer idles. P1 keeps every stock frontend, no
-    menu opens for anyone, and Wait is never requested."""
     PRESENTER = -1
 
     def test_the_gate_never_arms(self):
@@ -1133,6 +1102,7 @@ class SelectorRuleTest(PureCase):
         sel, _ = self.build(SEL_LEADER, party, 0)
         chosen = u32()
         cmd = lambda c: self.d.ILCT_FeSelectorCommand(ctypes.byref(sel), c, ctypes.byref(chosen))  # noqa: E731
+        self.assertEqual((cmd(CMD['UP'] | CMD['REPEAT']), sel.index), (SELE_NONE, 0), 'a held Up stops at the top')
         self.assertEqual((cmd(CMD['UP']), sel.index), (SELE_MOVED, 2), 'wraps')
         self.assertEqual((cmd(CMD['DOWN']), sel.index), (SELE_MOVED, 0))
         self.assertEqual((cmd(CMD['DOWN']), sel.index), (SELE_MOVED, 1))
@@ -1157,7 +1127,6 @@ class SelectorRuleTest(PureCase):
 
 
 class LeaderSelectorLayerTest(LayerCase):
-    """D-pad UP/DOWN with P1's battle menu closed: the co-op Change Leader; a choice is the seat-change transaction."""
 
     def setUp(self):
         super().setUp()
@@ -1225,7 +1194,6 @@ class LeaderSelectorLayerTest(LayerCase):
 
 
 class KoRecoveryLayerTest(LayerCase):
-    """P1's character down (the party not): the co-op KO selector, or the stock leader select when it cannot help."""
 
     def ko(self, party):
         self.flags[0] = SEAT_FULL & ~SEATF['ALIVE']
@@ -1259,9 +1227,6 @@ class KoRecoveryLayerTest(LayerCase):
         self.assertEqual((st.p1_ko, st.ko_live, self.seat(0).selector_kind), (0, 0, SEL_NONE))
 
     def test_the_ko_selector_that_cannot_be_drawn_releases_p1(self):
-        """0.1.63 B4 (the stock "Select a new party leader" would not take input): the stock select opens the
-        frame the leader falls and hides the field HUD, so the overlay cannot draw the co-op selector while it is up.
-        One that slipped in closes on the beat the stock select appears, and every mask it held goes with it."""
         self.press(1, A_CONFIRM)  # P1's menu open when the character falls
         self.ko([(0, 0, ST_KO), (1, 100, 0), (2, 100, 0), (3, 100, 0)])
         st = self.state()
@@ -1294,9 +1259,6 @@ class KoRecoveryLayerTest(LayerCase):
         self.assertEqual(fw.p1_mask, 0, "P1's buttons drive the stock leader select")
 
     def test_a_ko_promotion_leaves_it_to_the_game(self):
-        """The game already made someone else leader while P1's seat keeps its fallen character: no co-op selector, an
-        empty P1 part of the report (no p1_menus, no leader_gate), so stock id 3, P1's buttons and the stock leader
-        select are the game's. P1's open battle menu closes. A living P1 character arms the gate again."""
         self.press(1, A_CONFIRM)
         self.assertEqual(self.seat(0).mode, LIST, "instrument: P1's co-op menu is open when the character falls")
         self.assertTrue(self.fw().head.flags & tf.F_GATE, 'instrument: the gate is armed (presenter simulated on)')

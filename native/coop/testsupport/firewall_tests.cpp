@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the input firewall and frontend gate exports (ILCT_Fw*).
+// Host tests only: the input firewall and frontend gate.
 #include <string.h>
 
 #include "firewall/firewall.h"
@@ -28,12 +28,11 @@ constexpr bool same_id(const char* a, const char* b)
     }
     return *a == *b;
 }
-}  // namespace
+}
 
 extern "C" {
 
-// Sizes in this order: fw_record, menu_report, beat_inputs, counters, debug_view, policy_inputs, contract, policy,
-// p1_inputs.
+// fw_record, menu_report, beat_inputs, counters, debug_view, policy_inputs, contract, policy, p1_inputs.
 uint32_t ILCT_FwSizes(uint32_t* out, uint32_t n)
 {
     const uint32_t sizes[] = {sizeof(firewall::fw_record),     sizeof(firewall::menu_report),
@@ -117,7 +116,7 @@ void ILCT_FwDebug(firewall::debug_view* out)
     firewall::test_debug(out);
 }
 
-// Handler numbers: 0..4 = FW-01..05, 5..11 = FG-01..07.
+// 0..4 = FW-01..05, 5..11 = FG-01..07.
 int32_t ILCT_FwInvoke(uint32_t handler, patch::ctx* c, uint32_t epoch)
 {
     using fn = int32_t (*)(patch::ctx*, uint32_t);
@@ -127,7 +126,7 @@ int32_t ILCT_FwInvoke(uint32_t handler, patch::ctx* c, uint32_t epoch)
     return handler < sizeof(handlers) / sizeof(handlers[0]) ? handlers[handler](c, epoch) : -1;
 }
 
-// Replace isolation's host object / P1 object with a fixed pointer (0 restores the real source).
+// 0 restores the real source.
 void ILCT_FwFakeHost(uint64_t object)
 {
     g_fake_host = object;

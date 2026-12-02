@@ -1,8 +1,4 @@
-"""Encode and decode bridge records from schema/bridge-abi-v1.json (generated from include/ilc/bridge_abi.h).
-
-Nothing here hard-codes a layout: offsets, sizes, ranges, field ids and enum values all come from the JSON, so
-host tests built on it follow the header automatically. Standard library only.
-"""
+"""Encode and decode bridge records; every layout fact comes from schema/bridge-abi-v1.json."""
 from __future__ import annotations
 
 import hashlib
@@ -25,7 +21,6 @@ class Schema:
                       for name, enum in self.json['enums'].items()}
         self.by_id = {s['id']: name for name, s in self.structs.items()}
 
-    # ---- names --------------------------------------------------------------------------------------
     def e(self, enum: str, item: str) -> int:
         return self.enums[enum][item]
 
@@ -74,7 +69,6 @@ class Schema:
                 return offset, field, current
         raise KeyError('empty path')
 
-    # ---- whole records ------------------------------------------------------------------------------
     def decode(self, struct_name: str, data: bytes, base: int = 0) -> dict:
         result = {}
         for f in self.structs[struct_name]['fields']:
@@ -113,7 +107,6 @@ class Schema:
         return {'magic': self.const['ABI_MAGIC'], 'abi_version': self.const['ABI_VERSION'],
                 'record_type': self.e('record_type', record_type), 'size': size, 'generation': generation}
 
-    # ---- helpers ------------------------------------------------------------------------------------
     @staticmethod
     def digest(record: bytes) -> int:
         """FNV-1a 32 over bytes 16..end (the settings body)."""

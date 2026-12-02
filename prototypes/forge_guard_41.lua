@@ -1,5 +1,4 @@
--- Forge config/functions/41.lua: Guard fatigue (prototypes/family_identities.lua) on the melee evade roll.
--- A party member who keeps avoiding attacks meets each next one with less evasion; any other target is untouched.
+-- Forge 41: Guard fatigue on the melee evade roll.
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/41.lua', 't', _ENV))()
 local Family = rawget(_G, 'IvaliceLegacyFamily')
 if not Family then

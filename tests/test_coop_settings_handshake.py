@@ -1,10 +1,3 @@
-"""The settings file handshake: the documents the Lua store really writes, read by the native module's own start-up parser.
-
-The store (Lua, run under lupa) is the only writer of coop.json. At start-up the module reads one value from it
-(module.enabledAtStart) with its own parser, and refuses documents it cannot trust. This feeds the store's real output
-(new file, seeded Off next to Together, a repaired file, a file with unknown nested keys, a file with a very deep unknown
-subtree) through that parser in the host-test DLL, so a change to either side that breaks the other fails here.
-"""
 from __future__ import annotations
 
 import json
@@ -179,9 +172,6 @@ class SettingsHandshake(unittest.TestCase):
             self.assertEqual(self.parse(out), (boot.SETTINGS_ON, 0, False))
 
     def test_mouse_buttons_as_keys_fall_back_for_the_kill_switch_and_the_toggles_only(self):
-        """The store mirrors the validator: the kill switch refuses MOUSE 1 and the mouse buttons' virtual-key codes as
-        KEY (1, 2, 4-6), a seat toggle refuses the KEY codes; each refused list falls back to its default (the kill
-        switch: F8) and nothing else in the file is reset. MOUSE 2, VK_CANCEL (3) and other actions are untouched."""
         bad_kill = [[{'kind': 'KEY', 'code': c}] for c in (1, 2, 4, 5, 6)] + [[{'kind': 'MOUSE', 'code': 1}]]
         for kill in bad_kill + [[{'kind': 'KEY', 'code': 0x79}, 7]]:   # a non-table entry: refused, never indexed
             with self.subTest(kill=kill), tempfile.TemporaryDirectory() as tmp:
@@ -225,9 +215,6 @@ class SettingsHandshake(unittest.TestCase):
                                  ('ok', kill, toggle))
 
     def test_mouse_bindings_name_the_left_or_right_button_only_as_native_checks(self):
-        """A MOUSE binding with any code but 1 or 2 is refused by native's validator (validate.cpp check_binding, on
-        the settings push); the store refuses the same one (that list falls back to its default) instead of keeping a
-        binding native would reject. MOUSE 1 and 2 stay (instrument)."""
         for code in (0, 3, 4, 5, 255):
             with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -256,8 +243,8 @@ class SettingsHandshake(unittest.TestCase):
                 self.assertEqual((s.fileStatus, out['seats'][1]['bindings']['CONFIRM']),
                                  ('ok', [{'kind': 'MOUSE', 'code': code}]))
 
-    # ---- schema 1 -> 2 (0.1.53): "Co-op On" means every subsystem works ------------------------------------------------
-    SEED_V1 = {  # what the first test session's seed left in coop.json: every subsystem disarmed, developer and test draw on
+    # ---- schema 1 -> 2: "Co-op On" means every subsystem works -------------------------------------------------------
+    SEED_V1 = {  # a schema-1 test seed in coop.json: every subsystem disarmed, developer and test draw on
         'schema': 1, 'module': {'enabledAtStart': True}, 'fullRoster': False, 'logLevel': 'NORMAL',
         'diagnostics': {'arm': {k: False for k in ('inputIsolation', 'movement', 'party', 'camera', 'firewallMenus',
                                                     'wait', 'render', 'targetsCards')},
@@ -304,8 +291,6 @@ class SettingsHandshake(unittest.TestCase):
             self.assertEqual((s.state.diagnostics.developer, s.state.diagnostics.hudTestDraw), (False, False))
 
     def test_the_migration_resets_developer_and_test_draw_once(self):
-        """Schema 1 -> 2 sets diagnostics.developer and hudTestDraw to false, whatever the old file held and whether or not
-        it held a diagnostics block with them. From schema 2 on they are the player's own switches and survive a start."""
         for diagnostics in ({'developer': True, 'hudTestDraw': True}, {'developer': True}, {'hudTestDraw': True},
                             {'developer': False, 'hudTestDraw': False}, {}):
             with self.subTest(diagnostics=diagnostics), tempfile.TemporaryDirectory() as tmp:

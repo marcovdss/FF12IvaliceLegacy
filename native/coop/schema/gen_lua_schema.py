@@ -1,8 +1,6 @@
 """Generate the Lua view of the bridge schema: package/x64/scripts/IvaliceLegacy/coop/schema_data.lua.
 
-The Lua codec, the bridge's HELLO check and the settings range checks read only this table, which is expanded from
-schema/bridge-abi-v1.json, so the two sides cannot drift: a stale file is caught by a test and by the HELLO
-schema-id comparison at run time. Debug-only ops (names starting TEST_) are left out on purpose.
+A stale file is caught by a test and by the HELLO schema-id check. TEST_ ops are left out.
 
     python gen_lua_schema.py            write the file
     python gen_lua_schema.py --check    exit 1 if the committed file differs (writes nothing)

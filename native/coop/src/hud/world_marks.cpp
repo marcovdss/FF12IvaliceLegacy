@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: seat marks in the world (see world_marks.h).
 #include "hud/world_marks.h"
 
 #include "control/control.h"
@@ -17,36 +16,36 @@ namespace {
 namespace sf = snapfacts;
 using detail::zero_bytes;
 
-constexpr uint32_t ACTOR_STANCE = 0x02;     // u8; bit 7 = fighting stance (weapon drawn)
+constexpr uint32_t ACTOR_STANCE = 0x02;     // u8; bit 7 = weapon drawn
 constexpr uint8_t STANCE_FIGHTING = 0x80;
 constexpr uint32_t REGULARS = 6;
 
-// What WM-01 relies on, checked once at attach (pinned build); any other bytes -> WM-01 stays stock.
+// Checked once at attach; other bytes leave WM-01 stock.
 struct prologue {
     uint64_t va;
     uint8_t n;
     uint8_t bytes[36];
 };
 constexpr prologue PROLOGUES[] = {
-    // the pass: rcx = manager, rdx = list A, r8 = list B, r9 = pool (mov r14, r9; mov r15, r8; mov r12, rdx ...)
+    // rcx = manager, rdx = list A, r8 = list B, r9 = pool (mov r14, r9; mov r15, r8; mov r12, rdx ...)
     {FN_OVERHEAD_PASS, 36, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57,
                             0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x40, 0x4D, 0x8B, 0xF1, 0x4D,
                             0x8B, 0xF8, 0x4C, 0x8B}},
-    // its arguments at the call: lea rax,[rbp-0x10]; lea r9,[rsp+0x30] (pool); [rsp+0x20] = list D; lea r8,[rbp-0x30]
-    // (list B); lea rdx,[rbp-0x50] (list A)
+    // at the call: lea rax,[rbp-0x10]; lea r9,[rsp+0x30] (pool); [rsp+0x20] = list D; lea r8,[rbp-0x30] (list B);
+    // lea rdx,[rbp-0x50] (list A)
     {SITE_OVERHEAD_CALL - 22, 22, {0x48, 0x8D, 0x45, 0xF0, 0x4C, 0x8D, 0x4C, 0x24, 0x30, 0x48, 0x89, 0x44, 0x24, 0x20, 0x4C,
                                    0x8D, 0x45, 0xD0, 0x48, 0x8D, 0x55, 0xB0}},
-    // the pool allocator: {base, capacity, count}, null when count >= capacity
+    // pool allocator: {base, capacity, count}, null when count >= capacity
     {FN_OBJECT_ALLOC, 16, {0x48, 0x83, 0xEC, 0x38, 0x48, 0x63, 0x41, 0x0C, 0x3B, 0x41, 0x08, 0x7C, 0x07, 0x33, 0xC0, 0x48}},
     {FN_SPRITE_FRAME, 16, {0x40, 0x53, 0x57, 0x48, 0x83, 0xEC, 0x48, 0x48, 0x8B, 0x05, 0x42, 0x35, 0xB5, 0x01, 0x48, 0x33}},
-    // the list append from its second store: obj +0xd8 prev = 0, then an empty list (head +0x00) takes obj as head and
-    // tail (+0x10), ret (the first store, obj +0xd0 next = 0, sits before it)
+    // list append from its second store: obj +0xd8 prev = 0, an empty list (head +0x00) takes obj as head and tail
+    // (+0x10), ret; the first store (obj +0xd0 next = 0) sits before it
     {FN_LIST_APPEND + 9, 20, {0x48, 0x89, 0x82, 0xD8, 0x00, 0x00, 0x00, 0x48, 0x39, 0x01, 0x75, 0x08, 0x48, 0x89, 0x11, 0x48,
                               0x89, 0x51, 0x10, 0xC3}},
 };
 
 counters g_counters;
-volatile uint32_t g_attached = 0;          // bit per row (status_view)
+volatile uint32_t g_attached = 0;          // bit per row
 volatile uint32_t g_lines_on = 1;
 volatile uint32_t g_diamonds_on = 1;
 volatile uint32_t g_identify = 0;          // bit per seat, taken by the next beat
@@ -56,7 +55,7 @@ const game_fns* volatile g_test_fns = nullptr;
 patch::record_slot<lines_record> g_lines = {};
 patch::record_slot<diamonds_record> g_diamonds = {};
 
-// Co-op thread.
+// Co-op thread only.
 uint32_t g_published = 0;
 uint64_t g_generation = 0;
 trigger_state g_triggers = {};
@@ -65,7 +64,7 @@ uint8_t g_seat_colours[ILC_SEATS] = {ILC_COLOUR_GOLD, ILC_COLOUR_SAPPHIRE, ILC_C
 uint8_t g_character_colours[REGULARS] = {ILC_COLOUR_SAPPHIRE, ILC_COLOUR_PINK, ILC_COLOUR_AMETHYST,
                                          ILC_COLOUR_BRONZE,   ILC_COLOUR_EMERALD, ILC_COLOUR_GOLD};
 
-// Game thread (WM-01): what the pass was handed, kept from the call to its after-handler.
+// Game thread: kept from the WM-01 call to its after-handler.
 struct pending_pass {
     uint64_t manager;
     uint64_t list_b;
@@ -78,7 +77,6 @@ pending_pass g_pending = {};
 
 void bump(volatile uint64_t& c) { __atomic_add_fetch(&c, 1, __ATOMIC_RELAXED); }
 
-// ---- rows ---------------------------------------------------------------------------------------------------------------
 constexpr bool same_id(const char* a, const char* b)
 {
     while (*a != '\0' && *a == *b) {
@@ -144,14 +142,14 @@ const line_entry* entry_for(const lines_record& r, uint32_t source)
     return nullptr;
 }
 
-// ---- TG-06 / TG-05 bodies (mid-function: registers and the record copy only; reads through the probe) --------------------
+// Mid-function bodies: registers and the record copy only; reads through the probe.
 int32_t line_body(patch::ctx* c, const lines_record& r)
 {
     if (r.enabled == 0 || __atomic_load_n(&g_lines_on, __ATOMIC_ACQUIRE) == 0) {
         patch::note_declined(static_cast<uint32_t>(ROW_LINE));
         return patch::RUN_ORIGINAL;
     }
-    // One probe read for both fields (+0x810 source .. +0x841 type): one region check per line.
+    // One probe read for +0x810 source .. +0x841 type.
     uint8_t span[LINE_TYPE + 2 - LINE_SOURCE];
     if (!read_game(span, reinterpret_cast<const void*>(c->r15 + LINE_SOURCE), sizeof(span))) {
         bump(g_counters.lines_unread);
@@ -164,7 +162,7 @@ int32_t line_body(patch::ctx* c, const lines_record& r)
     const uint32_t native = static_cast<uint32_t>(c->rax);
     const uint32_t clut = line_clut(r, source, type, native);
     if (clut != native) {
-        c->rax = clut;  // the trampoline replays `mov r14d, eax; xor r8d, r8d`: every later use reads r14d
+        c->rax = clut;  // the trampoline replays `mov r14d, eax; xor r8d, r8d`: later uses read r14d
         bump(g_counters.lines_recoloured);
     }
     return patch::RUN_ORIGINAL;
@@ -193,7 +191,6 @@ int32_t arrow_body(patch::ctx* c, const lines_record& r)
 
 int32_t overhead_body(patch::ctx* c, const diamonds_record& r);
 
-// ---- game functions -----------------------------------------------------------------------------------------------------
 game_fns live_fns()
 {
     const game_fns* test = g_test_fns;
@@ -210,7 +207,7 @@ game_fns live_fns()
 
 float to_float(int32_t v) { return static_cast<float>(v); }
 
-// One sprite object: anchor, the frame, colour + alpha + a centred quad, the lift, then the list. False = pool full.
+// False = pool full.
 bool emit(const game_fns& f, uint64_t pool, uint64_t list, uint64_t texture, const float anchor[4], uint32_t sheet,
           uint32_t cell, uint32_t scale_pct, uint32_t alpha, const uint32_t* tint = nullptr)
 {
@@ -220,7 +217,7 @@ bool emit(const game_fns& f, uint64_t pool, uint64_t list, uint64_t texture, con
     }
     float head[4] = {anchor[0], anchor[1], anchor[2], -1.0f};  // w = -1.0, as the leader marker writes
     if (!store(obj + OBJ_ANCHOR, head, sizeof(head))) {
-        return true;   // the object stays unlinked: the game never draws it
+        return true;   // unlinked: the game never draws it
     }
     const uint64_t frame = f.frame(obj, texture, sheet, cell);
     uint32_t dims = 0;
@@ -245,16 +242,13 @@ bool emit(const game_fns& f, uint64_t pool, uint64_t list, uint64_t texture, con
     return true;
 }
 
-}  // namespace
+}
 
-// ---- the rules -------------------------------------------------------------------------------------------------------------
 namespace {
 
-// targetline_p palettes (HUD-NATIVE-RE 5.1): 0 blue, 1 red, 2 yellow, 3 green, 4 gold, 5 purple, 6 white.
+// targetline_p palettes: 0 blue, 1 red, 2 yellow, 3 green, 4 gold, 5 purple, 6 white.
 constexpr uint8_t CLUT_BLUE = 0, CLUT_RED = 1, CLUT_YELLOW = 2, CLUT_GREEN = 3, CLUT_GOLD = 4, CLUT_PURPLE = 5;
-// Per ilc_colour, the palettes by preference: the exact one, or the nearest by colour (RGB distance to the baked
-// palette colours) for pink (245,120,190 -> purple 76, red 83, gold 158, yellow 174) and bronze (205,127,50 -> gold 62,
-// red 67, yellow 95). Never 6 (white): the gambit allies' lines.
+// Per ilc_colour by preference; pink and bronze take the nearest by RGB distance. Never 6 (gambit white).
 constexpr uint8_t PREFS = 4;
 constexpr uint8_t CLUT_PREFS[ILC_ENUM_COUNT(ILC_COLOURS)][PREFS] = {
     {CLUT_BLUE, CLUT_BLUE, CLUT_BLUE, CLUT_BLUE},          // sapphire
@@ -274,16 +268,31 @@ bool exact_palette(uint8_t colour)
     return colour < ILC_ENUM_COUNT(ILC_COLOURS) && colour != ILC_COLOUR_PINK && colour != ILC_COLOUR_BRONZE;
 }
 
-}  // namespace
+}
 
 uint8_t clut_of_colour(uint8_t colour)
 {
     return colour < ILC_ENUM_COUNT(ILC_COLOURS) ? CLUT_PREFS[colour][0] : CLUT_NONE;
 }
 
+uint8_t seat_clut(uint32_t seat)
+{
+    lines_record r;
+    if (seat >= SEATS || !g_lines.read(r)) {
+        return CLUT_NONE;
+    }
+    for (uint32_t k = 0; k < r.count && k < LINE_ENTRIES; ++k) {
+        const line_entry& e = r.entries[k];
+        if (e.kind == MARK_SEAT && e.seat == seat + 1 && e.clut < CLUT_COUNT) {
+            return e.clut;
+        }
+    }
+    return CLUT_NONE;
+}
+
 void line_cluts(const uint8_t colours[SEATS], uint8_t out[SEATS])
 {
-    uint32_t used = 0;   // bit per palette a seat already holds
+    uint32_t used = 0;   // bit per palette a seat holds
     for (uint32_t s = 0; s < SEATS; ++s) {
         out[s] = CLUT_NONE;
         if (exact_palette(colours[s])) {
@@ -316,7 +325,7 @@ uint8_t gem_cell(uint8_t colour)
     case ILC_COLOUR_AMETHYST: return 3;
     case ILC_COLOUR_RUBY: return 4;
     case ILC_COLOUR_GOLD: return 6;
-    case ILC_COLOUR_PINK:     // no pink gem: the grey one, tinted (gem_tint)
+    case ILC_COLOUR_PINK:     // no pink gem: the grey one, tinted
     case ILC_COLOUR_BRONZE: return 7;
     default: return GEM_NONE;
     }
@@ -348,8 +357,7 @@ uint32_t party_clut_of_type(uint32_t type)
 
 uint32_t line_clut(const lines_record& r, uint32_t source, uint32_t type, uint32_t native)
 {
-    // Only a party line still in the party palette 0x2713B0 gives its type (3 -> 0 blue, 4 -> 3 green) is recoloured:
-    // foe and neutral lines, and any other palette (a special case of another hook, value 4 included), keep theirs.
+    // Only a party line still in the palette 0x2713B0 gives its type is recoloured.
     if (native != party_clut_of_type(type)) {
         return native;
     }
@@ -359,12 +367,7 @@ uint32_t line_clut(const lines_record& r, uint32_t source, uint32_t type, uint32
 
 uint32_t arrow_clut(const lines_record& r, uint32_t source, uint32_t native)
 {
-    // The arrow's own rule, not the lines' one. The game gives the arrow two palettes (0x3F787C..0x3F78BF): 4 gold
-    // (in range) and 1 red (out of range). Red is the game's out-of-range warning and is always kept. Gold, and the
-    // party palettes 0 and 3 (another hook's), take the palette of the record's entry for the source: a seat's own
-    // colour, so whoever leads is identified by the arrow (the gambit white 6 for a party member no seat holds).
-    // Parity with the co-op fork (its arrow cave recolours every state but palette 1) and our own earlier rule. Any
-    // other value is another hook's special case: kept.
+    // Arrow: 4 gold (in range), 1 red (out of range, kept). Gold and party palettes 0 and 3 take the seat's colour.
     if (native != ARROW_ON && native != CLUT_PARTY && native != CLUT_PARTY_SUPPORT) {
         return native;
     }
@@ -399,7 +402,7 @@ uint32_t trigger_step(trigger_state& st, uint32_t epoch, const seat_input in[SEA
         engaged = engaged || (in[s].held != 0 && in[s].stance_known != 0 && in[s].stance != 0);
     }
     if (epoch == 0 || epoch != st.epoch) {
-        // A new world: this beat is the baseline. Nothing fires and nothing stays shown.
+        // A new world: this beat is the baseline.
         zero_bytes(&st, sizeof(st));
         st.epoch = epoch;
         st.engaged = engaged ? 1 : 0;
@@ -410,7 +413,7 @@ uint32_t trigger_step(trigger_state& st, uint32_t epoch, const seat_input in[SEA
         }
         return 0;
     }
-    // Fight start: the party enters stance after being out of it for ENGAGE_QUIET_MS (or for the first time here).
+    // Stance entered after ENGAGE_QUIET_MS out of it, or for the first time.
     const bool fight = engaged && st.engaged == 0 &&
                        (st.quiet_since == 0 || now_ms >= st.quiet_since + ENGAGE_QUIET_MS);
     if (!engaged && st.engaged != 0) {
@@ -444,8 +447,7 @@ uint32_t trigger_step(trigger_state& st, uint32_t epoch, const seat_input in[SEA
         t.member = i.member;
         t.handle = i.handle;
         if (bits != 0) {
-            // Not visible: a fresh fade-in. Still fading in: it carries on. Visible past its fade-in: back to full at
-            // once, the hold restarted.
+            // Hidden: fresh fade-in. Fading in: continues. Visible: full at once, hold restarted.
             if (diamond_alpha(t.shown_ms, now_ms) == 0) {
                 t.shown_ms = now_ms != 0 ? now_ms : 1;
             } else if (now_ms >= t.shown_ms + DIAMOND_FADE_IN_MS) {
@@ -457,9 +459,7 @@ uint32_t trigger_step(trigger_state& st, uint32_t epoch, const seat_input in[SEA
     return fired;
 }
 
-// 0.1.57 (identification stays): a seat that holds a character keeps its diamond. A held seat whose
-// diamond is not up fades it in; one past its fade-in is held at full (its hold restarts every beat), so it never fades
-// out while the seat plays. The triggers above still fire (and count) as before.
+// The triggers still fire and count.
 void persist_step(trigger_state& st, const seat_input in[SEATS], uint64_t now_ms)
 {
     if (st.epoch == 0) {
@@ -478,7 +478,6 @@ void persist_step(trigger_state& st, const seat_input in[SEATS], uint64_t now_ms
     }
 }
 
-// ---- handlers ---------------------------------------------------------------------------------------------------------------
 int32_t line_call(patch::ctx* c, uint32_t epoch)
 {
     return patch::fail_open<lines_record, g_lines, line_body>(c, epoch);
@@ -504,7 +503,7 @@ int32_t overhead_body(patch::ctx* c, const diamonds_record& r)
         any = any || (r.seats[s].handle != 0 && r.seats[s].gem != GEM_NONE && diamond_alpha(r.seats[s].shown_ms, now) > 0);
     }
     if (!any) {
-        return patch::RUN_ORIGINAL;  // the common case: nothing to show, the pass runs as stock
+        return patch::RUN_ORIGINAL;
     }
     g_pending.manager = c->rcx;
     g_pending.list_b = c->r8;
@@ -514,7 +513,7 @@ int32_t overhead_body(patch::ctx* c, const diamonds_record& r)
     return patch::CALL_AROUND;
 }
 
-}  // namespace
+}
 
 int32_t overhead_call(patch::ctx* c, uint32_t epoch)
 {
@@ -531,7 +530,7 @@ void overhead_after(patch::ctx* c, uint32_t epoch)
     g_pending.armed = 0;
     bump(g_counters.passes_wrapped);
     if (!targets_live()) {
-        return;  // TARGETS_CARDS went off while the pass ran: add nothing
+        return;  // TARGETS_CARDS went off while the pass ran
     }
     const diamonds_record& r = g_pending.rec;
     const uint64_t now = patch::now_ms();
@@ -547,7 +546,6 @@ void overhead_after(patch::ctx* c, uint32_t epoch)
     if (wanted == 0) {
         return;
     }
-    // The anchors: one walk of the manager's overhead records.
     uint64_t rec = 0;
     if (!load(g_pending.manager + OVERHEAD_RECORDS, &rec)) {
         return;
@@ -572,7 +570,7 @@ void overhead_after(patch::ctx* c, uint32_t epoch)
     const uintptr_t base = g_base;
     if (!load(base + (UI_ATLASES - PINNED_BASE), &atlases) || atlases == 0 ||
         !load(atlases + ATLAS_PARTYTOP, &texture) || texture == 0) {
-        return;  // partytop_4_c not loaded: nothing to draw with
+        return;  // partytop_4_c not loaded
     }
     const game_fns f = live_fns();
     for (uint32_t s = 0; s < SEATS; ++s) {
@@ -584,7 +582,7 @@ void overhead_after(patch::ctx* c, uint32_t epoch)
             continue;
         }
         const uint32_t numeral = r.seats[s].seat >= 1 && r.seats[s].seat <= SEATS ? r.seats[s].seat : s + 1;
-        // Both objects or neither: a gem without its numeral says nothing.
+        // A gem without its numeral says nothing.
         int32_t capacity = 0;
         int32_t used = 0;
         if (!load(g_pending.pool + POOL_CAPACITY, &capacity) || !load(g_pending.pool + POOL_COUNT, &used) ||
@@ -604,7 +602,6 @@ void overhead_after(patch::ctx* c, uint32_t epoch)
     }
 }
 
-// ---- co-op thread -----------------------------------------------------------------------------------------------------------
 namespace {
 
 void withdraw_records()
@@ -621,13 +618,13 @@ bool held(const session::seat_entry& e)
     return (e.flags & session::SEATF_IN_SESSION) != 0 && e.member != sf::MEMBER_NONE && e.handle != 0;
 }
 
-}  // namespace
+}
 
 bool attach(uintptr_t image_base)
 {
     g_base = image_base;
     uint32_t mask = 0;
-    // WM-01 calls game functions: their first bytes (and the pass's own arguments) must be the pinned ones.
+    // WM-01 calls game functions: their first bytes and the pass's arguments must be the pinned ones.
     session::game_reader r(image_base);
     bool pins = true;
     for (const prologue& p : PROLOGUES) {
@@ -647,7 +644,7 @@ bool attach(uintptr_t image_base)
         }
         ok = ok && patch::set_site_armed(row, true);
         if (!ok) {
-            patch::set_site_armed(row, false);   // each row stands alone: one that cannot attach stays stock
+            patch::set_site_armed(row, false);   // each row stands alone
         } else {
             mask |= 1u << k;
         }
@@ -709,7 +706,7 @@ void step(uint64_t now_ms)
         colour[s] = party_rows::row_colour(g_colour_mode, g_seat_colours, g_character_colours,
                                            static_cast<uint8_t>(s + 1), e.member);
     }
-    // Every seat its own palette (pink and bronze the nearest one no other seat holds; never the gambit white).
+    // Pink and bronze take the nearest palette no other seat holds.
     uint8_t clut[SEATS];
     line_cluts(colour, clut);
     for (uint32_t s = 0; s < SEATS && s < session::SEATS; ++s) {
@@ -717,7 +714,7 @@ void step(uint64_t now_ms)
             lines.entries[lines.count++] = {in[s].handle, MARK_SEAT, static_cast<uint8_t>(s + 1), clut[s], 0};
         }
     }
-    // Gambit allies: the party rows no seat holds.
+    // Gambit allies are the party rows no seat holds.
     hud_snapshot snap;
     if (snapshot::read(snap) && snap.head.epoch == srec.head.epoch && (snap.head.flags & SNAP_PARTY) != 0) {
         for (uint32_t k = 0; k < snap.member_count && k < SNAP_MEMBERS; ++k) {
@@ -784,7 +781,6 @@ status_view status()
     return v;
 }
 
-// ---- host tests -------------------------------------------------------------------------------------------------------------
 void test_reset()
 {
     zero_bytes(const_cast<counters*>(&g_counters), sizeof(counters));
@@ -816,4 +812,4 @@ int32_t test_row(uint32_t which)
     return which == 0 ? ROW_LINE : which == 1 ? ROW_ARROW : which == 2 ? ROW_OVERHEAD : -1;
 }
 
-}  // namespace ilc::hud::world_marks
+}

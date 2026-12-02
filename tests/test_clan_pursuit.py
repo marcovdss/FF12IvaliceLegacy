@@ -1,4 +1,3 @@
-"""Pursuit pilot contracts; the full Forge hit chain is verified separately."""
 from pathlib import Path
 import unittest
 

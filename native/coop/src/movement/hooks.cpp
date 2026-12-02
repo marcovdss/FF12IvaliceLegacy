@@ -1,9 +1,5 @@
-// Ivalice Legacy co-op module: the movement detour handlers (see movement.h for what each site does).
-//
-// Every handler is a fail_open Body over the steering record: it runs on the game thread, never blocks, allocates
-// or calls a game function, and keeps to the site's contract (which registers it may change). Pointers in the
-// record are compared with the game's own registers first; game memory is read or written through the fault-safe
-// probe and only for an actor the record names.
+// Game thread: never block, allocate or call the game; memory is touched through the probe only for an actor the
+// record names, after its pointers match the live registers.
 #include <string.h>
 
 #include "movement/movement.h"
@@ -19,7 +15,7 @@ namespace ilc::movement {
 namespace detail {
 extern patch::record_slot<steer_record> g_slot;
 extern counters g_counters;
-}  // namespace detail
+}
 
 namespace {
 
@@ -66,7 +62,7 @@ static_assert(movement_row(MV04, ILC_SITE_KIND_CALL) && movement_row(find_row("M
               "MV-04 and MV-07 are call-type sites (hooked through a call island)");
 static_assert(patch::island::is_call_row(static_cast<uint32_t>(MV04)), "MV-04 runs through a call island");
 
-// Code addresses the handlers continue at: the image base is pinned, so a VA is the runtime address.
+// The image base is pinned, so a VA is the runtime address.
 constexpr uint64_t va(uintptr_t v)
 {
     return static_cast<uint64_t>(patch::IMAGE_BASE + (v - session::facts::IMAGE_VA));
@@ -95,7 +91,7 @@ void set_xmm0_s0(ctx* c, float value)
     c->xmm[0][0] = (c->xmm[0][0] & 0xFFFFFFFF00000000ull) | float_bits(value);
 }
 
-// The record names this scene root: its actor and physics pointers still lead back to the same objects.
+// Actor and physics pointers must still lead back to the same objects.
 bool root_matches(uint64_t root, const steer_entry& e)
 {
     uint64_t actor = 0;
@@ -104,9 +100,7 @@ bool root_matches(uint64_t root, const steer_entry& e)
            load_u64(root + facts::ROOT_PHYSICS, &phys) && phys == e.phys;
 }
 
-// ---- MV-01: locomotion vector entry -----------------------------------------------------------------------------
-// Live at entry: rcx = root, rdx = out vector, r8d = root-motion select, r9 = root-motion vector. May change the
-// physics heading/pitch/command before the body runs, and r8d.
+// MV-01 locomotion vector entry: rcx = root, rdx = out vector, r8d = root-motion select, r9 = root-motion vector.
 int32_t mv01_body(ctx* c, const steer_record& r)
 {
     if ((r.head.flags & STEERF_MOVE) == 0) {
@@ -114,7 +108,7 @@ int32_t mv01_body(ctx* c, const steer_record& r)
     }
     const int32_t k = slot_of_root(r, c->rcx);
     if (k < 0) {
-        return RUN_ORIGINAL;  // not a guest's actor: the overwhelmingly common case, no memory touched
+        return RUN_ORIGINAL;  // not a guest's actor: the common case, no memory touched
     }
     const steer_entry& e = r.slot[k];
     if (!root_matches(c->rcx, e)) {
@@ -127,10 +121,8 @@ int32_t mv01_body(ctx* c, const steer_record& r)
     }
     bump(detail::g_counters.vectors_written);
 
-    // The function takes the root-motion vector whenever r8d is set and then ignores the physics command. An
-    // empty root-motion record can stay selected after the follower AI lets go of an actor, which would freeze a
-    // guest who is steering. Select the steering path only for real input, outside an execution motion, and only
-    // when that vector is exactly zero (+0 or -0 in every lane). Real attack, knockback and scripted motion keep it.
+    // With r8d set the function ignores the physics command, and an empty root-motion record can stay selected after
+    // the follower AI lets go. Clear it only for real input outside an execution motion when the vector is +-0 in every lane.
     if ((float_bits(e.magnitude) & 0x7FFFFFFFu) == 0 || static_cast<uint32_t>(c->r8) == 0 || c->r9 == 0) {
         return RUN_ORIGINAL;
     }
@@ -149,8 +141,7 @@ int32_t mv01_body(ctx* c, const steer_record& r)
     return RUN_ORIGINAL;
 }
 
-// ---- MV-02: steering heading store ------------------------------------------------------------------------------
-// Live: xmm0.s0 = heading about to be stored, rdi = physics object. May change xmm0.s0.
+// MV-02 heading store: xmm0.s0 = heading, rdi = physics object.
 int32_t mv02_body(ctx* c, const steer_record& r)
 {
     if ((r.head.flags & STEERF_MOVE) == 0) {
@@ -163,8 +154,7 @@ int32_t mv02_body(ctx* c, const steer_record& r)
     return RUN_ORIGINAL;
 }
 
-// ---- MV-03: facing store ----------------------------------------------------------------------------------------
-// Live: xmm0.s0 = facing about to be stored at actor +0x15C, rbx = actor. May change xmm0.s0.
+// MV-03 facing store: xmm0.s0 = facing for actor +0x15C, rbx = actor.
 int32_t mv03_body(ctx* c, const steer_record& r)
 {
     if ((r.head.flags & STEERF_MOVE) == 0) {
@@ -185,12 +175,8 @@ int32_t mv03_body(ctx* c, const steer_record& r)
     return RUN_ORIGINAL;
 }
 
-// ---- MV-04: visual facing call (a call row: registers at the callee's entry) ------------------------------------
-// Live: rcx = root (the callee's argument), rbx = actor. The body's facing is not a plain store: the game's visual
-// facing setter 0x2E5E10(root, facing, pitch, 0) also rebuilds the orientation it derives from it. So for a guest's
-// actor whose physics facing differs from the guest's visual heading, call that setter here (as the game itself
-// does elsewhere), then let the original read run. A call row's handler frame has static unwind data, so a fault
-// inside the setter unwinds through us to the game function; no game call happens on a mid-function detour.
+// MV-04 call row: rcx = root, rbx = actor. 0x2E5E10(root, facing, pitch, 0) also rebuilds the derived orientation;
+// only call rows have unwind data to call it.
 using visual_setter_fn = void (*)(uint64_t root, float facing, float pitch, int32_t flags);
 
 int32_t mv04_body(ctx* c, const steer_record& r)
@@ -212,7 +198,7 @@ int32_t mv04_body(ctx* c, const steer_record& r)
         return RUN_ORIGINAL;
     }
     if (facing_pitch[0] == e.visual) {
-        return RUN_ORIGINAL;  // already facing that way: nothing to rebuild
+        return RUN_ORIGINAL;  // already facing that way
     }
     const visual_setter_fn setter = reinterpret_cast<visual_setter_fn>(va(facts::VISUAL_FACING_SETTER));
     setter(c->rcx, e.visual, facing_pitch[1], 0);
@@ -220,9 +206,7 @@ int32_t mv04_body(ctx* c, const steer_record& r)
     return RUN_ORIGINAL;
 }
 
-// ---- MV-05: follower list evaluator -----------------------------------------------------------------------------
-// Live: r13 = actor, r10 = list. A controlled actor evaluates either native follower list as empty: the empty
-// exit is valid from the site (rbx, r12, r14, r15 are not saved yet).
+// MV-05: r13 = actor, r10 = list. A controlled actor sees both lists empty; rbx, r12, r14, r15 are not saved yet.
 int32_t mv05_body(ctx* c, const steer_record& r)
 {
     if ((r.head.flags & STEERF_LOGICAL) == 0 || slot_of_actor(r, c->r13) < 0) {
@@ -236,24 +220,21 @@ int32_t mv05_body(ctx* c, const steer_record& r)
     return RESUME;
 }
 
-// ---- MV-06: approach gate ---------------------------------------------------------------------------------------
-// Live: eax = leader handle, ebx = the actor's handle, rdi = actor, caller's rbx at [rsp+0x30]. A controlled actor
-// takes the no-approach exit, which does not restore rbx: restore it here first (the displaced instruction).
-// Uncontrolled actors run the original compare and load (the native flags feed the next branch).
+// MV-06: eax = leader handle, ebx = actor handle, rdi = actor, caller's rbx at [rsp+0x30]. The no-approach exit
+// does not restore rbx, so restore it here (the displaced instruction).
 int32_t mv06_body(ctx* c, const steer_record& r)
 {
     if ((r.head.flags & STEERF_LOGICAL) == 0 || slot_of_actor(r, c->rdi) < 0) {
         return RUN_ORIGINAL;
     }
-    // [rsp+0x30] is this thread's own live frame (the original instruction reads it next).
+    // [rsp+0x30] is this thread's live frame.
     c->rbx = *reinterpret_cast<const volatile uint64_t*>(c->rsp + facts::APPROACH_SAVED_RBX);
     bump(detail::g_counters.approach_blocked);
     c->resume = va(facts::APPROACH_NO_EXIT);
     return RESUME;
 }
 
-// A seat change made on the game thread this frame (party/remap.h) applies on top of the steering record until
-// the co-op thread has published one built from it. One atomic compare when there is none.
+// A game-thread seat change (party/remap.h) overrides the record until the co-op thread publishes one built from it.
 template <int32_t (*Body)(ctx*, const steer_record&)>
 int32_t remapped(ctx* c, const steer_record& r)
 {
@@ -265,7 +246,7 @@ int32_t remapped(ctx* c, const steer_record& r)
     return Body(c, local);
 }
 
-}  // namespace
+}
 
 int32_t mv01(ctx* c, uint32_t epoch)
 {
@@ -321,4 +302,4 @@ bool attach()
     return true;
 }
 
-}  // namespace ilc::movement
+}

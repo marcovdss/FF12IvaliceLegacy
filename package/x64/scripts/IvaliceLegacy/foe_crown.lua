@@ -1,25 +1,9 @@
--- Ivalice Legacy: the crown and the AI spell insert (scripts/IvaliceLegacy/foe_crown.lua).
---
--- Written for Legacy from documented behaviour and the Instanced Foes API only. Nothing here is taken from Dynamic
--- Bosses' files, and no Dynamic Bosses constant is used. Three jobs:
---   1. Recognise a common foe Dynamic Bosses has crowned (it holds Protect, Shell, Bravery and Faith for good) and
---      lift its Strength, Magick and Attack to 1.25 x the party average.
---   2. Give a foe one elemental spell in its AI, written into a copy of its own native Battle Logic, with a guard: a
---      rule that tests an AI flag is never copied and never gets a spell in front of it, so one-shot rules still run.
---   3. Crown a main-story boss (HP, defence, offence, Bravery/Faith, an absorbed element, an aura, a name, loot). A boss
---      with an entry in crown_table.lua (generated, keyed by its name id) takes that authored crown instead: its fixed
---      kind, its permanent statuses and immunities, its offence mirror, its Defence roll and its spell; a boss without
---      an entry keeps the default crown below.
---
--- Battle Logic facts, each read from the pinned FFXII_TZA.exe (static, nothing was run):
---   * 0x239040(slot 0..3) sets a foe's active script. It reads the unit row pointer at battle unit + 0xE60, takes the
---     u16 at row + 0x50 + 2 * slot (the AI links), indexes the bank whose pointer sits at VA 0x2EBF168
---     (u16 count, u16 unknown, then u32 offsets from +4: offset i at bank + 4 + 4 * i), turns the offset into a
---     pointer with 0x20E600 (offset + the u64 at VA 0x1F83530, which is 0 in practice) and stores it at battle
---     unit + 0x6E0. 0x2FE05B does the same for the AI opcodes 0x4112..0x4115 (switch to slot n), and bounds the id by
---     the bank count.
---   * A script is 32 bytes of group sizes, then 24-byte rules: action u16, parameter s16, two flag bytes, then three
---     cases of (target u16, condition u16, parameter s16). Case conditions 0x36xx and 0x37xx are flag tests.
+-- Foe crowns and the AI spell insert: lifts crowned commons to 1.25 x party offence, inserts one elemental spell into a
+-- copy of a foe's Battle Logic, and crowns main-story bosses (authored entries come from crown_table.lua).
+-- 0x239040(slot) sets the active script: row (unit + 0xE60) + 0x50 + 2 * slot -> offset in the bank at VA 0x2EBF168
+-- (u16 count, u16 ?, u32 offsets from +4), plus the u64 at VA 0x1F83530 (0 in practice), stored at unit + 0x6E0.
+-- Script: 32 bytes of group sizes, then 24-byte rules: action u16, param s16, two flag bytes, three cases of
+-- (target u16, condition u16, param s16). Conditions 0x36xx/0x37xx are flag tests.
 local C = {version = '0.1.0'}
 
 local log = function(text) print('Legacy foes: ' .. text) end
@@ -38,10 +22,9 @@ C.SPELL_CHANCE = 30          -- percent
 C.MAX_INSERTS = 4            -- one spell rule per attack group, at most four per script
 
 -- ---------------------------------------------------------------- kinds
--- Kinds 0-7 are the elements in the game's own order (fire, lightning, ice, earth, water, wind, holy, dark); 8 and 9
--- carry no element. spells[tier]: tier 1 below level 20, 2 below level 40, 3 above. Action ids are the game's own
--- (Fire 18, Fira 23, Firaga 28 ... Dark 76, Darkra 77, Darkga 78). Earth has no native low spell, so it casts only
--- in tier 3 (Quakeja 286). An element row whose spell is false for a tier gets the aura and the absorb but no spell.
+-- Kinds 0-7 are the elements in game order (fire, lightning, ice, earth, water, wind, holy, dark); 8 and 9 carry none.
+-- spells[tier]: tier 1 below level 20, 2 below 40, 3 above. Earth has no low spell (tier 3 only, Quakeja 286).
+-- false for a tier: aura and absorb but no spell.
 C.ELEMENTS = {[0] = 'fire', 'lightning', 'ice', 'earth', 'water', 'wind', 'holy', 'dark'}
 C.KINDS = {
   [0] = {name = 'Pyro',   element = 0, spells = {18, 23, 28}, color = {r = 2.0, g = 0.6, b = 0.3}},
@@ -87,7 +70,6 @@ function C.round(value) return math.floor(value + 0.5) end
 local function clamp(value, low, high) return math.max(low, math.min(high, value)) end
 C.clamp = clamp
 
--- ---------------------------------------------------------------- Battle Logic scripts
 local function u16(b, at) return b[at] | (b[at + 1] << 8) end
 local function s16(b, at) local v = u16(b, at); return v >= 0x8000 and v - 0x10000 or v end
 
@@ -108,9 +90,8 @@ function C.parse(bytes)
   return counts, total, C.HEADER + total * C.RULE
 end
 
--- The guard: a rule is guarded when any case tests an AI flag or a flag variable (conditions 0x36xx and 0x37xx).
--- Those rules carry one-shot logic (write a flag once, leave a state); a spell rule must never sit in front of them
--- and a copy of one must never exist, or two copies can alternate and starve the flag write.
+-- A rule is guarded when a case tests an AI flag or flag variable (0x36xx, 0x37xx): one-shot logic. No spell goes in
+-- front of it and it is never copied, or two copies can alternate and starve the flag write.
 function C.guarded(bytes, at)
   for case = 0, 2 do
     local base = at + 6 + case * 6
@@ -130,9 +111,8 @@ function C.hostile(bytes, at)
   return not C.guarded(bytes, at)
 end
 
--- Returns the new byte list and how many rules were added (the input is not changed). One spell rule goes in front of
--- the first hostile rule of each group, as a copy of that rule with the action and chance replaced and the
--- no-consecutive-use bit cleared, so it targets what the rule would have targeted.
+-- Returns the new byte list and the number of rules added. One spell rule goes in front of each group's first hostile
+-- rule: a copy with the action and chance replaced and no-consecutive-use cleared, so it keeps the same target.
 function C.insertSpell(bytes, spell, chance, maxInserts)
   local counts, total, length = C.parse(bytes)
   if not counts then return nil, 0 end
@@ -199,8 +179,7 @@ end
 
 C.builds, C.buildCount, C.refused = {}, 0, false
 
--- The address of the native script with a spell inserted, built once and shared: a script holds no per-foe state, so
--- every foe of the species can run the same copy, exactly as they share the original.
+-- Native script plus spell, built once per script and shared: a script holds no per-foe state.
 function C.scriptWithSpell(address, bytes, spell)
   local key = address .. ':' .. spell
   local sum = hash(bytes)
@@ -220,9 +199,8 @@ function C.scriptWithSpell(address, bytes, spell)
   return block, added
 end
 
--- Point the foe's four slots at native-plus-spell scripts. replaceOwn: a non-zero slot is somebody's copy (Dynamic
--- Bosses', for a crowned common) and is replaced; otherwise a non-zero slot is left alone. spell nil resets to native.
--- When the running script is the one a slot replaces, the running pointer follows (the spawn has already used it).
+-- Point the foe's four slots at native-plus-spell scripts. replaceOwn: a non-zero slot is another mod's copy and is
+-- replaced; otherwise it is left alone. spell nil resets to native. The running pointer follows a replaced slot.
 function C.pointSlots(foe, spell, replaceOwn)
   local slots = foe.battleLogicSlots and foe.battleLogicSlots.slots
   if not slots then return 0, 'no slots' end
@@ -255,11 +233,9 @@ function C.pointSlots(foe, spell, replaceOwn)
   return changed
 end
 
--- ---------------------------------------------------------------- crowned commons
 local CROWN_STATUSES = {'protect', 'shell', 'bravery', 'faith'}
 
--- How far a Dynamic Bosses crown has got on a foe: 'absent' (none of its four statuses), 'complete' (all four and every
--- linked AI slot written) or 'partial' (anything between: its listener may still be running).
+-- Dynamic Bosses crown progress: 'absent', 'complete' (all four statuses and every linked AI slot) or 'partial'.
 function C.crownProgress(foe)
   local statuses = foe.abilities and foe.abilities.statuses
   if not statuses then return 'absent' end
@@ -309,8 +285,8 @@ function C.writeOffence(foe, party)
   end
 end
 
--- A crowned common: offence to 1.25 x party, and its AI back on a guarded script. The spell follows the element it
--- absorbs (the crown's mark); a crown with no element (or an unreadable one) goes back to its native script.
+-- Crowned common: offence to 1.25 x party and a guarded script whose spell follows its absorbed element; no element
+-- returns it to its native script.
 function C.fixCrowned(foe, party)
   C.writeOffence(foe, party)
   local kind = kindOfAbsorb(foe)
@@ -319,7 +295,6 @@ function C.fixCrowned(foe, party)
   return {kind = kind, spell = spell, slots = changed, why = why}
 end
 
--- ---------------------------------------------------------------- story-boss crown
 C.STORY = {
   health = {[0] = 1, 1.5, 2},     -- the Health option
   hpTimes = 2,
@@ -328,12 +303,11 @@ C.STORY = {
   immunities = {'ko', 'stone', 'petrify', 'doom'},   -- only what ends the fight outright
   lpTimes = 3,
   mpFloor = 400,
-  defenceLow = 1, defenceHigh = 1,   -- a crowned boss does not roll its Defence (decision D-1)
+  defenceLow = 1, defenceHigh = 1,   -- a crowned boss does not roll its Defence
 }
 
--- The fields a crown_table.lua entry may carry; they are the keys of C.STORY (plus kind, spell, loot and label).
--- Anything else is ignored and reported; a field of the wrong type or range falls back to the default crown for that
--- field only, so a damaged table can never stop a crown.
+-- Fields a crown_table.lua entry may carry: the keys of C.STORY plus kind, spell, loot and label. Unknown fields are
+-- reported; a bad field falls back to the default for that field only.
 C.ENTRY_FIELDS = {'label', 'kind', 'spell', 'statuses', 'immunities', 'mirror', 'hpTimes', 'mpFloor', 'defenceLow',
                   'defenceHigh', 'lpTimes', 'loot'}
 C.MIRROR_STATS = {'strength', 'magickPower', 'attackPower', 'vitality', 'speed'}
@@ -350,9 +324,8 @@ local function nameList(value)
   return out
 end
 
--- The crown one boss gets: the default crown with the entry's valid fields laid over it. Returns the resolved crown
--- and a list of the problems found in the entry. kind: nil = a random kind (the default crown), false = no kind (no
--- aura, absorb, name prefix or spell), or a C.KINDS index. spell: true = the kind's tier spell, false = none.
+-- Default crown with the entry's valid fields laid over it; returns the crown and a list of problems. kind: nil random,
+-- false none (no aura, absorb, prefix or spell), or a C.KINDS index. spell: true = the kind's tier spell, false = none.
 function C.resolveEntry(entry)
   local S = C.STORY
   local crown = {kind = nil, spell = true, statuses = S.statuses, immunities = S.immunities, mirror = {},
@@ -423,8 +396,8 @@ local function scale(stats, name, times, high)
   stats[name] = clamp(C.round(stats[name] * times), 0, high)
 end
 
--- The rarest steal (the last filled slot of three) always drops: it takes the last empty drop slot, or its own slot if
--- the drop list already holds it, and that slot is marked always-dropped. A full list with no copy is left as it is.
+-- The rarest steal (last filled of three) always drops: it takes the last empty drop slot, or its own copy's slot,
+-- marked always-dropped. A full list without a copy is left alone.
 function C.alwaysDropRarest(foe)
   local steals, drops = foe.unit.steals, foe.unit.drops
   local item
@@ -454,7 +427,6 @@ function C.fillHealth(foe)
   end
 end
 
--- Add names to a set one by one, so a name the game's API does not know costs only itself.
 local function addAll(set, names)
   local failed = {}
   for _, name in ipairs(names) do
@@ -503,8 +475,7 @@ function C.crownStoryBoss(foe, party, opts)
     if #failed > 0 then log('crown immunities not set: ' .. table.concat(failed, ', ')) end
   end
   if record then
-    -- A kind whose element the boss is weak to would pit the absorb against the weakness: an authored kind keeps its
-    -- aura and its name but not that absorb. (A random kind never picks such an element.)
+    -- An authored kind the boss is weak to keeps its aura and name but not the absorb.
     if record.element and not foe.class.affinityWeak.has(C.ELEMENTS[record.element]) then
       foe.class.affinityAbsorb.add(C.ELEMENTS[record.element])
     end

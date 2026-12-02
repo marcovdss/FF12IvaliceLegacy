@@ -1,9 +1,3 @@
-"""Host tests: no game-thread job stays PENDING forever (no game run, nothing deployed).
-
-When the game thread is not draining (liveness stale, module disarmed, faulted or dry), a reaper on any other thread
-gives each job that can no longer run its terminal result without ever running it, and a requester that waits past
-ttl + margin reaps by itself. Drain, flush and reap share one consumer flag; nobody waits for it.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -24,7 +18,6 @@ T0, EPOCH, GEN = gt.NOW, gt.EPOCH, gt.GEN
 
 @unittest.skipUnless(NATIVE and GAME, 'requires the pinned MSYS2 g++ and IVALICE_LEGACY_GAME (a copy of the exe)')
 class JobExpiryTest(unittest.TestCase):
-    """The patch layer installed on the image twin (as the game-thread queue tests do), LIVE and armed."""
 
     def setUp(self):
         self.w = gt.world()

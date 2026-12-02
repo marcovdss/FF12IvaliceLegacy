@@ -1,7 +1,5 @@
--- Forge config/functions/181.lua (status spells: formulas 2, 3 and 44 end here).
--- Inner: the party's Decoy lasts about two minutes (prototypes/magicks.lua). Outer: Proficiency hears the statuses a
--- party member's spell newly landed ('cast', hybrid lines). The original always runs first, so whether a status lands
--- stays Forge's own; a foe's cast, or any other status, is untouched. Either part missing leaves the other working.
+-- Status spells (formulas 2, 3 and 44). Inner: the party's Decoy duration (magicks.lua). Outer: Proficiency hears the
+-- statuses a party spell newly landed. The original runs first, so whether a status lands stays Forge's.
 local N = 181
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/181.lua', 't', _ENV))()
 

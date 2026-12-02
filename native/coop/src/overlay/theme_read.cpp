@@ -1,5 +1,5 @@
-// Ivalice Legacy co-op overlay: reading a theme (theme.json, atlas/theme.atlas, icons/icons.json) into a slot, with the
-// loader's rules (theme.h). Runs on the boot and co-op threads (and in host tests); never on the render thread.
+// Reads a theme (theme.json, atlas/theme.atlas, icons/icons.json) into a slot. Boot and co-op threads only, never
+// the render thread.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -253,8 +253,7 @@ const json::node* section(ctx& c, const json::node* root, const char* key, bool 
 
 bool same(const char* a, uint32_t alen, const char* b);
 
-// An object whose members must all be among `keys` (text.tracking, motion): an unknown key is refused by name, so a
-// misspelt or renamed key is never silently ignored.
+// Unknown keys are refused by name, so a misspelt key is never silently ignored.
 bool only_keys(ctx& c, const json::node* obj, const char* field, const char* const* keys, uint32_t n, const char* hint)
 {
     for (const json::node* e = json::element(c.d, obj, 0); e != nullptr; e = json::next(c.d, e)) {
@@ -274,8 +273,7 @@ bool only_keys(ctx& c, const json::node* obj, const char* field, const char* con
     return true;
 }
 
-// THEME-FORMAT.md 2's own defaults for text.tracking and motion: what a theme gets for a key it leaves out, whatever
-// theme it starts from.
+// Spec defaults (THEME-FORMAT.md 2) for keys a theme leaves out of text.tracking and motion.
 void tracking_defaults(tokens* t)
 {
     t->page_face = font::FACE_BODY;
@@ -307,7 +305,6 @@ bool same(const char* a, uint32_t alen, const char* b)
 
 uint8_t lower(uint8_t ch) { return ch >= 'A' && ch <= 'Z' ? static_cast<uint8_t>(ch + 32) : ch; }
 
-// A status name (any case) -> its bit, or 0xFF.
 uint8_t status_bit_of(const char* name, uint32_t len)
 {
     for (uint32_t b = 0; b < 32; ++b) {
@@ -477,9 +474,8 @@ bool read_recipe(ctx& c, const json::node* arr, const char* field, const char* c
     return true;
 }
 
-// Recipes inherited from the default theme name icons in the default's order (make_builtin checks that order is
-// DEFAULT_ICON_NAMES): map their plain and {dir} glyphs into this theme's order by name. {name} layers are resolved
-// again by status name once this theme's status list is known (resolve_names), never by slot index.
+// Inherited recipes name icons in DEFAULT_ICON_NAMES order: remap their plain and {dir} glyphs by name. {name}
+// layers are resolved later by status name (resolve_names).
 void remap(recipe& rc, const char* const* names, uint32_t icons)
 {
     for (uint32_t k = 0; k < rc.n; ++k) {
@@ -659,7 +655,6 @@ constexpr uint32_t ATLAS_HEADER = 62;
 constexpr uint32_t ATLAS_FILE_MAX = ATLAS_HEADER + 8 * (font::TEXT_FACES_MAX + 1) + 24 * font::GLYPHS_MAX +
                                     16 * font::KERNS_MAX + 2 * font::ATLAS_BYTES_MAX;
 
-// JSON arenas: theme.json and icons.json.
 struct arena {
     json::node* nodes;
     char* strings;
@@ -939,8 +934,8 @@ void base_tokens(tokens* t)
     t->log_holding = rgba(160, 228, 192, 255);
     t->log_dealt = rgba(255, 200, 128, 255);     // amber: damage the party deals (taken stays dmg red)
     t->log_foe = rgba(236, 156, 112, 255);       // copper, like the foe dot
-    t->log_buff = rgba(132, 196, 255, 255);      // blue
-    t->log_ailment = rgba(206, 152, 255, 255);   // violet
+    t->log_buff = rgba(132, 196, 255, 255);
+    t->log_ailment = rgba(206, 152, 255, 255);
     t->log_dot_system = rgba(150, 154, 166, 255);
     t->status_token_rim = rgba(255, 255, 255, 115);
     t->ti_fill_left = rgba(216, 236, 255, 255);
@@ -1013,7 +1008,6 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
     ctx c{d, r};
     bool ok = true;
     const json::node* root = json::root(d);
-    // Recipes the theme does not give are the default's, in the default's icon order: map them into this theme's.
     remap(t.glove_r, icon_names, icons);
     remap(t.chevron_r, icon_names, icons);
     remap(t.diamond_r, icon_names, icons);
@@ -1128,7 +1122,6 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
             }
             font->role_face[font::FACE_NUMERALS] = numerals != 0xFF ? numerals : font->role_face[font::FACE_BODY];
         }
-        // text
         const json::node* tx = section(c, root, "text", true, &ok);
         if (!ok || !get_num(c, tx, "outline", "text.outline", 0.8, 3.0, &t.outline, true)) {
             ok = false;
@@ -1180,8 +1173,7 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                 ok = false;
                 break;
             }
-            // text.tracking {page_face, title_em, header_em} (THEME-FORMAT.md 2): a key left out (or the whole object)
-            // takes the spec's default body / 0 / 0.06; an unknown key is refused.
+            // A key left out takes the spec default body / 0 / 0.06; an unknown key is refused.
             tracking_defaults(&t);
             const json::node* tr = json::member(d, tx, "tracking");
             if (tr != nullptr) {
@@ -1202,7 +1194,6 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                 t.page_face = pf == 0 ? font::FACE_BODY : font::FACE_TITLE;
             }
         }
-        // sizes
         const json::node* sz = section(c, root, "sizes", true, &ok);
         if (!ok) {
             break;
@@ -1245,7 +1236,7 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                 t.glove_out = 16.0f;   // the slot geometry: the glove never reaches into the window on its left
             }
         }
-        // colors: every value a colour; the required ones present; the contrast rules.
+        // Every value a colour, the required ones present, and the contrast rules.
         const json::node* co = section(c, root, "colors", true, &ok);
         if (!ok) {
             break;
@@ -1286,8 +1277,7 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                 ok = false;
                 break;
             }
-            // The contrast rules against the outline colour the text is really drawn with: text.ink when the theme
-            // gives one (it overrides colors.ink for every text style, resolve()), else colors.ink.
+            // Contrast is checked against the outline colour text is really drawn with: text.ink when given, else colors.ink.
             const char* const outline_name = json::member(d, tx, "ink") != nullptr ? "text.ink" : "colors.ink";
             if (contrast(t.core, t.ink) < 7.0f) {
                 ok = refuse(r, BAD_VALUE, "colors.core vs ", outline_name, " (the text outline) below 7:1");
@@ -1339,7 +1329,6 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                 break;
             }
         }
-        // window
         const json::node* w = section(c, root, "window", true, &ok);
         if (!ok) {
             break;
@@ -1358,7 +1347,7 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                 }
                 const json::node* cc = json::member(d, w, "cut_corners");
                 if (cc != nullptr) {
-                    // The engine cuts the top-left and the bottom-right corner (one shader mode, E2).
+                    // The engine cuts the top-left and bottom-right corners (one shader mode).
                     const json::node* a0 = json::element(d, cc, 0);
                     const json::node* a1 = json::element(d, cc, 1);
                     if (cc->type != json::T_ARR || cc->count != 2 || !json::str_is(d, a0, "top_left") ||
@@ -1444,7 +1433,6 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                 }
             }
         }
-        // tab
         const json::node* tb = section(c, root, "tab", false, &ok);
         if (!ok) {
             break;
@@ -1476,7 +1464,6 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                 }
             }
         }
-        // focus_row
         const json::node* fr = section(c, root, "focus_row", false, &ok);
         if (!ok) {
             break;
@@ -1495,7 +1482,6 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
             t.focus_alpha_bottom = static_cast<uint8_t>(ab);
             t.focus_edge_alpha = static_cast<uint8_t>(ea);
         }
-        // gauge
         const json::node* g = section(c, root, "gauge", false, &ok);
         if (!ok) {
             break;
@@ -1574,7 +1560,6 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                 break;
             }
         }
-        // status_icons
         const json::node* si = section(c, root, "status_icons", false, &ok);
         if (!ok) {
             break;
@@ -1622,7 +1607,6 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                 }
             }
         }
-        // recipes (after status_icons: a {name} layer resolves per named status)
         const json::node* rc = section(c, root, "recipes", false, &ok);
         if (!ok) {
             break;
@@ -1649,7 +1633,6 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                 break;
             }
         }
-        // {name} layers (given or inherited) for this theme's status list, by status name.
         recipe* const all[] = {&t.glove_r, &t.chevron_r, &t.diamond_r, &t.dot_r, &t.status_r};
         for (recipe* rp : all) {
             for (uint32_t k = 0; k < rp->n; ++k) {
@@ -1658,15 +1641,12 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                 }
             }
         }
-        // Every recipe (given or inherited) names icons this theme has.
         if (!recipe_complete(t.glove_r, 1) || !recipe_complete(t.chevron_r, 4) || !recipe_complete(t.diamond_r, 1) ||
             !recipe_complete(t.dot_r, 1) || !recipe_complete(t.status_r, 1)) {
             ok = refuse(r, BAD_ICONS, "a mark recipe names an icon the theme does not have");
             break;
         }
-        // motion (the carousel, THEME-FORMAT.md 2): speed 10..120 units/s, hold 0..5000 ms, fade 0..40 units, marquee_on
-        // true/false; a key left out (or the whole section) takes the engine default 40 / 1000 / 12 / true; an unknown
-        // key is refused.
+        // motion: speed 10..120 units/s, hold 0..5000 ms, fade 0..40 units; defaults 40 / 1000 / 12 / true.
         motion_defaults(&t);
         const json::node* mo = section(c, root, "motion", false, &ok);
         if (!ok) {
@@ -1691,7 +1671,6 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
     if (!ok) {
         return false;
     }
-    // The font's icon names and small-size tracking come with the tokens.
     for (uint32_t k = 0; k < font::ICON_NAMED; ++k) {
         const char* nm = font::icon_text(k);
         uint32_t nl = 0;
@@ -1729,7 +1708,6 @@ slot* make_builtin(uint32_t k, report* r)
     const uint64_t size = static_cast<uint64_t>(s->f.atlas_w) * s->f.atlas_h;
     s->block = static_cast<uint8_t*>(alloc(size));
     s->block_size = size;
-    // The built-in's icon names from its font.inc ids (the engine's names it has).
     const char* names[font::ICONS_MAX] = {};
     for (uint32_t n = 0; n < font::ICON_NAMED; ++n) {
         if (s->f.icon_id[n] != font::ICON_NONE && s->f.icon_id[n] < font::ICONS_MAX) {
@@ -1798,7 +1776,6 @@ slot* make_player(const wchar_t* dir, const char* id, report* r)
     uint32_t icon_count = 0;
     bool ok = false;
     do {
-        // theme.json
         if (!join(dir, "theme.json", path, 1024)) {
             refuse(r, READ_FAILED, "theme.json: path too long");
             break;
@@ -1849,7 +1826,7 @@ slot* make_player(const wchar_t* dir, const char* id, report* r)
                        list->type != json::T_ARR || list->count == 0 || list->count > font::ICONS_MAX) {
                 iok = refuse(r, BAD_ICONS, "icons.json: not an ilc-icons list");
             } else {
-                // Names copied into the tail of the icons text buffer's own memory is not possible; keep them in a block.
+                // Names are kept in their own block.
                 static_assert(font::ICONS_MAX * 41 < 16384, "name block");
                 char* block = static_cast<char*>(alloc(16384));
                 if (block == nullptr) {
@@ -1888,7 +1865,6 @@ slot* make_player(const wchar_t* dir, const char* id, report* r)
                     if (!iok) {
                         release(block);
                     } else {
-                        // The block lives until the slot is built (released below with the other buffers).
                         icons_len = 0;
                         release(icons_text);
                         icons_text = reinterpret_cast<uint8_t*>(block);
@@ -1905,7 +1881,6 @@ slot* make_player(const wchar_t* dir, const char* id, report* r)
             }
             icon_count = DEFAULT_ICON_COUNT;
         }
-        // theme.atlas
         if (!join(dir, "atlas/theme.atlas", path, 1024)) {
             refuse(r, READ_FAILED, "theme.atlas: path too long");
             break;

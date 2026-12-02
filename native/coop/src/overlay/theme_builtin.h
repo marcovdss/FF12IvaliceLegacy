@@ -1,12 +1,7 @@
-// Ivalice Legacy co-op overlay: the three themes compiled into the DLL ("Bold Modern" is the default, "Humanist" and
-// "Crisp" are the other built-ins).
-//
-// Each one is the artist's package as the converter wrote it (THEME-FORMAT.md 6): atlas/font.inc (glyph rows, kerning
-// rows, metrics and the run-length coded atlas, as constant tables) and theme.json (embedded as bytes and read at
-// attach by the same reader and the same rules as a player's theme: theme.h). tools/gen_overlay_themes.py copies them
-// into src/overlay/themes/<id>/ and pins every file in themes.lock.json; build.py refuses a drift.
-//
-// Data only: no state, any thread.
+// The three themes compiled into the DLL (legacy-bold is the default).
+// Each is the converter's package (THEME-FORMAT.md 6): atlas/font.inc as constant tables and theme.json embedded as
+// bytes, read at attach by the same reader and rules as a player theme. tools/gen_overlay_themes.py copies them into
+// src/overlay/themes/<id>/ and pins every file in themes.lock.json; build.py refuses a drift.
 #pragma once
 
 #include <stdint.h>

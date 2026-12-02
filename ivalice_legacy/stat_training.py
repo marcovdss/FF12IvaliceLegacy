@@ -1,8 +1,5 @@
-"""Job stat trainings as a config for The Insurgent's Stat Lores (x64/scripts/config/TheInsurgentsStatLoresConfig.lua).
-
-Stat Lores sums every config row whose augment a character holds, per stat type, so one augment may carry several
-rows. The native config has one row per lore; the trainings replace the rows of their 24 augments and keep the rest.
-"""
+"""Job stat trainings as a config for The Insurgent's Stat Lores (x64/scripts/config/TheInsurgentsStatLoresConfig.lua)."""
+# Stat Lores sums every config row whose augment a character holds, per stat type, so one augment may carry several rows.
 import struct
 
 CONFIG = 'x64/scripts/config/TheInsurgentsStatLoresConfig.lua'

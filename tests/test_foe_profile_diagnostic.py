@@ -1,4 +1,3 @@
-"""No-game contracts for the foe profile diagnostic; native integration is verified separately."""
 from pathlib import Path
 import re
 import unittest
@@ -99,9 +98,6 @@ class FoeProfileDiagnosticTests(unittest.TestCase):
         self.assertIn("loadfile('scripts/TheInsurgentsForge/functions/113.lua'", src)
         self.assertIn('local observed = observer:wrap(original)', src)
         self.assertIn('return observed', src)
-        # 0.1.23: the charge-pushback and attack-area test probes are gone; the pushback probe wrote foe charge
-        # timers in live play. 0.1.7: the per-hit charge-timer samples are gone too (log noise; research done).
-        # The adapter now writes nothing: no game memory, no Forge pending result, no field.
         self.assertNotIn('charge_pushback_probe', src)
         self.assertNotIn('attack_area_probe', src)
         self.assertNotIn('deps.charge', src)

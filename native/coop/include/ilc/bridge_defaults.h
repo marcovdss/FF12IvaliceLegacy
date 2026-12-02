@@ -1,13 +1,5 @@
-// Ivalice Legacy co-op module: the settings the module runs on until the Lua page sends its first record.
-//
-// They match the Mod Menu defaults: P1 on XInput 0, guests without a pad, keyboard and mouse on
-// P2, P2 Basch, P3 Balthier, P4 and P1 automatic, the canonical colour set, every battle sound on, the
-// follower binding tables (join keys F6, F7, F9; F8 is the co-op on/off key), every subsystem armed (no
-// developer disarm), the shared camera on, guests using the world, towns showing the players' characters, Wait
-// pausing only while every player is in a menu, guests allowed to pause, and the Battle HUD on with the Standard
-// element set: every element but the status timers (battle log: 5 compact lines, 20 expanded, 6 s before a line fades). constexpr, so the module holds them as
-// constant data (no start-up code) and the schema generator emits the same bytes into schema/bridge-abi-v1.json
-// for the Lua seed to compare against.
+// Settings used until Lua sends its first record; they match the Mod Menu defaults. constexpr, so the schema generator
+// emits the same bytes into schema/bridge-abi-v1.json for the Lua seed to check.
 #pragma once
 
 #include "ilc/bridge_abi.h"
@@ -41,7 +33,7 @@ constexpr void mouse(ilc_seat_settings& seat, uint32_t action, uint8_t button)
     put_binding(seat, action, ILC_BIND_MOUSE, button);
 }
 
-// Guest layout: keyboard (shared; only the kbm_seat's keys count) and the seat's own pad.
+// Keyboard (shared; only the kbm_seat's keys count) and the seat's own pad.
 constexpr void guest_bindings(ilc_seat_settings& seat, uint8_t toggle_vk, uint8_t quickening_pad)
 {
     key(seat, ILC_ACTION_TOGGLE_CONTROL, toggle_vk);
@@ -91,8 +83,7 @@ constexpr void guest_bindings(ilc_seat_settings& seat, uint8_t toggle_vk, uint8_
     pad(seat, ILC_ACTION_PARTY, ILC_PAD_Y);
     key(seat, ILC_ACTION_PAUSE, 0x1B);  // Esc
     pad(seat, ILC_ACTION_PAUSE, ILC_PAD_START);
-    // Identify (Battle HUD): controls no other guest action uses. A guest's pad and keys never reach the game, and the
-    // co-op menus, the firewall and the frontend gate read no IDENTIFY, so neither one does anything else.
+    // Identify uses controls no other guest action uses.
     key(seat, ILC_ACTION_IDENTIFY, 'T');
     pad(seat, ILC_ACTION_IDENTIFY, ILC_PAD_BACK);
 }
@@ -104,7 +95,7 @@ constexpr ilc_settings default_settings()
     s.header.abi_version = ILC_ABI_VERSION;
     s.header.record_type = ILC_REC_SETTINGS;
     s.header.size = sizeof(ilc_settings);
-    s.header.generation = 0;  // 0 = native defaults; every record Lua sends is >= 1
+    s.header.generation = 0;  // 0 = native defaults; Lua records are >= 1
     s.module_enabled_at_start = 1;
     s.kbm_seat = 2;
     s.colour_mode = ILC_COLOUR_MODE_CHARACTER;
@@ -114,11 +105,10 @@ constexpr ilc_settings default_settings()
     s.character_colour[ILC_CHAR_BALTHIER] = ILC_COLOUR_BRONZE;
     s.character_colour[ILC_CHAR_BASCH] = ILC_COLOUR_EMERALD;
     s.character_colour[ILC_CHAR_PENELO] = ILC_COLOUR_GOLD;
-    s.keep_running = 1;  // the game keeps running when alt-tabbed (windowed and borderless; fullscreen is stock)
-    s.subsystems_disarm = 0;  // every subsystem follows the module (developers bisect by setting bits)
-    s.hud_enabled = 1;  // Battle HUD on, the Standard elements, log filter All, no expand button
-    // The Standard preset of the Mod Menu's Battle HUD row (the page reads "Standard" when the bits equal it): every
-    // element but PARTY_TIMERS (numbers on the party rows are clutter on a TV; Full adds them).
+    s.keep_running = 1;  // windowed and borderless; fullscreen is stock
+    s.subsystems_disarm = 0;  // developers bisect by setting bits
+    s.hud_enabled = 1;  // Standard elements, log filter All, no expand button
+    // Standard preset: every element but PARTY_TIMERS.
     s.hud_elements = static_cast<uint32_t>(ILC_ENUM_OR(ILC_HUD_ELEMENTS)) & ~static_cast<uint32_t>(ILC_HUD_PARTY_TIMERS);
     s.log_filter = ILC_LOG_FILTER_ALL;
     s.log_filter_seat = 1;
@@ -131,9 +121,12 @@ constexpr ilc_settings default_settings()
     s.log_lines_compact = 5;
     s.log_lines_expanded = 20;
     s.log_fade_s = 6;
-    // Status icons: Ivalice Legacy's improved set, shipped in the package; a set that
-    // cannot be used draws the game's own icons, then the letter tokens.
     s.hud_status_icons = ILC_STATUS_ICONS_IMPROVED;
+    s.main_menu = ILC_MAIN_MENU_DIORAMA;
+    s.vanilla_hud = ILC_VANILLA_HUD_FORCED_OFF;
+    s.menu_backdrop = ILC_MENU_BACKDROP_BLACK;
+    s.menu_backdrop_focus = ILC_MENU_FOCUS_SHARP;
+    s.menu_aa = ILC_MENU_AA_GAME;
     s.kill_switch[0].kind = ILC_BIND_KEY;
     s.kill_switch[0].code = 0x77;  // F8
 
@@ -159,11 +152,9 @@ constexpr ilc_settings default_settings()
     pad(p1, ILC_ACTION_CANCEL, ILC_PAD_B);
     pad(p1, ILC_ACTION_PARTY, ILC_PAD_Y);
     pad(p1, ILC_ACTION_PAUSE, ILC_PAD_START);
-    // P1 has no Identify by default: every button of P1's pad also reaches the game. P1 may bind one (P1_ACTION_MASK).
+    // P1 has no Identify by default, so every button of P1's pad reaches the game.
 
-    // FF12's Quickening slot buttons: P2 Square (X), P3 Cross (A). The link a guest's QUICKENING press pulses follows
-    // its character's native party slot (frontend.cpp), so P4's button only matters once its character sits in
-    // slot 1 or 2: Square, as P2. Join keys F6, F7 and F9 (F8 is the co-op on/off key, F1-F3 the game's own).
+    // P4 uses Square; it counts only in native slot 1 or 2. F8 toggles co-op; F1-F3 belong to the game.
     guest_bindings(s.seats[1], 0x75, ILC_PAD_X);  // F6
     guest_bindings(s.seats[2], 0x76, ILC_PAD_A);  // F7
     guest_bindings(s.seats[3], 0x78, ILC_PAD_X);  // F9
@@ -171,4 +162,4 @@ constexpr ilc_settings default_settings()
     return s;
 }
 
-}  // namespace ilc
+}

@@ -1,5 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the party list row additions (ILCT_Rows*): anchors, rules, the pass,
-// the co-op thread's record and the HP colour call rows.
+// Host tests only: party list row additions.
 #include <windows.h>
 
 #include <string.h>
@@ -16,7 +15,7 @@ namespace {
 
 hud::canvas g_rows_canvas;
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -83,6 +82,11 @@ uint32_t ILCT_RowsPick(const hud::hud_unit* u, uint32_t tick_scale, pr::status_p
     return pr::pick_statuses(*u, tick_scale, out, cap);
 }
 
+uint32_t ILCT_RowsCycle(pr::status_pick* picks, uint32_t n, uint32_t slots, uint64_t now_ms)
+{
+    return pr::cycle_overflow(picks, n, slots, now_ms);
+}
+
 void ILCT_RowsReset(void) { pr::test_reset(); }
 
 void ILCT_RowsPublish(const pr::rows_record* r) { pr::test_publish(*r); }
@@ -113,7 +117,7 @@ void ILCT_RowsStatus(pr::status_view* out)
 
 int32_t ILCT_RowsAttach(uint64_t base) { return pr::attach(static_cast<uintptr_t>(base)) ? 1 : 0; }
 
-// The pass on its own: a fresh canvas, the pass, the frame copied out. Returns the command count.
+// Returns the command count.
 uint32_t ILCT_RowsDraw(const hud::hud_snapshot* s, uint64_t now_ms, hud::frame* out)
 {
     g_rows_canvas.begin(s->head.epoch, now_ms);

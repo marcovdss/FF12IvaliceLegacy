@@ -1,29 +1,3 @@
-"""Host tests for the expanded Target Info (native/coop/src/hud/target_info*). No game run, nothing deployed; the exe
-is only read (IVALICE_LEGACY_GAME, a copy) to check the pinned bytes the rows and facts name.
-
-* static: the TI-01 row (the native window's only open call), its signature and OPTIONAL flag; the facts restated
-  (Anti-Libra test, Hunter's Insight hook, the section globals the battle-pack loader registers); every address
-  constant tagged; the game-thread code never blocks, allocates or calls the C runtime; the driver runs the pass, the
-  boot composes the view after the snapshot and withdraws it at exit; the Lua scaler's window is never touched;
-* Libra gating (the native rule restated): party targets reveal, Libra reveals a foe, stock Anti-Libra hides it whatever Libra
-  says, a patched-out Anti-Libra test reads as absent, Libra unknown reads as absent (all 32 inputs);
-* the last targeter: the seat that moved onto a target most recently, whose target is in the snapshot; ties to
-  the lower seat;
-* drops (Hunter's Insight behaviour): named once obtained, "???" otherwise, steals already taken dimmed, empty
-  slots left out, gil, a known item without a readable name stays "???", at most 8 lines; no knowledge source = no
-  drops list; names from the game's relocated name text (synthetic, and the real battle pack when given);
-* statuses with seconds, immune ones only when revealed; the damage ghost; the KO and drop-out fades;
-* the drawing: the header on the corner line, the gated rows present or absent, element and status cells, the badge,
-  the seat edge, drops; the header line on the log's line at 1920x1080, 1366x768 and 1280x720;
-* the native TARGET INFO: TI-01 turns the open request into the close request only while ours is live (element on,
-  co-op on, pass and menu layer presented within 250 ms); with the toggle off it is stock;
-* the native window given back (target_info_native.*): the TI-V rows (verify-only, INFO), each pattern once in the
-  pinned exe; against a synthetic game: ours stopped for 500 ms while the field target mode holds focus on a target
-  that resolves writes the owner's id and pending-create bit, each precondition's falsifier writes nothing, the
-  pending create is withdrawn when ours comes back, focus is lost or the aim moves, and given up after 10 ticks;
-  ours live for 250 ms closes a native window under it (bit 2) and clears a pending create; a TI-V row off keeps
-  everything off; the aim the snapshot reads.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -75,6 +49,9 @@ ATLAS_BATTLE_4_C, ATLAS_PARTYTOP_4_C = 0, 1
 EPOCH, NOW = tdrv.EPOCH, tdrv.NOW
 SNAP_WORLD, SNAP_PARTY, SNAP_LIBRA_KNOWN, SNAP_LIBRA, SNAP_TICKS = 0x1, 0x2, 0x4, 0x8, 0x10
 UNIT_PRESENT, UNIT_ACTOR, UNIT_ANTI_LIBRA, UNIT_PARTY = 0x1, 0x2, 0x8, 0x10
+PAIR_MS, LOST_MS, MATCH_MS, ACTION_ATTACK = 250, 750 + 300, 2000, 0x96
+WANT_NONE, WANT_TOGGLE, WANT_HOVER, WANT_ATTACK = 0, 1, 2, 3
+ACT_MENU_LEFT, PAD_DPAD_LEFT, PAD_LB = 1 << 10, 1 << 12, 1 << 4
 
 
 def S(name, fields):
@@ -93,12 +70,25 @@ Counters = S('Counters', [(n, u64) for n in ('built', 'empty', 'withdrawn', 'dra
 Status = S('Status', [('attached', u8), ('enabled', u8), ('hi', u8), ('text_ready', u8), ('anti_libra_stock', u8),
                       ('reserved', u8 * 3)])
 Unit, Snapshot = tdrv.Unit, tdrv.Snapshot
+WantIn = S('WantIn', [('press', u8), ('native', u8), ('confirmed_action', u16), ('native_aim', u32),
+                      ('current', u32), ('hovered', u32), ('confirmed_target', u32), ('pending_attack', u8),
+                      ('reserved', u8 * 3), ('confirmed_ms', u64)])
+WantState = S('WantState', [('toggle', u32), ('attack', u32), ('hovered', u32), ('native_was', u8), ('matched', u8),
+                            ('reserved', u8 * 2)] + [(n, u64) for n in ('toggle_ms', 'hover_ms', 'attack_ms',
+                                                                        'confirmed_ms', 'press_ms', 'edge_ms',
+                                                                        'toggle_bad_ms', 'attack_bad_ms')])
+Want = S('Want', [('handle', u32), ('source', u8), ('native', u8), ('reserved', u8 * 2), ('cut', u32),
+                  ('reserved2', u32), ('since_ms', u64)])
 
 SIGNATURES = {
     'ILCT_TiSizes': ([P(u32), u32], u32), 'ILCT_TiReset': ([], None), 'ILCT_TiSetImageBase': ([u64], None),
     'ILCT_TiSetEnabled': ([i32], None), 'ILCT_TiSetAttached': ([i32], None), 'ILCT_TiSetLast': ([u64, u64], None),
     'ILCT_TiNow': ([], u64), 'ILCT_TiSelect': ([P(Snapshot), P(i32)], i32),
-    'ILCT_TiEngaged': ([P(Snapshot), u32], i32), 'ILCT_TiForceEngaged': ([i32], None),
+    'ILCT_TiWantSizes': ([P(u32), u32], u32),
+    'ILCT_TiWantStep': ([P(WantState), P(WantIn), P(Snapshot), u64, P(Want)], None),
+    'ILCT_TiLeftPress': ([u32, u32, u32, i32, i32], i32), 'ILCT_TiSelectWants': ([P(Snapshot), P(Want), P(i32)], i32),
+    'ILCT_TiBuildWants': ([P(Snapshot), u64, P(Want), P(View)], i32), 'ILCT_TiForceSeats': ([i32], None),
+    'ILCT_TiStockFrontend': ([], i32),
     'ILCT_TiGate': ([u32, u32, u32, u32, u32], u32), 'ILCT_TiGhost': ([P(Ghost), u32, u32, u64], u32),
     'ILCT_TiBuildDrops': ([ctypes.c_char_p, ctypes.c_char_p, u16, i32, P(DropLine), u32], u32),
     'ILCT_TiDecode': ([ctypes.c_char_p, u32, ctypes.c_char_p, u32], u32),
@@ -141,7 +131,6 @@ INV.update({2: ' ', 115: 'e', 129: 'u'})
 
 
 def decode_game(raw: bytes) -> str:
-    """The reference decoder: control tokens skipped, unknown glyphs '?', spaces collapsed, trimmed."""
     out, i = [], 0
     while i < len(raw) and raw[i] != 0:
         b = raw[i]
@@ -160,7 +149,6 @@ def decode_game(raw: bytes) -> str:
 
 
 def frame_texts(frame) -> list[tuple[int, int, str, int]]:
-    """(x, y, text, colour) of every text command, decoded."""
     pool = ctypes.string_at(ctypes.addressof(frame) + th.Frame.text.offset, th.TEXT_POOL)
     out = []
     for k in range(frame.count):
@@ -214,8 +202,6 @@ def loot_record(drops=(0xFFFF,) * 5, steals=(0xFFFF,) * 3, poaches=(0xFFFF,) * 2
 
 # ---- the game's text and item tables in memory (relocated as the battle-pack loader does) ---------------------------
 def text_section(groups: list[list[bytes]]) -> bytes:
-    """File form of section 61: u32 groups, u32 header size, u32 group ends; each group: u32 count, u32 offsets
-    [count + 1], strings with a 2-byte prefix."""
     blobs = []
     for strings in groups:
         n = len(strings)
@@ -237,7 +223,6 @@ def text_section(groups: list[list[bytes]]) -> bytes:
 
 
 def relocate_text(sec: bytes, address: int) -> bytes:
-    """What 0x3846F0(global, section, depth 1) leaves in memory, the section placed at `address`."""
     b = bytearray(sec)
     count = struct.unpack_from('<H', b, 0)[0]
     for k in range(count + 1):
@@ -265,7 +250,6 @@ def relocate_st2e(sec: bytes, address: int) -> bytes:
 
 
 class TextWorld:
-    """Section 61 and the item tables below 4 GiB, their globals in a synthetic image."""
 
     def __init__(self, img: Image, text: bytes, tables: dict[int, bytes]):
         self.blocks = []
@@ -362,7 +346,6 @@ class StaticTest(unittest.TestCase):
 
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the pinned exe, read only)')
 class PinnedBytesTest(unittest.TestCase):
-    """The facts, checked against the pinned exe (static: capstone over .text)."""
 
     @classmethod
     def setUpClass(cls):
@@ -448,42 +431,185 @@ class RulesTest(unittest.TestCase):
     def setUp(self):
         self.d.ILCT_TiReset()
 
-    def test_engaged(self):
-        """Target Info only while the party is engaged with an enemy."""
-        d = self.d
-        foe = unit(handle=FOE_CLASS | 5)
-        foe.unit_type = 1
-        npc = unit(handle=FOE_CLASS | 6)
-        npc.unit_type = 3
-        vaan = unit(handle=0x00100001, flags=UNIT_PRESENT | UNIT_ACTOR | UNIT_PARTY)
-        vaan.member = 0
+    def step(self, st, snap, t, **fields) -> Want:
+        i = WantIn()
+        for k, v in fields.items():
+            setattr(i, k, v)
+        w = Want()
+        self.d.ILCT_TiWantStep(ctypes.byref(st), ctypes.byref(i), ctypes.byref(snap), NOW + t, ctypes.byref(w))
+        return w
 
-        def engaged(seats=((0, 0),) * 4, members=(vaan,), targets=(foe, npc), stance=0, aim=0):
-            s = snap_with(list(targets), list(seats), members=list(members))
-            s.seats[0].native_aim = aim
-            return d.ILCT_TiEngaged(ctypes.byref(s), stance)
+    def foes(self):
+        a, b = unit(handle=FOE_CLASS | 5), unit(handle=FOE_CLASS | 6)
+        a.unit_type = b.unit_type = 1
+        return a, b
 
-        self.assertEqual(engaged(), 0, 'nobody aims, nobody in stance, nobody targets: the sticky target is gone')
-        self.assertEqual(engaged(seats=((foe.handle, NOW),) + ((0, 0),) * 3), 1, 'P1 on a target page, on a foe')
-        self.assertEqual(engaged(seats=((0, 0), (foe.handle, NOW), (0, 0), (0, 0))), 1, 'a guest seat aims')
-        self.assertEqual(engaged(seats=((npc.handle, NOW),) + ((0, 0),) * 3), 0, 'aiming at a neutral is no fight')
-        s = snap_with([foe], [(foe.handle, NOW)] + [(0, 0)] * 3, members=[vaan])
-        s.seats[0].on_page = 0
-        self.assertEqual(d.ILCT_TiEngaged(ctypes.byref(s), 0), 0, 'the remembered last target alone does not count')
-        s.seats[0].native_aim = 1
-        self.assertEqual(d.ILCT_TiEngaged(ctypes.byref(s), 0), 1, "P1's native target mode aim counts")
-        self.assertEqual(engaged(stance=0b1), 1, 'a party member in fighting stance (actor +0x02 bit 7)')
-        fighter = unit(handle=0x00100001, flags=UNIT_PRESENT | UNIT_ACTOR | UNIT_PARTY)
-        fighter.target = foe.handle
-        self.assertEqual(engaged(members=(fighter,)), 1, 'a party member targets a foe')
-        fighter.target = npc.handle
-        self.assertEqual(engaged(members=(fighter,)), 0)
-        hunter = unit(handle=FOE_CLASS | 7)
-        hunter.unit_type, hunter.target = 7, vaan.handle
-        self.assertEqual(engaged(targets=(hunter,)), 1, 'a foe targets the party')
-        gone = unit(handle=FOE_CLASS | 5, flags=UNIT_ACTOR)
-        gone.unit_type = 1
-        self.assertEqual(engaged(seats=((gone.handle, NOW),) + ((0, 0),) * 3, targets=(gone,)), 0, 'not present')
+    def test_want_mirrors(self):
+        out = (u32 * 4)()
+        n = self.d.ILCT_TiWantSizes(out, 4)
+        self.assertEqual(list(out[:n]), [ctypes.sizeof(WantIn), ctypes.sizeof(WantState), ctypes.sizeof(Want)])
+
+    def test_left_toggles_the_seats_current_target(self):
+        a, b = self.foes()
+        snap = snap_with([a, b], [])
+        st = WantState()
+        self.assertEqual(self.step(st, snap, 0, current=a.handle).handle, 0, 'nothing asked: no card')
+        self.assertEqual(self.step(st, snap, 10, press=1).handle, 0, 'Left with no current target does nothing')
+        w = self.step(st, snap, 20, press=1, current=a.handle)
+        self.assertEqual((w.handle, w.source, w.since_ms, w.cut), (a.handle, WANT_TOGGLE, NOW + 20, 0))
+        self.assertEqual(self.step(st, snap, 30, current=b.handle).handle, a.handle, 'the focus stays on its target')
+        w = self.step(st, snap, 40, press=1, current=b.handle)
+        self.assertEqual((w.handle, w.cut), (0, a.handle), 'Left again: off at once')
+        b.hp = 0
+        snap = snap_with([a, b], [])
+        self.assertEqual(self.step(st, snap, 50, press=1, current=b.handle).handle, 0, 'never on for a KO target')
+
+    def test_toggle_ends_when_its_target_is_ko_or_gone(self):
+        a, b = self.foes()
+        st = WantState()
+        self.step(st, snap_with([a, b], []), 0, press=1, current=a.handle)
+        a.hp = 0
+        ko = snap_with([a, b], [])
+        self.assertEqual(self.step(st, ko, 10).handle, a.handle, 'KO: kept while the view fades')
+        w = self.step(st, ko, 10 + KO_FADE_MS)
+        self.assertEqual((w.handle, w.cut), (0, 0), 'then off; the fade was the view')
+        st = WantState()
+        self.step(st, snap_with([a, b], []), 0, press=1, current=b.handle)
+        gone = snap_with([a], [])
+        self.assertEqual(self.step(st, gone, 10).handle, b.handle, 'left the snapshot: held')
+        self.assertEqual(self.step(st, snap_with([a, b], []), 500).handle, b.handle, 'back: the clock restarts')
+        self.assertEqual(self.step(st, gone, 600).handle, b.handle)
+        self.assertEqual(self.step(st, gone, 600 + LOST_MS - 1).handle, b.handle)
+        self.assertEqual(self.step(st, gone, 600 + LOST_MS).handle, 0, 'gone for LOST_MS: off')
+        absent = unit(handle=b.handle, flags=UNIT_ACTOR)
+        st = WantState()
+        self.step(st, snap_with([a, b], []), 0, press=1, current=b.handle)
+        self.step(st, snap_with([a, absent], []), 10)
+        self.assertEqual(self.step(st, snap_with([a, absent], []), 10 + LOST_MS).handle, 0, 'unread counts as gone')
+
+    def test_p1_field_target_mode_is_the_same_toggle(self):
+        a, b = self.foes()
+        snap = snap_with([a, b], [])
+        st = WantState()
+        w = self.step(st, snap, 0, native=1, native_aim=a.handle)
+        self.assertEqual((w.handle, w.native), (a.handle, 1), "the game's own Left (pad or keyboard) turns it on")
+        self.assertEqual(self.step(st, snap, 10, native=1, native_aim=b.handle).handle, b.handle, 'its cursor moves it')
+        w = self.step(st, snap, 20)
+        self.assertEqual((w.handle, w.cut), (0, b.handle), 'the target mode closed (Left again, B): off')
+        # Our press first, then the edge of the same press.
+        self.assertEqual(self.step(st, snap, 1000, press=1, current=a.handle).handle, a.handle)
+        w = self.step(st, snap, 1000 + PAIR_MS, native=1, native_aim=b.handle)
+        self.assertEqual((w.handle, w.native), (b.handle, 1), 'one press: still on, on the cursor')
+        self.assertEqual(self.step(st, snap, 2000, press=1, native=1, native_aim=b.handle).handle, 0)
+        self.assertEqual(self.step(st, snap, 2050).handle, 0, 'the closing edge of that press changes nothing')
+        # The edge first, then our press.
+        self.assertEqual(self.step(st, snap, 3000, native=1, native_aim=a.handle).handle, a.handle)
+        self.assertEqual(self.step(st, snap, 3050, press=1, native=1, native_aim=a.handle).handle, a.handle)
+        # A press the game did not see (its directions withheld) while the target mode stays up.
+        self.assertEqual(self.step(st, snap, 4000, press=1, native=1, native_aim=a.handle).handle, 0)
+        self.assertEqual(self.step(st, snap, 4010, native=1, native_aim=b.handle).handle, 0,
+                         'the cursor does not bring it back')
+        self.assertEqual(self.step(st, snap, 4500, press=1, native=1, native_aim=b.handle).handle, b.handle,
+                         'Left on again: the target mode aim')
+        st = WantState()
+        self.assertEqual(self.step(st, snap, 0, press=1).handle, 0, 'no target: the press does nothing ...')
+        self.assertEqual(self.step(st, snap, 50, native=1, native_aim=a.handle).handle, a.handle,
+                         '... so the target mode the game opened for it still turns the card on')
+
+    def test_attack_hover_then_the_accepted_attack(self):
+        a, b = self.foes()
+        snap = snap_with([a, b], [])
+        st = WantState()
+        w = self.step(st, snap, 0, hovered=a.handle)
+        self.assertEqual((w.handle, w.source), (a.handle, WANT_HOVER))
+        self.assertEqual(self.step(st, snap, 10, pending_attack=1).handle, a.handle, 'the Attack is in flight')
+        acc = dict(confirmed_action=ACTION_ATTACK, confirmed_target=a.handle, confirmed_ms=NOW + 15)
+        w = self.step(st, snap, 20, **acc)
+        self.assertEqual((w.handle, w.source, w.cut), (a.handle, WANT_ATTACK, 0), 'accepted: the same foe, no cut')
+        self.assertEqual(self.step(st, snap, 30, current=a.handle, **acc).handle, a.handle, 'the actor attacks it')
+        w = self.step(st, snap, 40, current=b.handle, **acc)
+        self.assertEqual((w.handle, w.cut), (0, a.handle), 'the actor turned away: off at once')
+        # Accepted, but the actor never targets it.
+        st = WantState()
+        acc = dict(confirmed_action=ACTION_ATTACK, confirmed_target=b.handle, confirmed_ms=NOW)
+        self.assertEqual(self.step(st, snap, 0, **acc).handle, b.handle)
+        self.assertEqual(self.step(st, snap, MATCH_MS, **acc).handle, b.handle)
+        self.assertEqual(self.step(st, snap, MATCH_MS + 1, **acc).handle, 0, 'never matched within MATCH_MS')
+        # The next accepted action is not Attack.
+        st = WantState()
+        self.step(st, snap, 0, current=a.handle, confirmed_action=ACTION_ATTACK, confirmed_target=a.handle,
+                  confirmed_ms=NOW)
+        w = self.step(st, snap, 500, current=a.handle, confirmed_action=0x50, confirmed_target=a.handle,
+                      confirmed_ms=NOW + 500)
+        self.assertEqual((w.handle, w.cut), (0, a.handle), 'a non-Attack command ends it')
+        # Back out of the page.
+        st = WantState()
+        self.step(st, snap, 0, hovered=a.handle)
+        w = self.step(st, snap, 10)
+        self.assertEqual((w.handle, w.cut), (0, a.handle), 'cancelled: off at once')
+        st = WantState()
+        self.step(st, snap, 0, hovered=a.handle)
+        self.assertEqual(self.step(st, snap, 10, pending_attack=1).handle, a.handle)
+        self.assertEqual(self.step(st, snap, 20).handle, 0, 'refused (no accept): off')
+        # The foe dies under the attack.
+        st = WantState()
+        self.step(st, snap, 0, current=a.handle, confirmed_action=ACTION_ATTACK, confirmed_target=a.handle,
+                  confirmed_ms=NOW)
+        a.hp = 0
+        ko = snap_with([a, b], [])
+        acc = dict(current=a.handle, confirmed_action=ACTION_ATTACK, confirmed_target=a.handle, confirmed_ms=NOW)
+        self.assertEqual(self.step(st, ko, 10, **acc).handle, a.handle, 'KO: kept while the view fades')
+        self.assertEqual(self.step(st, ko, 10 + KO_FADE_MS, **acc).handle, 0)
+        # An old accept is no attack now.
+        st = WantState()
+        self.assertEqual(self.step(st, snap, 5000, current=b.handle, confirmed_action=ACTION_ATTACK,
+                                   confirmed_target=b.handle, confirmed_ms=NOW).handle, 0)
+        self.assertEqual(self.step(st, snap, 5010, hovered=a.handle).handle, a.handle)
+
+    def test_a_seats_hover_wins_then_the_newer_want(self):
+        a, b = self.foes()
+        c = unit(handle=FOE_CLASS | 7)
+        snap = snap_with([a, b, c], [])
+        st = WantState()
+        self.step(st, snap, 0, press=1, current=a.handle)
+        self.assertEqual(self.step(st, snap, 10, hovered=b.handle).handle, b.handle)
+        w = self.step(st, snap, 20)
+        self.assertEqual((w.handle, w.source, w.cut), (a.handle, WANT_TOGGLE, b.handle), 'back to the focus')
+        acc = dict(confirmed_action=ACTION_ATTACK, confirmed_target=c.handle, confirmed_ms=NOW + 30)
+        w = self.step(st, snap, 30, **acc)
+        self.assertEqual((w.handle, w.source), (c.handle, WANT_ATTACK), 'the newer want')
+        w = self.step(st, snap, 40, press=1, **acc)
+        self.assertEqual((w.handle, w.cut), (c.handle, a.handle), 'Left turns the focus off, the attack stays')
+
+    def test_left_press_per_seat(self):
+        lp = self.d.ILCT_TiLeftPress
+        self.assertEqual(lp(1, ACT_MENU_LEFT, 0, 1, 0), 1, "a guest's MENU_LEFT, menu closed")
+        self.assertEqual(lp(1, ACT_MENU_LEFT, 0, 0, 0), 0, 'its menu pages or switches groups with Left')
+        self.assertEqual(lp(3, ACT_MENU_LEFT, 0, 1, 1), 1, "the stock frontend is P1's")
+        self.assertEqual(lp(2, 0, PAD_DPAD_LEFT, 1, 0), 0, 'guests go through their bindings')
+        self.assertEqual(lp(0, 0, PAD_DPAD_LEFT, 1, 0), 1, "P1's pad D-pad Left")
+        self.assertEqual(lp(0, ACT_MENU_LEFT, PAD_LB, 1, 0), 0, "P1's LB is MENU_LEFT too, but not Left")
+        self.assertEqual(lp(0, 0, PAD_DPAD_LEFT, 0, 0), 0, "P1's co-op menu open")
+        self.assertEqual(lp(0, 0, PAD_DPAD_LEFT, 1, 1), 0, 'a stock frontend (the battle menu) open')
+        self.assertEqual(lp(4, ACT_MENU_LEFT, 0, 1, 0), 0)
+
+    def test_select_among_wants(self):
+        a, b = self.foes()
+        ally = unit(handle=0x00100001, flags=UNIT_PRESENT | UNIT_ACTOR | UNIT_PARTY)
+        snap = snap_with([a, b, ally], [(a.handle, NOW)] * 4)
+
+        def pick(*rows):
+            wants = (Want * 4)()
+            for k, (handle, since, native) in enumerate(rows):
+                wants[k].handle, wants[k].since_ms, wants[k].native = handle, since, native
+            idx = i32(-9)
+            return self.d.ILCT_TiSelectWants(ctypes.byref(snap), wants, ctypes.byref(idx)), idx.value
+
+        self.assertEqual(pick(), (-1, -1), 'seats on target pages, but no wants: nothing')
+        self.assertEqual(pick((0, 0, 0), (a.handle, 10, 0), (b.handle, 20, 0)), (2, 1), 'the newer want')
+        self.assertEqual(pick((a.handle, 5, 1), (b.handle, 20, 0)), (0, 0), "P1's target mode aim wins")
+        self.assertEqual(pick((0, 0, 0), (a.handle, 10, 0), (ally.handle, 20, 0)), (1, 0), 'foes first')
+        self.assertEqual(pick((ally.handle, 20, 0),), (0, 2), 'an ally when no foe is wanted')
 
     def test_struct_mirrors(self):
         out = (u32 * 16)()
@@ -495,7 +621,6 @@ class RulesTest(unittest.TestCase):
         self.assertLessEqual(ctypes.sizeof(View), 512)
 
     def test_libra_gating_table(self):
-        """The native rule restated: every input combination."""
         for party in (0, 1):
             for known in (0, 1):
                 for libra in (0, 1):
@@ -896,7 +1021,6 @@ class PassTest(unittest.TestCase):
         self.assertEqual((c.r8, c.r9), (0x55, 0x00300005), 'no firewall record / FIREWALL_MENUS not live: not owned')
 
     def test_the_pass_keeps_ours_live(self):
-        """Drawing stamps 'last drawn', so TI-01 hides the native window only while the pass runs."""
         now = self.d.ILCT_TiNow()
         self.d.ILCT_TiSetAttached(1)
         self.d.ILCT_TiSetLast(0, now)
@@ -955,7 +1079,6 @@ class SampleTest(unittest.TestCase):
         return a
 
     def hunters_insight(self, knowledge: dict[int, bytes], always=0, settings=True):
-        """HI's hook jump, a code block shaped like HI's, its save block and settings."""
         save = self.img.alloc(4 + 0x200 * 4)
         self.img.p32(save, 0x200)
         for bestiary, known in knowledge.items():
@@ -977,7 +1100,6 @@ class SampleTest(unittest.TestCase):
         return save
 
     def names(self, items: dict[int, str]):
-        """Item tables and section 61 with these names (group 1)."""
         strings = [encode(n) for n in items.values()]
         sec = text_section([[encode('unused')], strings])
         tables = {}
@@ -1023,21 +1145,36 @@ class SampleTest(unittest.TestCase):
         self.d.ILCT_TiStatus(ctypes.byref(st))
         self.assertEqual((st.hi, st.text_ready), (HI_FOUND, 1))
 
-    def test_target_info_only_while_engaged_and_2_s_after(self):
-        """Nothing without an engagement; shown while engaged; kept ENGAGE_HOLD_MS (2 s) after the last
-        engaged beat, then gone (0.1.59 kept the sticky last seat target up for good)."""
+    def test_target_info_only_for_a_seat_that_wants_it(self):
         a = self.foe(loot=loot_record())
         snap = self.snap_for(a)
+        handle = snap.targets[0].handle
+        wants = (Want * 4)()
+
+        def build(at):
+            v = View()
+            self.assertEqual(self.d.ILCT_TiBuildWants(ctypes.byref(snap), NOW + at, wants, ctypes.byref(v)), 1)
+            return v
+
+        self.assertFalse(build(0).flags & VIEW_SHOWN, 'a seat aims, but nobody asked for the card')
+        wants[1].handle, wants[1].since_ms = handle, NOW
+        v = build(10)
+        self.assertEqual((v.flags & VIEW_SHOWN, v.seat, v.handle), (VIEW_SHOWN, 2, handle))
+        wants[1].handle, wants[1].cut = 0, handle
+        self.assertFalse(build(20).flags & VIEW_SHOWN, 'Left again, a cancel, another command: gone at once')
+        wants[1].cut = 0
+        self.assertFalse(build(30).flags & VIEW_SHOWN, 'and not held the beat after')
+        wants[1].handle = handle
+        self.assertTrue(build(30).flags & VIEW_SHOWN)
+        wants[1].handle = 0
+        v = build(40)
+        self.assertEqual(v.flags & (VIEW_SHOWN | VIEW_GONE), VIEW_SHOWN | VIEW_GONE, 'ended without a cut: held')
+        self.assertFalse(build(40 + GONE_HOLD_MS + KO_FADE_MS).flags & VIEW_SHOWN, 'then released')
+        self.d.ILCT_TiForceSeats(-1)
         try:
-            self.d.ILCT_TiForceEngaged(0)
-            self.assertFalse(self.build(snap).flags & VIEW_SHOWN, 'a seat target, but no engagement')
-            self.d.ILCT_TiForceEngaged(1)
-            self.assertTrue(self.build(snap, NOW + 20).flags & VIEW_SHOWN)
-            self.d.ILCT_TiForceEngaged(0)
-            self.assertTrue(self.build(snap, NOW + 2020).flags & VIEW_SHOWN, 'held 2 s after the last engaged beat')
-            self.assertFalse(self.build(snap, NOW + 2021).flags & VIEW_SHOWN, 'then gone, with no sticky target')
+            self.assertFalse(self.build(snap, NOW + 5000).flags & VIEW_SHOWN, "the rule's wants: none yet")
         finally:
-            self.d.ILCT_TiForceEngaged(1)
+            self.d.ILCT_TiForceSeats(1)
 
     def test_drops_update_as_items_are_found(self):
         loot = loot_record(drops=(0x2001,) + (0xFFFF,) * 4)
@@ -1084,8 +1221,6 @@ class SampleTest(unittest.TestCase):
         self.assertFalse(v.flags & VIEW_DROPS)
 
     def test_stale_party_aim_does_not_pull_the_card_off_the_foe(self):
-        """0.1.63 (the Target Info kept resetting to party members mid-fight): while any seat aims at a
-        foe the foe wins over an ally aim; a stale not-on-page ally aim alone does not flip a built view."""
         a = self.foe(loot=loot_record())
         foe_u = unit(handle=FOE_CLASS | a.index, flags=UNIT_PRESENT)
         ally = unit(handle=FOE_CLASS | 0x50, flags=UNIT_PRESENT | UNIT_PARTY)
@@ -1168,9 +1303,6 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(self.d.ILCT_TiItemName(0x2001, out, 32), 0)
 
     def test_names_do_not_depend_on_where_the_neighbours_live(self):
-        """0.1.64: the file loader may place a replaced group (Legacy replaces 1, 3, 6, 10, 12) in a block of its own,
-        so the next group's and the next string's addresses say nothing about this one. Before, both were required to
-        lie above the name: the consumable (group 0) and loot (group 11) names next to replaced groups read as '?'."""
         self.names({0x0007: 'Phoenix Down', 0x2023: 'Wolf Pelt'})
         at = self.text.blocks[0]                       # section 61 as relocated (group 1 holds the names)
         groups = struct.unpack_from('<H', ctypes.string_at(at, 2))[0]
@@ -1198,7 +1330,6 @@ class SampleTest(unittest.TestCase):
 @unittest.skipUnless(NATIVE, 'requires the pinned MSYS2 g++ (ILC_REQUIRE_NATIVE=1 makes this a failure)')
 @unittest.skipUnless(BATTLE_PACK.is_file(), 'set ILC_BATTLE_PACK to an extracted battle_pack.bin')
 class BattlePackNamesTest(unittest.TestCase):
-    """Item names through the relocated sections of a real battle pack, against an independent parse of the file."""
 
     @classmethod
     def setUpClass(cls):
@@ -1259,8 +1390,6 @@ class BattlePackNamesTest(unittest.TestCase):
 # ---- the native window given back (target_info_native.*) --------------------------------------------------------
 GB_SRC = HUD_SRC / 'target_info_native.cpp'
 GB_HDR = HUD_SRC / 'target_info_native.h'
-# Facts (restated): the UI manager, the HUD window and its handler, the TARGET INFO owner, the window handler, the
-# target mode window, the drawn / pause / frontend globals, the registry.
 UI_MANAGER_PTR, HUD_HANDLER, WINDOW_HANDLER, TMODE_PTR = 0x209BE80, 0x2BE490, 0x2C0870, 0x2B47730
 UI_HUD, UI_WINDOW, UI_ID, UI_STATE = 0x8FA0, 0x9FD0, 0x9FD8, 0x9FDE
 WIN_TI_FLAGS, WIN_ID, WIN_FLAGS, TMODE_TARGET = 0x280, 0x288, 0x40, 0xC4
@@ -1322,7 +1451,6 @@ class GiveBackStaticTest(unittest.TestCase):
                           'gtq::push'):
             self.assertNotIn(forbidden, text, forbidden)
         self.assertNotIn('using fn', text)
-        # Exactly three kinds of store: the owner's id and state, and the window's TI flags (bit 2).
         stores = re.findall(r'store<(\w+)>\(([^,]+),', text)
         targets = sorted({(w, a.strip()) for w, a in stores})
         self.assertEqual(targets, [('uint16_t', 'ui + gf::UI_OWNER + gf::OWNER_STATE'),
@@ -1375,7 +1503,6 @@ class GiveBackPinnedTest(unittest.TestCase):
 @unittest.skipUnless(CAN_BUILD, 'requires the MinGW-w64 toolchain')
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the patch layer is installed on the twin)')
 class GiveBackGateTest(unittest.TestCase):
-    """The gate's real expression (co-op ON and RENDER live), not the forced one."""
 
     @classmethod
     def setUpClass(cls):
@@ -1420,9 +1547,6 @@ class GiveBackGateTest(unittest.TestCase):
 
 
 class GiveBackTest(unittest.TestCase):
-    """The give-back against a synthetic game: the UI manager with its HUD window and TARGET INFO owner, the target mode
-    window, the registry with a foe. The HUD window's update (which consumes the pending create) is played by
-    hud_update()."""
 
     EPOCH = 7
     T0 = 1_000_000
@@ -1491,8 +1615,6 @@ class GiveBackTest(unittest.TestCase):
         return self.r32(self.ui + UI_ID), self.r16(self.ui + UI_STATE), self.r64(self.ui + UI_WINDOW)
 
     def hud_update(self):
-        """0x2BE290: a pending create builds a window for the owner's id; a window flagged invalid (and not closing)
-        is closed."""
         ui = self.ui
         state = self.r16(ui + UI_STATE)
         if state & 1:
@@ -1526,7 +1648,6 @@ class GiveBackTest(unittest.TestCase):
         return s
 
     def stop_ours(self, at=0):
-        """Ours live, then not live from `at`."""
         self.d.ILCT_TiGbForceLive(1)
         self.tick(at - 1)
         self.d.ILCT_TiGbForceLive(0)
@@ -1537,7 +1658,6 @@ class GiveBackTest(unittest.TestCase):
         self.tick(at + OFF_MS)
 
     # ---- A: give-back ----
-    # ---- F8 gate: F8 / co-op off = the give-back writes nothing ----
     def test_gate_shut_writes_nothing_while_aiming(self):
         self.d.ILCT_TiGbForceGate(0)
         before = self.owner()
@@ -1576,8 +1696,6 @@ class GiveBackTest(unittest.TestCase):
         self.assertEqual(self.stats().rehides, 0)
 
     def test_gate_reopened_waits_off_ms_again(self):
-        # The off clock restarts when the gate opens, so the native window does not flash next to
-        # ours while ours takes its first beats after F8 / RENDER comes back.
         self.d.ILCT_TiGbForceGate(0)
         self.stop_ours(0)
         self.tick(OFF_MS)
@@ -1712,7 +1830,7 @@ class GiveBackTest(unittest.TestCase):
 
     def test_cancel_never_touches_a_request_the_game_made_since(self):
         self.given_back()
-        self.img.p32(self.ui + UI_ID, FOE_CLASS | 11)   # a native request rewrote the owner (pending kept)
+        self.img.p32(self.ui + UI_ID, FOE_CLASS | 11)
         self.aim_at(FOE_CLASS | 11)
         self.tick(OFF_MS + 16)
         self.assertEqual(self.owner()[:2], (FOE_CLASS | 11, 1), "the game's pending create stays")
@@ -1856,6 +1974,15 @@ class GiveBackTest(unittest.TestCase):
         self.d.ILCT_TiGbTick(now, self.EPOCH)
         self.d.ILCT_TiGbTick(now + OFF_MS, self.EPOCH)
         self.assertEqual(self.owner()[:2], (self.x, 1))
+
+    def test_p1_left_reads_the_stock_frontend_flag(self):
+        d = self.d
+        d.ILCT_TiSetImageBase(self.img.base)
+        self.assertEqual(d.ILCT_TiStockFrontend(), 0)
+        self.img.put_global(FRONTEND_ACTIVE, struct.pack('<I', 1))
+        self.assertEqual(d.ILCT_TiStockFrontend(), 1, 'the stock battle menu: Left is not ours')
+        d.ILCT_TiSetImageBase(0x700000000000)
+        self.assertEqual(d.ILCT_TiStockFrontend(), -1, 'unreadable: unknown, so no toggle')
 
     def test_the_aim(self):
         d, base = self.d, self.img.base

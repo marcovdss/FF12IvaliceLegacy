@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: building a guest's battle-menu catalog (see catalog.h for the rules).
 #include "menu/catalog.h"
 
 #include <string.h>
@@ -16,8 +15,7 @@ bool bit(const uint8_t* bytes, uint32_t size, uint32_t index)
 }
 
 
-// The game's live magick licence summary: flag f stands for licence node f + 176, except flags 32..42, which name
-// the nodes of the higher spells in their own order.
+// Live magick licence summary: flag f is licence node f + 176, except flags 32..42 (higher spells, own order).
 constexpr uint32_t SUMMARY_NODE_SHIFT = 176;
 constexpr uint16_t SUMMARY_SPECIAL_FIRST = 32;
 constexpr uint16_t SUMMARY_SPECIAL[] = {211, 209, 210, 208, 212, 213, 214, 216, 215, 217, 218};  // flags 32..42
@@ -34,7 +32,7 @@ int32_t summary_node(uint32_t flag)
     return -1;
 }
 
-// The three Quickenings of each regular character (first id; the other two follow it).
+// First id of each regular character's three Quickenings.
 constexpr uint16_t QUICKENING_BASE[6] = {0xD0, 0xDC, 0xD3, 0xD6, 0xD9, 0xDF};
 
 bool node_lists(const catalog_tables& t, uint32_t node, uint32_t action)
@@ -48,7 +46,7 @@ bool node_lists(const catalog_tables& t, uint32_t node, uint32_t action)
     return false;
 }
 
-// Licensed through any acquired licence node (technicks, and magicks without a summary).
+// Technicks, and magicks without a summary.
 bool licensed_by_nodes(const catalog_tables& t, const seat_state& s, uint32_t action)
 {
     for (uint32_t node = 0; node < t.licence_count; ++node) {
@@ -59,7 +57,6 @@ bool licensed_by_nodes(const catalog_tables& t, const seat_state& s, uint32_t ac
     return false;
 }
 
-// Licensed through the live magick licence summary.
 bool licensed_by_summary(const catalog_tables& t, const seat_state& s, uint32_t action)
 {
     for (uint32_t flag = 0; flag < sizeof(s.magick_licences) * 8; ++flag) {
@@ -92,7 +89,7 @@ bool fixed_lists(const catalog_tables& t, uint32_t member, uint16_t content)
     return false;
 }
 
-// Content rows that pass `keep`, ordered by (sort key, index).
+// Ordered by (sort key, index).
 template <typename Keep>
 uint32_t ordered_rows(const content_row* rows, uint32_t count, uint8_t* out, Keep keep)
 {
@@ -164,7 +161,6 @@ struct builder {
     }
 };
 
-// The action part of an entry, from the action table.
 void describe(const catalog_tables& t, entry* e, uint32_t action, uint32_t display)
 {
     e->action = static_cast<uint16_t>(action);
@@ -315,7 +311,7 @@ uint64_t fnv(uint64_t h, const void* data, size_t n)
     return h;
 }
 
-}  // namespace
+}
 
 uint64_t catalog_signature(const catalog_tables& t, const shared_state& sh, const seat_state& s)
 {
@@ -346,7 +342,7 @@ int32_t build_catalog(const catalog_tables& t, const shared_state& sh, const sea
     builder b{out};
     uint8_t order[ITEM_CAP > MAGICK_CAP ? ITEM_CAP : MAGICK_CAP];
 
-    // Items: held, by sort key, then in the player's saved order when it names exactly the held items.
+    // The player's saved order applies only when it names exactly the held items.
     uint32_t held = ordered_rows(t.items, t.item_count, order,
                                  [&](uint32_t k) { return (sh.item_counts[k] & facts::COUNT_OWNED_MASK) != 0; });
     if (sh.order_known && sh.order_count <= ITEM_CAP) {
@@ -379,7 +375,7 @@ int32_t build_catalog(const catalog_tables& t, const shared_state& sh, const sea
         const uint16_t w = sh.item_counts[order[k]];
         const int32_t available = static_cast<int32_t>(w & facts::COUNT_OWNED_MASK) -
                                   static_cast<int32_t>(w >> facts::COUNT_HELD_SHIFT);
-        e->quantity = static_cast<uint16_t>(available > 0 ? available : 0);  // what is left to use
+        e->quantity = static_cast<uint16_t>(available > 0 ? available : 0);
         if (available <= 0) {
             disable(*e, EF_HELD_BACK);
         }
@@ -387,7 +383,6 @@ int32_t build_catalog(const catalog_tables& t, const shared_state& sh, const sea
     const bool items_held = held != 0;
     b.label_if_empty();
 
-    // Magick schools.
     bool school_open[SCHOOLS] = {};
     for (uint32_t school = 0; school < SCHOOLS; ++school) {
         const uint32_t n = ordered_rows(t.magicks, t.magick_count, order, [&](uint32_t k) {
@@ -411,7 +406,6 @@ int32_t build_catalog(const catalog_tables& t, const shared_state& sh, const sea
         b.label_if_empty();
     }
 
-    // Technicks.
     const uint32_t technicks = ordered_rows(t.technicks, t.technick_count, order, [&](uint32_t k) {
         const uint32_t action = t.technicks[k].action;
         if (fixed) {
@@ -433,7 +427,7 @@ int32_t build_catalog(const catalog_tables& t, const shared_state& sh, const sea
     }
     b.add_page_row(ROLE_TECHNICKS, PG_TECHNICKS, technicks != 0);
 
-    // Mist: Quickenings and Espers (regular characters only).
+    // Regular characters only.
     uint16_t quickenings[3];
     uint32_t quickening_count = 0;
     uint16_t espers[13];
@@ -490,7 +484,6 @@ int32_t build_catalog(const catalog_tables& t, const shared_state& sh, const sea
         }
     }
 
-    // Root.
     b.begin(PG_ROOT);
     describe(t, b.add(EK_ACTION, ROLE_ATTACK), facts::ACTION_ATTACK, facts::ACTION_ATTACK);
     bool any_fixed = false;
@@ -522,8 +515,7 @@ int32_t build_catalog(const catalog_tables& t, const shared_state& sh, const sea
         memset(out, 0, sizeof(*out));
         return BUILD_FULL;
     }
-    // Every action is priced and greyed as the game's admission check would (MP, Mist charges, gil), with Legacy's
-    // surcharge in the shown MP. Dismiss is not admitted through that check.
+    // Priced and greyed as the game's admission check would, with Legacy's surcharge in the shown MP. Dismiss skips it.
     const economy_params economy = current_economy();
     for (uint32_t k = 0; k < out->used; ++k) {
         entry& e = out->entries[k];
@@ -537,4 +529,4 @@ int32_t build_catalog(const catalog_tables& t, const shared_state& sh, const sea
     return BUILD_OK;
 }
 
-}  // namespace ilc::menu
+}

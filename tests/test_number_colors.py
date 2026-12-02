@@ -1,4 +1,3 @@
-"""Battle number colours: the 0.2.0 diagnostic (palette dump + one deliberate recolour)."""
 from pathlib import Path
 import unittest
 

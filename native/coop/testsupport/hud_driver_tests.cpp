@@ -1,5 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the HUD frame driver, the presenter stamp, the HudSnapshot sampler and
-// the presenter policy while the menus are suspended (ILCT_HudDrv*, ILCT_HudSnap*, ILCT_FePresenterMode).
+// Host tests only: HUD frame driver, presenter stamp and policy, HudSnapshot sampler.
 #include <windows.h>
 
 #include <string.h>
@@ -13,7 +12,7 @@ using namespace ilc;
 
 namespace {
 
-// ---- seqlock stress: a writer thread publishes snapshots whose every 32-bit word is the same number ----------------
+// Seqlock stress: every word of a published snapshot holds the same number.
 volatile LONG g_stress_stop = 0;
 hud::hud_snapshot g_stress_value;
 
@@ -33,7 +32,7 @@ DWORD WINAPI stress_writer(void*)
 
 hud::hud_snapshot g_stress_read;
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -69,7 +68,7 @@ void ILCT_HudDrvInjectFault(uint32_t pass) { hud::driver::test_inject_fault(pass
 
 int32_t ILCT_HudDrvGate(uint32_t epoch, uint64_t now_ms) { return hud::driver::frame_gate(epoch, now_ms) ? 1 : 0; }
 
-// The composed frame (copied out) and the result. test_frame may be null.
+// test_frame may be null.
 int32_t ILCT_HudDrvCompose(uint32_t epoch, uint64_t now_ms, const hud::frame* test_frame, hud::frame* out)
 {
     const hud::frame* f = nullptr;
@@ -91,7 +90,6 @@ uint64_t ILCT_HudDrvStampAddress(void)
     return reinterpret_cast<uint64_t>(&hud::driver::stats()->last_stamp_ms);
 }
 
-// ---- the snapshot ----------------------------------------------------------------------------------------------
 void ILCT_HudSnapPublish(const hud::hud_snapshot* s) { hud::snapshot::publish(*s); }
 
 void ILCT_HudSnapWithdraw(void) { hud::snapshot::withdraw(); }
@@ -123,14 +121,15 @@ void ILCT_HudSnapSeatTarget(uint32_t seat, uint32_t handle, uint32_t group, uint
 
 void ILCT_HudSnapUseSeatTargets(int32_t on) { hud::snapshot::test_use_seat_targets(on != 0); }
 
+void ILCT_HudSnapPinTargets(const uint32_t* handles) { hud::snapshot::pin_targets(handles); }
+
 void ILCT_HudSnapSetBetween(hud::snapshot::between_fn fn) { hud::snapshot::test_set_between(fn); }
 
 void ILCT_HudSnapStats(hud::snapshot::counters* out) { memcpy(out, hud::snapshot::stats(), sizeof(*out)); }
 
 uint32_t ILCT_HudSnapLayout(void) { return hud::snapshot::layout_for_session(); }
 
-// A writer thread publishes as fast as it can while this thread reads `reads` times. out[0] = coherent reads,
-// out[1] = reads refused as torn, out[2] = reads that returned a mix (must be 0). Returns 1 if the thread ran.
+// out[0] coherent, out[1] refused as torn, out[2] mixed (must be 0). Returns 1 if the thread ran.
 int32_t ILCT_HudSnapStress(uint32_t reads, uint64_t* out)
 {
     out[0] = out[1] = out[2] = 0;
@@ -158,7 +157,6 @@ int32_t ILCT_HudSnapStress(uint32_t reads, uint64_t* out)
     return 1;
 }
 
-// ---- the presenter policy (pure) and the stamp -----------------------------------------------------------------------
 uint32_t ILCT_FePresenterMode(const frontend::presenter_in* in) { return frontend::presenter_mode_of(*in); }
 
 uint64_t ILCT_FePresenterDrawn(void) { return frontend::presenter::drawn_ms(); }

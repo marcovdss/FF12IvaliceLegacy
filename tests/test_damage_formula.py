@@ -1,4 +1,3 @@
-"""Damage formula (damage_formula.lua 0.3.0): Forge's attack - defense with a floor of attack/4, party and foe hits."""
 import os
 import unittest
 from pathlib import Path
@@ -91,8 +90,6 @@ class DamageFormulaTests(unittest.TestCase):
     '''
 
     def test_body_armour_never_increases_damage(self):
-        """0.8.2: a light or mystic floor above the bare 50 percent could make a piece worse than none (Cotton Shirt 21
-        against 20). The hit is the smaller of the floored hit with the piece and the floored hit with its Defense removed."""
         self.lua.execute(self.FOE_BODY + '''
           -- the audit's case: bare defense 28, a Cotton Shirt adds 2. Bare keeps half of 40; the shirt may not exceed it.
           assert(foeHit(nil, 40, 28) == 10 * 40 / 2)

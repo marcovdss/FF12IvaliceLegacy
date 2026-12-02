@@ -1,12 +1,3 @@
-"""Family identity contracts, against objects shaped like The Insurgent's Forge 1.0.3 hands them over.
-
-Forge passes three different objects to every function: `caster`/`target` are battle unit keeps
-(classes/getBattleUnitKeep.lua), `formula` is the hit's work record (getFormulaProcWork.lua) and
-`formula.caster`/`formula.target` are the per-hit results (getFormulaProcWorkPlus.lua). Forge's class
-objects raise on any field they do not define. The fakes below do the same, so a decision that reads
-the wrong object fails here exactly as it would fail (silently, inside its pcall) in game. 0.1.x
-passed its tests with one table standing in for both target objects and never fired in play.
-"""
 from pathlib import Path
 import unittest
 
@@ -17,8 +8,6 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Field names copied from The Insurgent's Forge 1.0.3 classes (only the ones a fake may need; the
-# others still raise, which is the point).
 FORGE_FAKES = r'''
 local function strict(kind, fields, values)
   local store = {}
@@ -474,7 +463,7 @@ class FamilyIdentityTests(unittest.TestCase):
         """)
 
     def test_cadence_uses_the_proficiency_runtime_charge_route_when_loaded(self):
-        # 0.6.0 (row 11): one queue for every "next action faster" bonus, so Cadence and a Proficiency stage never stack.
+        # One queue for every "next action faster" bonus, so Cadence and a Proficiency stage never stack.
         self.lua.execute(r"""
           cat='unarmed'
           NOW=1000000; own={}; routed={}
@@ -860,7 +849,7 @@ class FamilyIdentityTests(unittest.TestCase):
           local other=foe(556,100,1000,10)
           run(wrapped,wielder(),other)
           assert(module.isBroken(other, NOW)==false)
-          -- a foe already at the Sunder floor takes no new dent, but the hit renews Broken (0.1.46)
+          -- a foe already at the Sunder floor takes no new dent, but the hit renews Broken
           cat='axe'; module.reset()
           local floored=foe(557,100,1000,10)
           for i=1,12 do local g=run(wrapped,wielder(),floored); settle(g,floored) end
@@ -873,8 +862,6 @@ class FamilyIdentityTests(unittest.TestCase):
         """)
 
     def test_no_family_costs_the_wielder_on_the_evade_roll(self):
-        # 0.6.0: Braced (a sword parry pushed the wielder's charge back), Open (a katana combo left it unguarded) and Long
-        # haft (a spear's evade zeroed at run time) are gone. A downside is a visible trade, never a cost on success.
         self.lua.execute(r"""
           OUT=1; SKIP=1; seen={}
           local roll=function(f) seen[#seen+1]={f.evadeShield, f.evadeWeapon, f.evadeParry}; f.outcomeType=OUT; f.skipState=SKIP end
@@ -908,8 +895,6 @@ class FamilyIdentityTests(unittest.TestCase):
         """)
 
     def test_counterflow_counter_boost_without_the_licence_uses_speed_times_two(self):
-        # 0.6.0 (row 10): Genji Armor's Counter Boost used to do nothing on a pole without a Counter licence, because
-        # Counterflow overwrote the chance. With Counter Boost the base is Speed x 2 instead of Speed / 2; the cap stays 75.
         self.lua.execute(r"""
           cat='pole'; seen={}
           wrapped=module.wrap8(function(f,c,t) seen[#seen+1]=f.counterChance end,deps)

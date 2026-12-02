@@ -1,5 +1,4 @@
--- Ivalice Legacy: co-op settings page and the Lua side of the co-op module bridge.
--- Loaded once by the FF12 LUA Loader. Everything is guarded: if a part fails the rest of the game is untouched.
+-- Co-op settings page and the Lua side of the co-op module bridge. Every part is guarded.
 local DIR = 'scripts/IvaliceLegacy/coop/'
 
 local function load(name)
@@ -8,10 +7,8 @@ local function load(name)
   return chunk()
 end
 
--- First run only: is Ivalice Together installed? (Then the co-op module starts Off, as native also decides at init.)
--- The files native's own check looks for (a leftover folder alone does not count). Paths are relative to x64, where the
--- loader runs scripts [U: the filesystem plugin resolves relative paths against the game's working directory, as the
--- settings path does; forward slashes are accepted].
+-- First run only: is Ivalice Together installed? Then the co-op module starts Off, as native decides at init.
+-- Paths are relative to x64, the loader's working directory.
 local TOGETHER_PATHS = {'modules/ivalice-together-autostart.dll', 'IvaliceTogetherRuntime/IvaliceTogetherRuntime.exe',
                         'IvaliceTogetherConfig.exe'}
 local function togetherPresent()
@@ -50,10 +47,8 @@ local ok, why = pcall(function()
     end,
   })
   page.start()
-  -- The Legacy script states the HUD overlay shows (Broken, Sunder's dent, Guard/Cadence/Flow, proc tags): the Family
-  -- module lives in the Forge script's own Lua state, which publishes them into a memory block (global symbol
-  -- ilc_hud_share); this state reads that block every 250 ms and pushes it through the bridge. Read only; absent
-  -- pieces show nothing.
+  -- HUD states: the Forge script's Lua state publishes them at symbol ilc_hud_share; this state reads them every
+  -- 250 ms and pushes them through the bridge.
   local clock = function() return type(event.getClock) == 'function' and event.getClock() or 0 end
   local hudModule = load('hud_states')
   local hudStates = hudModule.create({
@@ -69,9 +64,7 @@ local ok, why = pcall(function()
     flows.cancel()
     store.flush()
   end)
-  -- Keep this script alive: it exits once its one-shot callbacks have fired unless something else is registered, and the
-  -- page timer alone is not documented as keeping it alive. "Definitions keep their owner script alive even without
-  -- callbacks" (loader docs, event.defineEvent).
+  -- The page timer alone is not documented to keep a script alive; event definitions do (loader docs, event.defineEvent).
   if event.defineEvent then pcall(event.defineEvent, 'IvaliceLegacyCoop.alive', 'async') end
   rawset(_G, 'IvaliceLegacyCoop', {bridge = bridge, store = store, page = page, flows = flows, hud_states = hudStates})
 end)

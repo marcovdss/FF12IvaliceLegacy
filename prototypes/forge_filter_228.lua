@@ -1,6 +1,5 @@
--- Forge config/functions/228.lua for the Attack area experiment. 228 is the onCastPre/onHitPre check that silently
--- skips units an action can't touch (KO, Stone, X-Zone: skipState 1, outcome 9, no "Miss"). The wrapper runs it
--- unchanged, then skips Attack bystanders the cleave filter rejects the same way, so only greatswords sweep.
+-- Forge 228 skips units an action can't touch (KO, Stone, X-Zone: skipState 1, outcome 9, no "Miss"); this then skips
+-- Attack bystanders the cleave filter rejects the same way.
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/228.lua', 't', _ENV))()
 local chunk = loadfile('scripts/IvaliceLegacy/attack_area_filter.lua', 't', _ENV)
 local ok, Filter = false, nil

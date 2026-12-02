@@ -1,30 +1,14 @@
-"""Tips in the Clan Primer's Traveler's Tips (book 4, menuhandbook_tutorial*).
-
-Files (us): menuhandbook_tutorial.bin "hctgf" = header (+0x0A u16 entry-table offset, +0x0E u16 entry count),
-category title IDs, 12-byte entries {u32 0x10000 | title ID, u32 category, u32 0}, then a footer the Tips book does
-not use; menuhandbook_tutorial.dat "hchkg" = u32 count, 8-byte checks in entry order; menuhandbook_tutorial000.dat
-"hdatg" = +0x0A u16 count, +0x0C u32 -1, +0x10 u16 table {text base, one offset per record, 0}, 16-byte records
-{u8 1 (strings), u8 0, u16 page, u32 text offset from the base, 8-byte layout}, then the text block (each text = u16
-header offset 4, u16 0, body, a zero, padding to four bytes); penelosdiary.bin = the titles.
-
-A patch carries one tip under 'tip' or several under 'tips'; all are appended in one pass, in list order, to
-whatever the sources already hold: the 16 native entries, or the 17-entry result of proficiency_tip.json deployed
-on this machine. Source and result SHA-256 pin every patch to the exact file state it extends; a null result hash
-marks a draft to be pinned (and then re-verified) before the patch is used or shipped.
-
-Titles go into penelosdiary rows that are empty AND unreferenced (free_title_rows): row 661 (ID 0x16E7) holds the
-Proficiency tip; rows 654-657 (IDs 0x16E0-0x16E3) hold the four Weapon Families tips. Both allocations were found
-the same way: the row's string is empty and its ID appears in no handbook book's entry or category tables. The
-0x16E0-0x16FB ID run serves the Clan Primer books; rows 658-659 (IDs 0x16E4-0x16E5) are the bestiary book's two
-category titles and are NOT free, and row 660 (ID 0x16E6) is the last spare of the run.
-
-A check is evaluated by 0x575E80: byte 0 (unless 0xFF) is a 4-bit value index that must equal byte 1; byte 2
-(unless 0xFF) is a flag bit of the menu-info block (0x315620, 256 bits at +0x334C) that must be set; u16 +4
-(unless 0xFFFF) is a menu feature; u16 +6 (unless 0xFFFF) is the minimum story progress. 0xFF is the format's own
-no-test convention: a tip whose check byte 2 is 0xFF (patch flag 255) runs no flag test — an ungated tip, shown
-unconditionally. No native check uses bytes 0-2. The Proficiency tip waits on flag bit 254, set by its runtime
-while the Apprentice's Writ is owned; the Weapon Families tips are ungated (flag 255).
-"""
+"""Tips in the Clan Primer's Traveler's Tips (book 4, menuhandbook_tutorial*)."""
+# menuhandbook_tutorial.bin "hctgf": +0x0A u16 entry-table offset, +0x0E u16 entry count, category title IDs,
+#   12-byte entries {u32 0x10000 | title ID, u32 category, u32 0}, then an unused footer.
+# menuhandbook_tutorial.dat "hchkg": u32 count, 8-byte checks in entry order.
+# menuhandbook_tutorial000.dat "hdatg": +0x0A u16 count, +0x0C u32 -1, +0x10 u16 table {text base, one offset per record, 0},
+#   16-byte records {u8 1, u8 0, u16 page, u32 text offset, 8-byte layout}, then texts (u16 4, u16 0, body, 0, pad to 4).
+# Titles use penelosdiary rows that are empty and referenced by no handbook book: 661 (ID 0x16E7) and 654-657
+# (0x16E0-0x16E3); rows 658-659 are the bestiary book's category titles, 660 (0x16E6) is the last spare.
+# Check (0x575E80): byte 0 (unless 0xFF) is a 4-bit value index that must equal byte 1; byte 2 (unless 0xFF) is a flag bit
+# of the menu-info block (0x315620, 256 bits at +0x334C); u16 +4 (unless 0xFFFF) a menu feature; u16 +6 (unless 0xFFFF)
+# the minimum story progress. No native check uses bytes 0-2.
 import hashlib
 import struct
 
@@ -46,10 +30,8 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-# Body markup: {y}...{/} colours a span yellow. {y} is the explicit-colour token 0F 29 H v0 v1 v2 (decoded natively at
-# 0x3FFBC0; H low 3 bits = channel count, bits 3-5 = each channel's bit 7, value bytes = low 7 bits; channels multiply
-# the default text colour, 128 = unchanged) with RGB (255, 255, 0). {/} is 0F 29 80 9B, the restore the native tips
-# use after their own highlighted headings. A span opens and closes on one line.
+# {y} is the explicit-colour token 0F 29 H v0 v1 v2 (decoded at 0x3FFBC0; H low 3 bits = channel count, bits 3-5 = each
+# channel's bit 7, value bytes = low 7 bits; 128 = unchanged) with RGB (255, 255, 0). {/} is 0F 29 80 9B, the native restore.
 YELLOW = bytes((0x0F, 0x29, 0x9B, 0xFF, 0xFF, 0x80))
 RESTORE = bytes((0x0F, 0x29, 0x80, 0x9B))
 MARKUP = {'{y}': YELLOW, '{/}': RESTORE}
@@ -126,19 +108,15 @@ def tips(patch):
 
 
 def pin(patch, key, result):
-    """Enforce the patch's recorded result hash; a null marks a draft patch, to be pinned before shipping."""
+    """A null result hash marks a draft patch, to be pinned before shipping."""
     declared = patch['resultSha256'][key]
     require(declared is None or declared == sha(result), f'Tips {key} result hash mismatch')
     return result
 
 
 def free_title_rows(titles, books):
-    """penelosdiary rows that are empty and whose title ID no handbook book lists.
-
-    A row is only usable for a new tip title if the game nowhere reads its ID: an empty row whose ID some book
-    lists would hand that book's entry our new text. `books` are the raw bytes of every handbook book (.bin); only
-    "hctgf" books have entry and category title tables (u32 0x10000 | ID at +0x0A table, +0x18 categories).
-    """
+    """penelosdiary rows that are empty and whose title ID no handbook book lists."""
+    # Only "hctgf" books have entry and category title tables (u32 0x10000 | ID at the +0x0A table, +0x18 categories).
     count, stride, start, zero, text = struct.unpack_from('<IIIII', titles, 4)
     require((stride, start, zero) == (4, 32, 0) and text == start + count * stride, 'Unsupported titles layout')
     require(struct.unpack_from('<II', titles, text) == (1, 12), 'Unsupported titles text block')
@@ -190,8 +168,7 @@ def tip_list(raw, patch):
 
 
 def tip_checks(raw, patch):
-    """menuhandbook_tutorial.dat with every tip's check appended. flag 255 writes check byte 2 = 0xFF, the
-    format's no-flag-test convention: an ungated tip."""
+    """menuhandbook_tutorial.dat with every tip's check appended; flag 255 writes byte 2 = 0xFF (no flag test)."""
     require(sha(raw) == patch['checksSha256'], 'Tips checks source hash mismatch')
     new = tips(patch)
     require(raw[:8] == b'hchkg\0\0\0', 'Expected HCHKG')
@@ -203,8 +180,7 @@ def tip_checks(raw, patch):
 
 
 def tip_pages(raw, patch):
-    """menuhandbook_tutorial000.dat with one more page record per tip and the tips' texts at the end of the text
-    block."""
+    """menuhandbook_tutorial000.dat with one page record per tip and the texts appended to the text block."""
     require(sha(raw) == patch['pagesSha256'], 'Tips pages source hash mismatch')
     new = tips(patch)
     require(raw[:8] == b'hdatg\0\0\0' and raw[12:16] == b'\xff\xff\xff\xff', 'Expected HDATG')
@@ -244,11 +220,7 @@ def tip_pages(raw, patch):
 
 
 def build_files(read, patch):
-    """{deploy path: bytes} for the four handbook/title files, sources read through `read(rel)`.
-
-    `read` decides where the sources come from: an archive's read for the vanilla 16-entry state (the Proficiency
-    package), or a reader that prefers the deployed loose files for patches that extend it (build-tips).
-    """
+    """{deploy path: bytes} for the four handbook/title files, sources read through `read(rel)`."""
     return {
         DEPLOY + BOOK + '.bin': tip_list(read(BOOK + '.bin'), patch),
         DEPLOY + BOOK + '.dat': tip_checks(read(BOOK + '.dat'), patch),

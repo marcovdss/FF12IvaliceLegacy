@@ -1,25 +1,3 @@
-"""Host tests for battle-menu requests on the game thread (native/coop/src/submit). No game run, nothing deployed; the
-exe is only read (IVALICE_LEGACY_GAME, a copy) for the image twin and the unicorn class.
-
-* attach: the game functions' first bytes are checked before any operation is registered (fail closed);
-* the request slot: request -> queued -> one terminal result -> idle; busy while queued; quarantine when no result
-  arrives by the deadline, refusal while quarantined, release only by the same ticket's late result (restated from
-  the UI dispatcher quarantine tests); no busy-wait anywhere (every call returns at once);
-* stale rejection right before the call: the queue's epoch and generation, then the issuer seat's character, handle
-  and actor, its record, its status, the target (or the reserve member joining the formation), the game's
-  availability check (magicks and technicks) and admission (MP, charges, gil); none of them calls the game;
-* the game calls: the manual and reserve submit routes with their exact arguments, Dismiss only for the summon owner;
-* Gambits: the identity proof table on the game thread (restated from the native Gambits toggle tests), the query,
-  the proof repeated before the setter, verification of the setter's effect, result codes and sounds 0x12/0x13;
-* the summon owner: a summon request remembered for 20 s, the fallback owner, the owner's Dismiss;
-* the combat indicator: first try after 75 ms (at once on the issuer), 350 ms retries, a starting node's 400 ms
-  grace, shown on state 2, given up after 30 s or when the issuer or the target is gone;
-* menu sounds per seat, at most one pending, only allowed ids;
-* a model event (submit through the candidates the seat was shown, the Gambits toggle);
-* unicorn on the hooked twin: the UT-01 tick drains a stale submit (another generation, or the issuer's handle
-  changed) and calls nothing but the stock tick; a valid one calls admission, then 0x311CD0 with the issuer, target
-  and action in ECX/EDX/R8W on a Win64-aligned stack, then the stock tick.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -52,6 +30,9 @@ ActionRequest = S('ActionRequest', [('action', u16), ('kind', u8), ('flags', u8)
 SlotView = S('SlotView', [('state', u8), ('kind', u8), ('action', u16), ('ticket', u32), ('epoch', u32),
                           ('last_result', i32), ('generation', u64), ('enqueued_ms', u64), ('deadline_ms', u64),
                           ('completed', u32), ('quarantined', u32), ('released', u32), ('late_result', u32)])
+AimView = S('AimView', [('hovered', u32), ('hovered_action', u16), ('confirmed_action', u16),
+                         ('confirmed_target', u32), ('reserved', u32), ('hovered_ms', u64),
+                         ('confirmed_ms', u64)])
 IndicatorView = S('IndicatorView', [('active', u8), ('in_flight', u8), ('attempts', u16), ('source', u32),
                                     ('target', u32), ('ticket', u32), ('node', u64), ('next_try_ms', u64),
                                     ('attempt_ms', u64), ('deadline_ms', u64), ('last', i32), ('reserved', u32)])
@@ -116,6 +97,8 @@ SIGNATURES = {
     'ILCT_SubGambitOutcome': ([i32, P(i32), P(u32)], None), 'ILCT_SubSoundFor': ([u32], u32),
     'ILCT_SubPlay': ([u32, u32], None), 'ILCT_SubSetSounds': ([u32], None), 'ILCT_SubStats': ([P(Counters)], None),
     'ILCT_SubOp': ([u32, P(Job)], i32), 'ILCT_SubEncode': ([u32, P(ActionRequest), u32, u32, u64, P(u64)], None),
+    'ILCT_SubHover': ([u32, u32, u32, u64], None), 'ILCT_SubHoverDecide': ([u32, u32, u32], u32),
+    'ILCT_SubReadAim': ([u32, u64, P(AimView)], None),
 }
 
 
@@ -137,7 +120,6 @@ def request(action=ATTACK, target=0, target_actor=0, kind=RK_ACTION, flags=RF_IN
 
 
 class Doubles:
-    """The game functions, recorded; the Gambits setter writes the record bit like the game does."""
 
     def __init__(self, img=None):
         self.img = img
@@ -208,7 +190,6 @@ class Doubles:
 
 
 class SubmitWorld:
-    """The patch layer installed on the twin (the queue needs it), submit attached, a synthetic game image."""
 
     def __init__(self):
         self.w = gt.world()
@@ -440,7 +421,6 @@ class SlotStateMachineTest(HostCase):
         self.assertEqual(self.g.calls, [])
 
     def overwrite_result(self):
-        """Push and drain 130 newer jobs: the completion table keeps 128 results, so the request's own is gone."""
         ticket = self.slot().ticket
         pushed = 0
         while pushed < 130:
@@ -453,8 +433,6 @@ class SlotStateMachineTest(HostCase):
         self.assertEqual(self.d.ILCT_GtqResult(ticket, None), gt.LOST, 'instrument: the result was overwritten')
 
     def test_a_lost_result_is_released_once_the_requests_deadline_passed(self):
-        # A lost result: a newer completion took its slot. The queue is FIFO, so the job had already finished and
-        # nothing can still act on it; the seat waits only for its own deadline (ttl + margin), not for a new epoch.
         self.assertEqual(self.foe_request(), SUB_QUEUED)
         self.overwrite_result()
         self.step()
@@ -562,8 +540,6 @@ class StaleRejectionTest(HostCase):
         self.assertEqual(self.slot().last_result, DONE, 'Berserk: Attack goes through')
 
     def test_a_world_target_must_still_be_alive_unless_the_action_revives(self):
-        """A foe chosen while alive that dies before the game thread runs the job is refused (nothing is called);
-        a revival may target it, and a party target keeps the picker's own rule."""
         cases = [('a foe that died', RF_INDICATOR | RF_WORLD, lambda: self.foe.set_hp(0), REJ_STALE_TARGET),
                  ('a foe with the KO bit', RF_INDICATOR | RF_WORLD, lambda: self.foe.set_status(ST_KO),
                   REJ_STALE_TARGET),
@@ -739,7 +715,6 @@ class GambitTest(HostCase):
         self.assertEqual(self.g.calls, [])
 
 
-# ---- summon owner and Dismiss ----------------------------------------------------------------------------------------
 @native_test
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
 class DismissTest(HostCase):
@@ -875,6 +850,90 @@ class IndicatorTest(HostCase):
         self.step(1)
         self.assertEqual((self.view().active, self.view().last, self.view().attempts), (0, 1, 1))
 
+    def pairs(self):
+        return [c[2:] for c in self.g.calls if c[0] == 'indicator']
+
+    def settle(self, beats=6):
+        for _ in range(beats):
+            self.drain()
+            self.step(1)
+
+    def aim(self, seat=1) -> AimView:
+        v = AimView()
+        self.d.ILCT_SubReadAim(seat, self.now, ctypes.byref(v))
+        return v
+
+    def test_the_hover_rule(self):
+        d = self.d
+        HV_NONE, HV_SHOW, HV_RETIRE, HV_FORGET = 0, 1, 2, 3
+        self.assertEqual(d.ILCT_SubHoverDecide(0, 7, 0), HV_SHOW)
+        self.assertEqual(d.ILCT_SubHoverDecide(7, 7, 0), HV_NONE, 'the same foe: nothing new')
+        self.assertEqual(d.ILCT_SubHoverDecide(7, 9, 1), HV_SHOW, 'a cursor move')
+        self.assertEqual(d.ILCT_SubHoverDecide(7, 0, 0), HV_RETIRE, 'the page closed')
+        self.assertEqual(d.ILCT_SubHoverDecide(7, 0, 1), HV_FORGET, 'closed by a submit: its own indicator follows')
+        self.assertEqual(d.ILCT_SubHoverDecide(0, 0, 0), HV_NONE)
+
+    def test_a_hovered_foe_is_pointed_at_at_once_and_retired_when_the_page_closes(self):
+        foe = self.handle(self.foe)
+        self.d.ILCT_SubHover(1, foe, ATTACK, self.now)
+        self.step(0)
+        self.assertEqual(self.view().in_flight, 1, 'no 75 ms wait for a hover')
+        self.settle(2)
+        self.assertEqual(self.pairs(), [(0x100001, foe)])
+        a = self.aim()
+        self.assertEqual((a.hovered, a.hovered_action), (foe, ATTACK))
+        self.d.ILCT_SubHover(1, foe, ATTACK, self.now)
+        self.settle(2)
+        self.assertEqual(self.pairs(), [(0x100001, foe)], 'the same foe again: no second call')
+        self.d.ILCT_SubHover(1, 0, 0, self.now)
+        self.settle()
+        self.assertEqual(self.pairs()[-1], (0x100001, 0x100001), 'retired: 0x291010 with source == target')
+        self.assertEqual(self.aim().hovered, 0)
+
+    def test_a_stale_hover_counts_as_closed(self):
+        foe = self.handle(self.foe)
+        self.d.ILCT_SubHover(1, foe, ATTACK, self.now)
+        self.settle(2)
+        self.step(301)
+        self.settle()
+        self.assertEqual(self.pairs()[-1], (0x100001, 0x100001))
+
+    def test_a_submit_keeps_the_line_and_its_result_is_the_confirmed_aim(self):
+        foe = self.handle(self.foe)
+        self.d.ILCT_SubHover(1, foe, ATTACK, self.now)
+        self.settle(2)
+        self.assertEqual(self.foe_request(flags=RF_INDICATOR | RF_WORLD), SUB_QUEUED)
+        self.d.ILCT_SubHover(1, 0, 0, self.now)
+        self.step(0)
+        self.assertNotIn((0x100001, 0x100001), self.pairs(), 'a submit in flight: not retired')
+        self.drain()
+        self.step(1)
+        a = self.aim()
+        self.assertEqual((a.confirmed_action, a.confirmed_target), (ATTACK, foe))
+        self.step(80)
+        self.settle()
+        self.assertNotIn((0x100001, 0x100001), self.pairs())
+
+    def test_cancelling_a_hover_points_back_at_the_action_still_running(self):
+        foe = self.handle(self.foe)
+        self.assertEqual(self.foe_request(flags=RF_INDICATOR | RF_WORLD), SUB_QUEUED)
+        self.drain()
+        self.step(1)
+        self.party[1].set_action(target=foe)
+        other = self.gw.add_actor(11, 9, handle_class=0x200000, position=(22.0, 2.0, 30.0))
+        self.d.ILCT_SubHover(1, self.handle(other), ATTACK, self.now)
+        self.settle()
+        self.assertEqual(self.pairs()[-1], (0x100001, self.handle(other)))
+        self.d.ILCT_SubHover(1, 0, 0, self.now)
+        self.settle()
+        self.assertEqual(self.pairs()[-1], (0x100001, foe), 'cancelled: the line goes back to the attacked foe')
+        self.d.ILCT_SubHover(1, self.handle(other), ATTACK, self.now)
+        self.settle()
+        self.party[1].set_action(target=0)
+        self.d.ILCT_SubHover(1, 0, 0, self.now)
+        self.settle()
+        self.assertEqual(self.pairs()[-1], (0x100001, 0x100001), 'no action running: retired')
+
     def test_reserve_targets_show_no_indicator(self):
         self.submit(action=POTION, kind=RK_RESERVE, reserve=5, flags=RF_INDICATOR)
         self.drain()
@@ -906,8 +965,6 @@ class SoundAndEventTest(HostCase):
         self.d.ILCT_MenuSeatCommit(1, ctypes.byref(c), ctypes.byref(r))
 
     def test_a_submit_event_on_a_foe_requires_it_alive_unless_the_entry_revives(self):
-        """handle_event marks a Foes/Neutrals target as a world target and a revival entry as a revival: a foe that
-        dies before the game thread runs the job refuses Attack, and lets the revival through."""
         phoenix = 0x5A
         for action, flags, want in ((ATTACK, tm.EF_ENABLED, REJ_STALE_TARGET),
                                     (phoenix, tm.EF_ENABLED | tm.EF_REVIVE, DONE)):
@@ -965,8 +1022,6 @@ ISSUER_H, FOE_H = 0x100000 | ISSUER_INDEX, 0x200000 | FOE_INDEX
 @unittest.skipUnless(NATIVE and GAME and pe.unicorn is not None and pe.capstone is not None,
                      'requires the pinned MSYS2 g++, IVALICE_LEGACY_GAME, unicorn and capstone')
 class Ut01DrainEmulationTest(unittest.TestCase):
-    """The UT-01 tick on the hooked twin drains OP_MENU_ACTION. A stale job reaches no game function; a valid one
-    calls admission, then the manual submit once (entered with RSP = 8 mod 16), then the stock UI tick."""
 
     @classmethod
     def setUpClass(cls):

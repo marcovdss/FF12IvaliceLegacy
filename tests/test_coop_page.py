@@ -1,12 +1,3 @@
-"""The co-op Mod Menu page (page.lua, flows.lua, statusview.lua) rebuilt for 0.1.53: the exact tree, every row's label,
-values, default and help, the rules of the real Mod Menu (enforced by the test double, coop_menu_double.py), the
-redraw timer's calls in every state, the player flows behind the rows, and the status texts. Host tests under lupa;
-nothing is deployed and no game runs.
-
-The class of bug this guards: the first session's log held 124 "cannot set active state ... it is not an owned value
-row" lines, because the page greyed status rows that the Mod Menu does not let it grey, and the old double accepted
-anything.
-"""
 from __future__ import annotations
 
 import re
@@ -47,9 +38,15 @@ TREE = [
         ('hudPreset', 'carousel'),
         ('hudTheme', 'statusButton'),
         ('hudStatusIcons', 'carousel'),
+        ('mainMenu', 'carousel'),
+        ('menuBackdrop', 'carousel'),
+        ('menuFocus', 'carousel'),
+        ('menuAa', 'carousel'),
+        ('vanillaHud', 'carousel'),
         ('hudElements', 'submenu', [('hud_partyTimers', 'toggle'), ('hud_guestCursors', 'toggle'),
-                                    ('hud_seatLines', 'toggle'), ('hud_seatDiamonds', 'toggle'),
-                                    ('hud_battleLog', 'toggle'), ('hud_targetInfo', 'toggle')]),
+                                    ('hud_seatLines', 'toggle'), ('hud_circlesOff', 'toggle'),
+                                    ('hud_seatDiamonds', 'toggle'), ('hud_battleLog', 'toggle'),
+                                    ('hud_targetInfo', 'toggle')]),
         ('hudLog', 'submenu', [('hudLogCompact', 'carousel'), ('hudLogExpanded', 'carousel'), ('hudLogFade', 'carousel'),
                                ('hudLogExpand', 'carousel'), ('hudLogFilter', 'carousel'), ('hudLogSeat', 'carousel')]),
         ('colourMode', 'carousel')]),
@@ -85,9 +82,15 @@ VALUE_ROWS = {
     'guestPause': ('Guests may pause', ['No', 'Yes'], 1),
     'hudPreset': ('Battle HUD', ['Off', 'Light', 'Standard', 'Full', 'Custom'], 2),
     'hudStatusIcons': ('Status icons', ['Our icons', 'Vanilla', 'Improved vanilla'], 2),
+    'mainMenu': ('Main menu', ['Diorama', 'Vanilla'], 0),
+    'menuBackdrop': ('Menu backdrop', ['Black', 'Test card', 'Area scene'], 0),
+    'menuFocus': ('Menu backdrop focus', ['Sharp', 'Soft'], 0),
+    'menuAa': ('Menu anti-aliasing', ['Off', 'Game'], 1),
+    'vanillaHud': ('Vanilla HUD', ['Always off', 'Auto'], 0),
     'hud_partyTimers': ('Party timers', ['Off', 'On'], 0),
     'hud_guestCursors': ('Guest cursors', ['Off', 'On'], 1),
     'hud_seatLines': ('Target lines', ['Off', 'On'], 1),
+    'hud_circlesOff': ('Target circle', ['Off', 'On'], 1),
     'hud_seatDiamonds': ('Seat diamonds', ['Off', 'On'], 1),
     'hud_battleLog': ('Battle log', ['Off', 'On'], 1),
     'hud_targetInfo': ('Target info', ['Off', 'On'], 1),
@@ -127,8 +130,6 @@ class TreeTest(unittest.TestCase):
         self.assertEqual(self.env.tree(), TREE)
 
     def test_the_row_counts(self):
-        """About twenty player-facing rows on the first levels (status, co-op, the three player pages, the keyboard, the
-        five rules, the HUD page), with the Elements and Battle log pages, Controls and Advanced behind submenus."""
         tree = self.env.tree()
         top = {r[0]: r for r in tree}
         self.assertEqual([r[0] for r in tree if r[1] == 'submenu'], ['players', 'play', 'hud', 'controls', 'safety', 'advanced'])
@@ -138,10 +139,10 @@ class TreeTest(unittest.TestCase):
 
         first_level = (leaves(tree) + leaves(top['players'][2]) + leaves(top['play'][2]) + leaves(top['hud'][2]) +
                        [x for r in top['players'][2] if r[1] == 'submenu' for x in leaves(r[2])])
-        self.assertEqual(len(first_level), 2 + 1 + 1 + 11 + 5 + 5 + 3, 'status, co-op, the hidden settings warning; keyboard; P1 two rows and 3 x 3 player rows; 5 rules; 5 HUD rows (status, preset, theme, status icons, colours); 3 guest checks')
+        self.assertEqual(len(first_level), 2 + 1 + 1 + 11 + 5 + 10 + 3, 'status, co-op, the hidden settings warning; keyboard; P1 two rows and 3 x 3 player rows; 5 rules; 10 HUD rows (status, preset, theme, status icons, main menu, menu backdrop, menu backdrop focus, menu anti-aliasing, vanilla HUD, colours); 3 guest checks')
         player_facing = [r for r in walk([x for x in tree if x[0] not in ('controls', 'advanced')])
                          if r[1] not in ('submenu', 'button')]
-        self.assertEqual(len(player_facing), 2 + 1 + 1 + 11 + 5 + 5 + 6 + 6 + 3 + 3,
+        self.assertEqual(len(player_facing), 2 + 1 + 1 + 11 + 5 + 10 + 7 + 6 + 3 + 3,
                          'with the Elements and Battle log pages and the Safety page (three status rows, no button)')
         for page_id in ('players', 'play', 'hud', 'controls', 'safety', 'advanced'):
             for r in walk(top[page_id][2]):
@@ -168,7 +169,6 @@ class TreeTest(unittest.TestCase):
             self.assertEqual(row.default, default, rid)
 
     def test_toggles_list_off_before_on(self):
-        """Every toggle reads Off, then On (or the matching pair): the first option is the "no" and the last the "yes"."""
         pairs = {('Off', 'On'), ('Parked', 'Joined'), ('No', 'Yes'), ('Disarmed', 'Armed'), ('Normal', 'Verbose')}
         for r in walk(self.env.tree()):
             if r[1] == 'toggle':
@@ -180,7 +180,7 @@ class TreeTest(unittest.TestCase):
                 'diagnostics', 'seatToggleKey2', 'seatState2', 'seatPark1', 'hudIdentify1',
                 'hudIdentify2', 'hudOn', 'visionMinimap', 'visionOverheadHp', 'visionOverheadStatus', 'visionCombatLog',
                 'hudDividerVision', 'playerColour1', 'characterColour_VAAN', 'uiSounds1', 'uiSounds2', 'seatDivider1',
-                'hud_partyShrink', 'hud_circlesOff', 'hud_aoeRing']
+                'hud_partyShrink', 'hud_aoeRing']
         for g in gone:
             self.assertNotIn(g, ids, g)
         self.assertFalse([i for i in ids if i.startswith(('playerColour', 'characterColour', 'uiSounds', 'vision'))])
@@ -225,7 +225,6 @@ class TreeTest(unittest.TestCase):
         self.assertIn('Wait', texts['waitPause'])
 
     def test_registration_holds_for_the_blocked_views_too(self):
-        """The page registers whatever the module does; the hidden rows are the settings, never Advanced."""
         mod = self.env.page_mod
         hidden = list(mod.SETTINGS_ROWS.values())
         self.assertEqual(hidden, ['coop', 'players', 'play', 'hud', 'controls', 'keepRunning'])
@@ -235,7 +234,6 @@ class TreeTest(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 class MenuRulesTest(unittest.TestCase):
-    """The instrument: the double refuses what the real Mod Menu refuses (so the page tests below mean something)."""
 
     def setUp(self):
         self.env = PageEnv()
@@ -283,7 +281,6 @@ class MenuRulesTest(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 class RefreshTest(unittest.TestCase):
-    """The page's redraw timer against the enforcing Mod Menu, in every state the page can be in: zero refusals."""
 
     def setUp(self):
         self.env = PageEnv()
@@ -387,7 +384,6 @@ class RefreshTest(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 class RowBehaviourTest(unittest.TestCase):
-    """Each player-facing row writes its own field and nothing else."""
 
     def setUp(self):
         self.env = PageEnv()
@@ -415,8 +411,6 @@ class RowBehaviourTest(unittest.TestCase):
         self.assertEqual(self.st.state.play.waitPause, 'ALL')
 
     def test_the_hud_theme_row_cycles_the_themes(self):
-        """Phase 8: the HUD theme row names the chosen theme; a press moves to the next one (the built-ins without the
-        module; native's list, player themes included, when it answers). The default is stored as ''."""
         P, st = self.P, self.st
         self.assertEqual(st.state.battleHud.theme, '')
         self.assertEqual(P.themeText(), 'Bold Modern')
@@ -448,9 +442,6 @@ class RowBehaviourTest(unittest.TestCase):
         self.assertEqual(P.themeText(), 'gone-theme (not found; using default)')
 
     def test_the_hud_theme_row_says_when_native_fell_back(self):
-        """Nit: native's list flags the theme it draws (ACTIVE 4) and the one the applied settings ask for (SELECTED 8).
-        Chosen, selected and drawn: its name. Chosen and selected but the default (DEFAULT 2) drawn (broken after the
-        scan, or its textures failed): "<name> (using default)"."""
         P, st = self.P, self.st
         lists = self.env.lua.eval("""function(flags_bold, flags_mine) return {count = 4, refused = 0, scans = 1, entries = {
             {id = 'legacy-bold', name = 'Bold Modern', flags = flags_bold},
@@ -471,8 +462,6 @@ class RowBehaviourTest(unittest.TestCase):
         self.assertEqual(P.themeText(), 'Bold Modern')
 
     def test_using_default_only_when_the_default_is_drawn(self):
-        """Review (12.9): "(using default)" only when the ACTIVE theme carries the DEFAULT flag (2). Chosen and selected
-        while another theme that is not the default is drawn (a switch in flight): the chosen name, no claim."""
         P, st = self.P, self.st
         lists = self.env.lua.eval("""function(fb, fh, fc, fm) return {count = 4, refused = 0, scans = 1, entries = {
             {id = 'legacy-bold', name = 'Bold Modern', flags = fb},
@@ -626,7 +615,6 @@ class RowBehaviourTest(unittest.TestCase):
 
 
 class GuestIssueTest(unittest.TestCase):
-    """0.1.54: the page says why a joined guest is silent, from the settings alone."""
 
     def setUp(self):
         self.env = PageEnv()
@@ -685,7 +673,6 @@ class GuestIssueTest(unittest.TestCase):
 
 
 class TimerRefreshTest(unittest.TestCase):
-    """0.1.54: the 100 ms timer polls the bridge but redraws only when something changed or once a second."""
 
     def setUp(self):
         self.env = PageEnv()
@@ -760,8 +747,6 @@ def settings_files(vision='false', manifesto='false', towns='true', guest='true'
 
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 class SafetyPageTest(unittest.TestCase):
-    """The Safety page: warnings for the two options that break co-op, and "Restore Legacy settings". Everything is text
-    in rows (no dialog), the restore needs a second press, and only the required keys of the four files are written."""
 
     def make(self, **files):
         env = PageEnv(files=settings_files(**files))

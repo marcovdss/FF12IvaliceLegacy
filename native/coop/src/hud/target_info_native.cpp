@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the native TARGET INFO give-back and the target mode's aim (see target_info_native.h).
 #include "hud/target_info_native.h"
 
 #include "control/control.h"
@@ -17,7 +16,7 @@ namespace {
 
 namespace gf = facts;
 
-// The facts other modules already read, restated here: they must stay the same addresses.
+// Restated facts other modules read must stay the same addresses.
 static_assert(gf::RENDER_FLAGS == snapfacts::RENDER_FLAGS && gf::RENDER_UI == snapfacts::RENDER_UI,
               "the UI drawn flag is the snapshot's");
 static_assert(gf::PAUSE_PRIMARY == ilc::firewall::facts::PAUSE_PRIMARY &&
@@ -31,7 +30,6 @@ static_assert(gf::FRONTEND_ACTIVE == ilc::interaction::facts::FRONTEND_ACTIVE &&
               "the frontend flag and the registry layout are the interaction module's");
 static_assert(gf::ACTOR_BATTLE == snapfacts::ACTOR_BATTLE, "the battle record pointer is the snapshot's");
 
-// ---- the TI-V rows ------------------------------------------------------------------------------------------------
 constexpr bool same_id(const char* a, const char* b)
 {
     while (*a != '\0' && *a == *b) {
@@ -82,7 +80,7 @@ constexpr uint32_t pin_u16(uint32_t k, uint32_t at)
 {
     return static_cast<uint32_t>(pin_byte(k, at)) | static_cast<uint32_t>(pin_byte(k, at + 1)) << 8;
 }
-// The global a RIP-relative operand names (disp32 at `at`, instruction end at `end`).
+// disp32 at `at`, instruction end at `end`.
 constexpr uint64_t rip_target(uint32_t k, uint32_t at, uint32_t end)
 {
     const uint32_t d = pin_u16(k, at) | pin_u16(k, at + 2) << 16;
@@ -110,7 +108,6 @@ static_assert(pin_byte(7, 2) == gf::WINDOW_FLAGS && pin_byte(7, 3) == static_cas
 static_assert(rip_target(8, 17, 21) == gf::UI_MANAGER_PTR && pin_u16(8, 42) == gf::UI_HUD,
               "0x28fe40: mov rcx, [0x209be80]; add rcx, 0x8fa0");
 
-// ---- state ----------------------------------------------------------------------------------------------------------
 counters g_counters;
 uintptr_t g_base = 0;                     // 0 = the pinned base
 volatile uint32_t g_pins = PINS_UNKNOWN;  // co-op thread writes, any thread reads
@@ -136,13 +133,13 @@ struct latch_t {
 };
 struct state_t {
     bool live;
-    bool seen;                // a tick ran (live / off times are meaningful)
-    bool gate_shut;           // the last tick found the gate shut (F8, RENDER off, DRY)
-    uint64_t live_from;       // ours live since (while live)
-    uint64_t off_from;        // ours not live since (while not live)
+    bool seen;                // a tick ran
+    bool gate_shut;           // F8, RENDER off, DRY
+    uint64_t live_from;
+    uint64_t off_from;
     pending_t pending;
-    latch_t given;            // given back in this target-mode session
-    latch_t rejected;         // target that did not resolve (counted once)
+    latch_t given;            // in this target-mode session
+    latch_t rejected;         // counted once
 };
 state_t g;
 volatile uint32_t g_phase = PHASE_IDLE;
@@ -176,17 +173,14 @@ bool pins_now()
     return __atomic_load_n(&g_pins, __ATOMIC_ACQUIRE) == PINS_OK;
 }
 
-// F8 / co-op off means the give-back writes nothing. It may act only while co-op is ON and the
-// RENDER subsystem is live (LIVE mode, armed, bit set, not faulted). With the gate shut, the native window returns
-// at the next target change, as it does without the module.
+// Acts only while co-op is ON and RENDER live; with the gate shut the native window returns at the next target change.
 bool gate_open()
 {
     const int32_t forced = g_force_gate;
     if (forced >= 0) {
         return forced != 0;
     }
-    // Read once per tick: F8 landing just after this read lets at most this one tick's writes through (harmless:
-    // the next tick sees the gate shut and writes nothing more).
+    // Read once per tick: F8 just after lets at most this tick's writes through.
     return control::current_state() == control::STATE_ON && patch::subsystem_live(ILC_SUBSYS_RENDER);
 }
 
@@ -199,7 +193,7 @@ bool live_now(uint64_t now)
     return native_hidden_now(now);
 }
 
-// The target mode's window and target while it holds input focus (0 otherwise).
+// 0 unless the target mode holds input focus.
 uint32_t focused_target(uintptr_t* tmode_out)
 {
     uintptr_t tmode = 0;
@@ -214,7 +208,7 @@ uint32_t focused_target(uintptr_t* tmode_out)
     return target;
 }
 
-// Registry 0, the resolver's checks (generation included), an actor with a battle record.
+// Registry 0, the resolver's checks (generation included), and an actor with a battle record.
 bool resolves(session::game_reader& r, uint32_t target)
 {
     if (target == 0 || ((target >> gf::HANDLE_REGISTRY_SHIFT) & 0x0F) != 0) {
@@ -233,7 +227,7 @@ void set_phase(uint32_t phase, uint32_t target)
     __atomic_store_n(&g_phase, phase, __ATOMIC_RELEASE);
 }
 
-// Withdraws our pending create: bit 0 cleared only while the owner still holds our target and no window is open.
+// Bit 0 is cleared only while the slot still holds this target and no window is open.
 void withdraw(uintptr_t ui)
 {
     uint32_t id = 0;
@@ -248,7 +242,7 @@ void withdraw(uintptr_t ui)
     set_phase(PHASE_IDLE, 0);
 }
 
-// Ours live long enough: any native window under it closes (the game's stale-target close), a pending create goes.
+// Once ours is live long enough, any native window under it closes and a pending create goes.
 void rehide(uintptr_t ui)
 {
     uint64_t window = 0;
@@ -267,7 +261,7 @@ void rehide(uintptr_t ui)
     }
 }
 
-// Our pending create, while ours is still not live: done, superseded, cancelled or given up.
+// Until ours is live: done, superseded, cancelled or given up.
 void follow(uintptr_t ui, uint32_t epoch)
 {
     uint64_t window = 0;
@@ -285,7 +279,7 @@ void follow(uintptr_t ui, uint32_t epoch)
         return;
     }
     if ((state & gf::STATE_PENDING) == 0) {
-        // The game cleared it itself (a new request, the cursor's end): nothing of ours is left to withdraw.
+        // The game cleared it itself (a new request, the cursor's end).
         bump(g_counters.superseded);
         g.given = {true, g.pending.target, epoch};
         g.pending = {};
@@ -335,7 +329,7 @@ void try_open(uintptr_t ui, uint32_t epoch, uint32_t target, uintptr_t tmode)
         bump(g_counters.rejected);
         return;
     }
-    // The id first, then the flag: the HUD's next update creates the window for it.
+    // Id first, then the flag: the HUD's next update creates the window.
     if (!store<uint32_t>(ui + gf::UI_OWNER + gf::OWNER_ID, target)) {
         return;
     }
@@ -368,7 +362,7 @@ bool rows_stock(int32_t* bad)
     return true;
 }
 
-}  // namespace
+}
 
 void attach(uintptr_t image_base)
 {
@@ -425,8 +419,7 @@ void tick(uint64_t now_ms, uint32_t epoch)
     g_live_seen = live ? 1u : 0u;
     if (!gate_open()) {
         g.gate_shut = true;
-        // No reads, no writes. A create already requested is the game's to finish (the HUD update consumes it);
-        // nothing is withdrawn. Our bookkeeping starts over once the gate opens again.
+        // A create already requested is the game's to finish; bookkeeping restarts when the gate opens.
         if (g.pending.active || g_phase != PHASE_IDLE) {
             bump(g_counters.gated);
         }
@@ -439,15 +432,14 @@ void tick(uint64_t now_ms, uint32_t epoch)
         return;
     }
     if (g.gate_shut) {
-        // The gate just opened (co-op back on, RENDER back on): ours needs a beat or two to go live again, so both
-        // clocks start over. The 500 ms off rule then applies afresh and no native window flashes beside ours.
+        // Both clocks restart so the 500 ms off rule applies afresh and no native window flashes beside ours.
         g.gate_shut = false;
         g.live_from = now_ms;
         g.off_from = now_ms;
     }
     const bool armed = pins_now() && __atomic_load_n(&detail_ti::g_attached, __ATOMIC_ACQUIRE) != 0;
     if (!armed && !g.pending.active) {
-        return;   // off (a TI-V row off, not compared yet, TI-01 not attached): no game memory is even read
+        return;   // no game memory is even read
     }
     uintptr_t ui = 0;
     if (!load(global(gf::UI_MANAGER_PTR), &ui) || ui == 0) {
@@ -456,7 +448,7 @@ void tick(uint64_t now_ms, uint32_t epoch)
         return;
     }
     if (g.pending.active && g.pending.ui != ui) {
-        g.pending = {};   // a new UI manager: the HUD was created again (its creation clears the owner)
+        g.pending = {};   // a new UI manager: the HUD was recreated, which clears the slot
         set_phase(PHASE_IDLE, 0);
     }
     if (!armed) {
@@ -473,7 +465,7 @@ void tick(uint64_t now_ms, uint32_t epoch)
         }
         if (now_ms - g.live_from >= REHIDE_MS) {
             rehide(ui);
-            g.given = {};   // ours took over again: a later stop may give the window back again
+            g.given = {};   // a later stop may give the window back again
             if (g_phase == PHASE_GIVEN) {
                 set_phase(PHASE_IDLE, 0);
             }
@@ -487,7 +479,7 @@ void tick(uint64_t now_ms, uint32_t epoch)
     uintptr_t tmode = 0;
     const uint32_t target = focused_target(&tmode);
     if (target == 0) {
-        g.given = {};      // the target-mode session ended (or never began): the next one may be given back
+        g.given = {};      // the target-mode session ended: the next one may be given back
         g.rejected = {};
         return;
     }
@@ -561,4 +553,4 @@ int32_t test_pin_row(uint32_t k)
     return k < PIN_ROWS ? PIN[k] : -1;
 }
 
-}  // namespace ilc::hud::target_info::giveback
+}

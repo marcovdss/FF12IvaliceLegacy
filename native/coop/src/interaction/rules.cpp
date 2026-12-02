@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the pure interaction rules (see rules.h).
 #include "interaction/rules.h"
 
 #include <string.h>
@@ -132,4 +131,4 @@ uint32_t hold_driver(const hold_state& h)
     return (h.active && h.opened) ? h.seat : 0u;
 }
 
-}  // namespace ilc::interaction
+}

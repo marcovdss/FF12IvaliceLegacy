@@ -1,22 +1,3 @@
-"""Host tests for the seam's loopback codec, the replays it is checked with, and the soak simulator. No game run,
-nothing deployed.
-
-* static: the codec is compiled into the host-test DLL only (ILC_LOOPBACK_CODEC and testsupport/loopback.cpp are
-  never part of the shipped build), and the hooks sit at every handover of the three message families: the input
-  service's tick (frames, action frames, control view), the command queue (post_command, drain_events) and the
-  five view publishes the HUD passes draw from;
-* input replay: one hour of a scripted, deterministic input stream (three pads, keys, focus changes, seat commands
-  through the bridge, settings regenerations) through the input_replay device world and the manual input service;
-  every 20 ms the edge deltas, bridge events, snapshot frames, action frames, control view and pad mirror are
-  digested (value bytes only). Codec on and off give the same digest; a deliberately lossy codec does not;
-* HUD replay: one hour of view variants (snapshot, menus, party rows, Target Info, battle log) published every
-  20 ms and composed by the frame driver at 60 frames per second; the digest covers each frame's result, commands
-  and text. Codec on and off give the same digest; a lossy codec does not;
-* soak: eight simulated hours of all of it together, plus the co-op switches (kill switch by command and by key),
-  captures, battle-log traffic through its event ring, game-thread jobs, 3 s liveness stalls and settings
-  regenerations: every queue and ring stays bounded, nothing that must stay flat moves, and the process does not
-  grow. ILC_LOOPBACK_REPORT=<file> writes the measured values as JSON.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -174,9 +155,6 @@ class HudPools(ctypes.Structure):
 
 
 def hud_pools(frame_hz=60):
-    """Variants of every view, from the HUD tests' own fixtures: 1-4 party rows with timed statuses, the boss gauge,
-    seat targets; 0-4 open menu windows of each kind; stock and reduced party lists; Target Info with and without
-    drops and statuses; the battle log with 0-20 lines, folded and expanded."""
     import test_coop_hud_battle_log as tbl
     import test_coop_hud_driver as thd
     import test_coop_hud_menus as thm
@@ -246,7 +224,6 @@ def hud_pools(frame_hz=60):
 
 
 class HudBase(unittest.TestCase):
-    """The HUD world (the patch layer installed, armed and LIVE on the image twin) and the elements' reset."""
 
     @classmethod
     def setUpClass(cls):

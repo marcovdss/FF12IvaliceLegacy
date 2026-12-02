@@ -1,5 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the player options word, the arm mask a record asks for, the Wait
-// rule's ANY/ALL choice, the guests' PAUSE, and the hook.log lines (ILCT_Opt*, ILCT_Log*).
+// Host tests only: the options word, arm mask, Wait ANY/ALL, guests' PAUSE and hook.log lines.
 #include <windows.h>
 
 #include <string.h>
@@ -14,7 +13,7 @@ using namespace ilc;
 
 namespace {
 
-// The capture sink: every line the drain hands over, NUL-separated, with its level byte in front.
+// NUL-separated lines, each with its level byte in front.
 SRWLOCK g_capture_lock = SRWLOCK_INIT;
 char g_capture[16384];
 uint32_t g_capture_used = 0;
@@ -33,7 +32,7 @@ void capture_sink(uint32_t level, const char* text)
     ReleaseSRWLockExclusive(&g_capture_lock);
 }
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -60,7 +59,6 @@ uint32_t ILCT_FwGuestPulseMay(uint32_t pressed, uint32_t held, int32_t native_sc
     return firewall::guest_pulse(pressed, held, native_screen != 0, may_pause != 0);
 }
 
-// ---- hook.log ----------------------------------------------------------------------------------------------------------
 int32_t ILCT_LogPost(uint32_t level, const char* text, int32_t verbose)
 {
     return log::post(level, text, verbose != 0) ? 1 : 0;
@@ -77,7 +75,7 @@ uint32_t ILCT_LogDrain(void) { return log::drain(); }
 void ILCT_LogSetVerbose(int32_t on) { log::set_verbose(on != 0); }
 void ILCT_LogStats(log::counters* out) { memcpy(out, const_cast<const log::counters*>(log::stats()), sizeof(*out)); }
 
-// on: 1 = the capture sink, 0 = none (the drain looks the loader's logger up, which a test process does not have).
+// 0: none; the drain looks up the loader's logger, which a test process lacks.
 void ILCT_LogCapture(int32_t on)
 {
     AcquireSRWLockExclusive(&g_capture_lock);
@@ -87,7 +85,7 @@ void ILCT_LogCapture(int32_t on)
     log::test_set_sink(on != 0 ? capture_sink : nullptr);
 }
 
-// The captured lines: returns the bytes copied (level byte + text + NUL, line after line); *lines = the line count.
+// Level byte + text + NUL per line; *lines = the line count.
 uint32_t ILCT_LogCaptured(char* out, uint32_t cap, uint32_t* lines)
 {
     AcquireSRWLockExclusive(&g_capture_lock);

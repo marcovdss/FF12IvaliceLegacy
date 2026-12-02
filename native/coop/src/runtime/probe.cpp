@@ -1,13 +1,10 @@
-// Ivalice Legacy co-op module: fault-safe byte copy (see probe.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
 #include "runtime/probe.h"
 
-// ilc_probe_copy_raw(dst = RCX, src = RDX, count = R8) -> EAX 0 = copied, 1 = faulted.
-// A leaf routine: it touches no stack and no non-volatile register, so it needs no unwind data. Only the two
-// instructions between ilc_probe_guard_begin and ilc_probe_guard_end may fault; the handler sends such a
-// fault to ilc_probe_fault.
+// ilc_probe_copy_raw(dst = RCX, src = RDX, count = R8) -> EAX 0 = copied, 1 = faulted. Leaf: no stack, no
+// non-volatile register, no unwind data. Only the two instructions between the guard labels may fault.
 asm(".text\n"
     ".p2align 4\n"
     ".globl ilc_probe_copy_raw\n"
@@ -34,11 +31,7 @@ asm(".text\n"
     "    movl $1, %eax\n"
     "    ret\n");
 
-// ilc_probe_load_raw(dst = RCX, src = RDX, width = R8: 1, 2, 4 or 8) -> EAX 0 = loaded, 1 = faulted.
-// One load of exactly that width (a naturally aligned load is a single access the game's own writes cannot tear),
-// then one store to the module's buffer. Only the instructions between ilc_probe_load_begin and ilc_probe_load_end
-// may fault; the handler sends such a fault to ilc_probe_fault. A leaf like the copy loop: no stack, no
-// non-volatile register.
+// width 1, 2, 4 or 8: one aligned load the game's writes cannot tear, then one store. Leaf like the copy loop.
 asm(".text\n"
     ".p2align 4\n"
     ".globl ilc_probe_load_raw\n"
@@ -93,8 +86,7 @@ void* g_handler = nullptr;
 
 LONG CALLBACK probe_handler(EXCEPTION_POINTERS* info)
 {
-    // Guard-page hits are not ours to handle: the guard belongs to its owner. caller_range_usable() keeps the
-    // probe away from guard pages in the first place.
+    // Guard-page hits belong to whoever set the guard; caller_range_usable() keeps the probe away from them.
     const DWORD code = info->ExceptionRecord->ExceptionCode;
     if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_IN_PAGE_ERROR && code != EXCEPTION_GUARD_PAGE) {
         return EXCEPTION_CONTINUE_SEARCH;
@@ -108,9 +100,8 @@ LONG CALLBACK probe_handler(EXCEPTION_POINTERS* info)
         return EXCEPTION_CONTINUE_SEARCH;
     }
     if (code == EXCEPTION_GUARD_PAGE) {
-        // Only a checked read (read_game's cached region, copy_from_checked) can get here: the page became a guard
-        // page after its region was probed. The system cleared the guard bit on this hit; it belongs to the page's
-        // owner (a thread stack grows through it), so it is set again before the read fails.
+        // Only a checked read gets here: the page became a guard page after probing. The system cleared the bit; set it
+        // again for the stack that grows through it, then fail.
         const ULONG_PTR at = info->ExceptionRecord->NumberParameters >= 2
                                  ? info->ExceptionRecord->ExceptionInformation[1]
                                  : 0;
@@ -139,14 +130,14 @@ bool ensure_handler()
         g_handler = handler;
         __atomic_store_n(&g_state, handler != nullptr ? READY : FAILED, __ATOMIC_RELEASE);
     }
-    // Another thread is installing: AddVectoredExceptionHandler takes microseconds.
+    // Another thread is installing.
     while ((state = __atomic_load_n(&g_state, __ATOMIC_ACQUIRE)) == INSTALLING) {
         __builtin_ia32_pause();
     }
     return state == READY;
 }
 
-// Removes the handler when the module unloads, so no handler ever points into unmapped code.
+// No handler may outlive the module's code.
 struct handler_teardown {
     ~handler_teardown()
     {
@@ -162,9 +153,7 @@ handler_teardown g_teardown;
 
 volatile uint64_t g_queries = 0;
 
-// Per call site: VirtualQuery calls and hot-cache misses, keyed by the return address of the probe entry point (an
-// offset in this module; 1 = outside it). A fixed open-addressed table filled by compare-and-swap; a site that finds
-// it full is counted as lost. Read by the developer report (probe_sites) to name the sites that keep querying.
+// Per call-site query/miss counts keyed by return-address RVA (1 = outside this module); full table counts as lost.
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 struct site_slot {
     volatile uint32_t rva;
@@ -211,8 +200,7 @@ void count_query(const void* site)
     note_site(site, 1, 0);
 }
 
-// One VirtualQuery: the region around `address` and whether the probe may read it (committed, neither PAGE_GUARD nor
-// PAGE_NOACCESS). False if the query itself failed (no region known).
+// False if the query itself failed.
 bool query_region(const void* address, uintptr_t* begin, uintptr_t* end, bool* usable, const void* site)
 {
     MEMORY_BASIC_INFORMATION info;
@@ -226,8 +214,7 @@ bool query_region(const void* address, uintptr_t* begin, uintptr_t* end, bool* u
     return *end > *begin;
 }
 
-// Every page of [address, address + count) is committed and neither PAGE_GUARD nor PAGE_NOACCESS. Read or
-// write permission is left to the probe: a fault there is an ordinary access violation and is caught.
+// Read/write permission is left to the probe: a fault there is caught.
 bool caller_range_usable(const void* address, size_t count, const void* site)
 {
     const uintptr_t start = reinterpret_cast<uintptr_t>(address);
@@ -265,7 +252,7 @@ bool probe_copy(void* dst, const void* src, size_t count, const void* caller_sid
     return ilc_probe_copy_raw(dst, src, count) == 0;
 }
 
-}  // namespace
+}
 
 namespace ilc {
 
@@ -325,29 +312,24 @@ bool copy_from_checked(void* dst, const void* src, size_t count)
     return ilc_probe_copy_raw(dst, src, count) == 0;
 }
 
-// ---- hot-path reads (probe.h) ---------------------------------------------------------------------------------------
 namespace {
 
-// One per thread that reads through read_game/load_game/store_game/game_region. `owner` is claimed once
-// (compare-and-swap from 0); after that only the owning thread touches the rest of its slot, so nothing here takes a
-// lock. A thread id the system reuses inherits the slot, which is harmless: the entries are only regions, probed again
-// within HOT_TTL_MS. An entry is a region VirtualQuery described: readable (a read inside it skips the query) or not
-// (a read starting inside it fails without one: free, reserved, guard or no-access memory).
+// One per thread; claimed once by CAS, then touched only by its thread. Unreadable entries fail a read without a query.
 struct alignas(64) hot_cache {
     uint32_t generation;          // g_hot_generation when the entries were taken
-    uint32_t used;                // entries in use
-    uint32_t next;                // the entry the next miss replaces once all are used
+    uint32_t used;
+    uint32_t next;                // replaced by the next miss once all are used
     uint32_t reserved;
-    uint64_t filled_ms;           // GetTickCount64 when the first entry went in (HOT_TTL_MS from then)
-    volatile uint64_t hits;       // written by the owner only
+    uint64_t filled_ms;           // GetTickCount64 at the first entry
+    volatile uint64_t hits;       // written by its thread only
     volatile uint64_t misses;
-    volatile uint64_t failed;     // reads refused by an unreadable entry
+    volatile uint64_t failed;     // refused by an unreadable entry
     uintptr_t begin[HOT_REGIONS];
     uintptr_t end[HOT_REGIONS];
-    uint8_t bad[HOT_REGIONS];     // 1 = the region is not readable
+    uint8_t bad[HOT_REGIONS];     // 1 = not readable
 };
 
-volatile uint32_t g_hot_owner[HOT_SLOTS] = {};  // thread id per slot (0 = free)
+volatile uint32_t g_hot_owner[HOT_SLOTS] = {};  // thread id per slot, 0 = free
 hot_cache g_hot[HOT_SLOTS];
 volatile uint32_t g_hot_generation = 1;
 volatile uint32_t g_hot_enabled = 1;
@@ -373,10 +355,9 @@ hot_cache* hot_mine()
             return &g_hot[k];
         }
     }
-    return nullptr;  // every slot taken: the uncached path
+    return nullptr;  // every slot taken: uncached path
 }
 
-// Drops every entry when the generation moved on or the entries are older than HOT_TTL_MS.
 void hot_refresh(hot_cache& c)
 {
     const uint32_t generation = __atomic_load_n(&g_hot_generation, __ATOMIC_ACQUIRE);
@@ -392,7 +373,7 @@ void hot_refresh(hot_cache& c)
     }
 }
 
-// The entry whose region holds address `a`, or -1.
+// -1 if none.
 int32_t hot_find(const hot_cache& c, uintptr_t a)
 {
     for (uint32_t k = 0; k < c.used; ++k) {
@@ -416,9 +397,7 @@ void hot_drop(hot_cache& c, int32_t k)
     c.next = 0;
 }
 
-// Queries the region around `a` and keeps it when it is readable. The entry; -1 when the query failed; -2 when the
-// region is not readable (not kept: memory the game commits there later must be readable at once, so an unreadable
-// region is asked about again on every read that starts in it).
+// -1 when the query failed; -2 unreadable and not kept, since the game may commit there later.
 int32_t hot_probe(hot_cache& c, uintptr_t a, const void* site)
 {
     uintptr_t begin = 0;
@@ -448,8 +427,7 @@ int32_t hot_probe(hot_cache& c, uintptr_t a, const void* site)
 
 enum hot_answer { HOT_READ, HOT_REFUSE, HOT_FULL };
 
-// Whether [a, e) may be accessed without a VirtualQuery: HOT_READ (inside a readable region), HOT_REFUSE (starts in an
-// unreadable one), HOT_FULL (the uncached path decides: no cache, a region boundary inside the range, or no answer).
+// HOT_FULL defers to the uncached path: no cache, a region boundary in range, or no answer.
 hot_answer hot_decide(hot_cache* c, uintptr_t a, uintptr_t e, const void* site, int32_t* entry)
 {
     *entry = -1;
@@ -466,7 +444,7 @@ hot_answer hot_decide(hot_cache* c, uintptr_t a, uintptr_t e, const void* site, 
         k = hot_probe(*c, a, site);
         if (k == -2) {
             c->failed = c->failed + 1;
-            return HOT_REFUSE;   // what the fully checked path would answer, without its second query
+            return HOT_REFUSE;   // what the checked path would answer, without its second query
         }
         if (k < 0) {
             return HOT_FULL;
@@ -480,7 +458,7 @@ hot_answer hot_decide(hot_cache* c, uintptr_t a, uintptr_t e, const void* site, 
     return e <= c->end[k] ? HOT_READ : HOT_FULL;
 }
 
-// The copy of read_game/store_game: `game` is the game-side address.
+// `game` is the game-side address.
 bool hot_copy(void* dst, const void* src, size_t count, const void* game, bool write, const void* site)
 {
     if (count == 0) {
@@ -494,7 +472,7 @@ bool hot_copy(void* dst, const void* src, size_t count, const void* game, bool w
         if (ensure_handler() && ilc_probe_copy_raw(dst, src, count) == 0) {
             return true;
         }
-        hot_drop(*c, k);  // freed or re-protected since (or not writable): checked afresh
+        hot_drop(*c, k);  // freed or re-protected since: checked afresh
         break;
     case HOT_REFUSE:
         return false;
@@ -504,7 +482,7 @@ bool hot_copy(void* dst, const void* src, size_t count, const void* game, bool w
     return probe_copy(dst, src, count, write ? dst : src, site);
 }
 
-}  // namespace
+}
 
 bool read_game(void* dst, const void* src, size_t count)
 {
@@ -586,7 +564,6 @@ probe_counters probe_stats()
 
 uint32_t probe_sites(probe_site* out, uint32_t cap)
 {
-    // The `cap` sites with the most queries + misses (a selection over the fixed table).
     uint8_t taken[PROBE_SITE_SLOTS] = {};
     uint32_t n = 0;
     for (; n < cap; ++n) {
@@ -620,4 +597,4 @@ void test_set_hot_reads(bool on)
     invalidate_game_regions();
 }
 
-}  // namespace ilc
+}

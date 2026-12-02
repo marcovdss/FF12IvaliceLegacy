@@ -1,23 +1,3 @@
-"""Image-twin drills for the co-op patch layer: the real MinHook transaction against FFXII_TZA.exe mapped at its
-preferred base (0x120000) in this test process, with real threads parked inside the displaced bytes. No game run,
-nothing deployed; the exe is only read (point IVALICE_LEGACY_GAME at a copy; its SHA-256 is pinned by sites.inc).
-
-* Parked threads are created suspended and never run while parked; each one's RIP is set to an instruction
-  boundary inside a hook window (every boundary of every PATCH row, window starts included). They are what the
-  quiescence probe and MinHook's freeze see.
-* The test DLL's own import slots for the heap, VirtualAlloc/Free, the CRT allocator and Suspend/ResumeThread are
-  pointed at counting wrappers, so every drill counts allocations, leaks and allocations made while any thread is
-  suspended (must be zero: a suspended thread may hold a heap lock).
-
-Drills: a wrong expected byte in any window gives zero writes (image, protections, near-image allocations, MinHook
-calls, suspensions); a thread inside a window makes the install retry and then commit once it has left, or refuse
-with zero writes if it never leaves; threads that enter a window after the clean probe are moved into the
-trampolines by MinHook (and run equivalently there, by unicorn) and moved back by every rollback path (a thread
-parked at an instruction start of one of the 16 call rows stays where it is: only the rel32 changes, and from there
-the hooked code runs like the original); the
-rolled-back image is byte-identical; a row whose restore fails keeps its trampoline as the stub's continuation; a
-site changed between create and enable aborts with nothing enabled; a full cycle leaks nothing.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -65,7 +45,6 @@ def declare(d):
 
 
 def boundaries(twin) -> list[tuple[int, int]]:
-    """(row, offset) for every instruction start inside every PATCH row's hook window."""
     cs = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
     out = []
     for row in twin.patch:
@@ -123,7 +102,6 @@ class ImageTwinDrillTest(unittest.TestCase):
         return c
 
     def park(self, count: int) -> list[int]:
-        """Creates `count` parked threads; returns each one's start RIP (outside every window)."""
         self.assertEqual(self.d.ILCT_ParkCreate(count), count)
         return [self.d.ILCT_ParkGetRip(k) for k in range(count)]
 
@@ -152,10 +130,7 @@ class ImageTwinDrillTest(unittest.TestCase):
             for insn in cs.disasm(checked(r)[:r['hook_len']], site):
                 if insn.mnemonic == 'call':
                     self.assertEqual(insn.address + insn.size, site + r['hook_len'], r['id'])
-        # 35 instruction starts inside hook windows (the three NPC guard windows hold two instructions each; FP-01's
-        # push/sub and FP-04's two loads add one each; LG-01's three pushes add two; HR-01's four pushes add three and
-        # HR-02's two moves one).
-        self.assertEqual(len(self.points), len(self.twin.patch) + 35, 'window boundaries changed: review the drills')
+        self.assertEqual(len(self.points), len(self.twin.patch) + 36, 'window boundaries changed: review the drills')
 
     # ---- wrong expected byte -> zero writes, threads parked ----
     def test_wrong_expected_byte_in_any_window_gives_zero_writes_with_threads_parked(self):
@@ -163,13 +138,6 @@ class ImageTwinDrillTest(unittest.TestCase):
         private = near_private()
         handles = handle_count()
         cases = 0
-        # An OPTIONAL row (flag 0x08: the HUD frame hook, the native TARGET INFO open, the two party-row HP colour
-        # rows, the seat diamonds' overhead pass call, the stock ring call, the battle log feed and its five per-hit and
-        # kill reward copies, the guests' interaction prompt call, the overlay's present call, the two treasure-log rows)
-        # that is not stock is skipped instead of refusing; the
-        # HUD and prompt suites drill that. Every other
-        # PATCH row
-        # refuses with zero writes.
         refusing = [row for row in self.twin.patch if not self.twin.rows[row]['flags'] & 0x08]
         for row in refusing:
             r = self.twin.rows[row]
@@ -195,7 +163,7 @@ class ImageTwinDrillTest(unittest.TestCase):
         for k, address in enumerate(self.sites):
             self.assertEqual(self.d.ILCT_ParkGetRip(k), address, 'a parked thread moved')
         self.assertEqual(cases, sum(2 if self.twin.rows[r]['hook_len'] > 1 else 1 for r in refusing))
-        self.assertEqual(len(self.twin.patch) - len(refusing), 16, 'sixteen optional rows')
+        self.assertEqual(len(self.twin.patch) - len(refusing), 25, 'twenty-five optional rows')
 
     # ---- RIP in a window -> retry, then commit ----
     def test_rip_in_range_retries_then_commits(self):
@@ -307,7 +275,6 @@ class ImageTwinDrillTest(unittest.TestCase):
         self.assert_no_allocation_while_suspended()
 
     def check_relocated_threads_run_like_the_original(self, moved: dict):
-        """Unicorn: from each relocated RIP, the trampoline does what the original bytes do from the parked RIP."""
         if pe.unicorn is None:
             self.skipTest('unicorn not installed')
         emu = pe.Emulator(self.twin)
@@ -341,9 +308,6 @@ class ImageTwinDrillTest(unittest.TestCase):
 
     # ---- rollback continuation and the last look before the enable ----
     def test_row_left_hooked_by_rollback_continues_through_its_trampoline(self):
-        """One row's disable is really skipped, so its E9 stays. Its stub must continue at MinHook's trampoline for
-        that row (the pointer MH_CreateHook returned), and execution from the site must reach the stock
-        continuation. Control: with the continuation pointed at the site, the same run never leaves (a loop)."""
         row = self.twin.index['FW-01']  # lea eax,[rdx-0xB]; cmp eax,0x10
         r = self.twin.rows[row]
         site = TWIN_BASE + r['rva']
@@ -397,7 +361,7 @@ class ImageTwinDrillTest(unittest.TestCase):
                 self.assertEqual((b['exit'], b['calls'], b['gpr'], b['rflags']),
                                  (a['exit'], a['calls'], a['gpr'], a['rflags']))
         slot = self.twin.addresses.tramp_array + 8 * row
-        emu.uc.mem_write(slot, struct.pack('<Q', site))  # control: the bug this guards against
+        emu.uc.mem_write(slot, struct.pack('<Q', site))
         with self.assertRaisesRegex(AssertionError, 'did not leave'):
             emu.run(site, inside, pe.random_state(random.Random(1)))
 
@@ -442,8 +406,6 @@ class ImageTwinDrillTest(unittest.TestCase):
                 self.assertEqual(near_private(), private)
                 cases.append(label)
         with self.subTest('gate now matches'):
-            # The gate differs at preflight (IN-06 is skipped), then a writer restores it before the enable: the
-            # decision no longer holds, so nothing is enabled.
             self.twin.reset()
             address = TWIN_BASE + self.twin.rows[gate]['rva']
             original = ctypes.string_at(address, 1)[0]
@@ -463,8 +425,6 @@ class ImageTwinDrillTest(unittest.TestCase):
         private = near_private()
         handles = None
         for cycle in range(5):
-            # The first two cycles in a process create one lazily-made, process-lifetime system handle (measured:
-            # +1 once in cycle 2, then flat for six more cycles); measure the three cycles after them.
             if cycle == 2:
                 handles = handle_count()
                 self.d.ILCT_CountersReset()

@@ -1,66 +1,39 @@
--- Accessory effects: accessories are wild cards outside Proficiency. Each effect is a stage in the hybrid stage format
--- (event, conditions, effects), but worn rather than trained: fixed values, no Clan rank, no Writ, and it never reads
--- the job. The Proficiency runtime (proficiency_runtime.lua) dispatches the wearer's stages from the same Forge hooks
--- and applies the result through R.apply, so every proven budget holds for accessories too: statuses go through the
--- immunity checks (R.mayAdd) and the duration rule (a shorter grant never cuts a longer one), charge pushes through the
--- per-foe allowance (no accessory pushes), and no accessory returns MP or grants Bravery.
---
--- House rules (Marco, 2026-11-16: "Haste is haste", "nothing hurts its own wearer"):
---   * A worn status counts everywhere the game asks for it: no accessory hides its status from any job or hybrid.
---   * An accessory grants a status at most once per fight, never refreshes it (a grant is skipped while the status is
---     held), and never grants Bravery. Hermes Sandals' opening Haste is the one such grant.
---   * No accessory debuffs or harms its own wearer, whatever their role.
---
--- Rules:
---   * Each accessory counts once, in either slot (the same id in both slots runs its stages once).
---   * One accessory damage rider per action: when two would raise one action's damage, only the larger applies.
---   * At most one accessory charge bonus per action (the larger).
---   * No accessory stage copies a Proficiency stage: the same event, the same conditions and the same first effect.
---     attach() drops any stage that copies a hybrid stage and says so in the log (the base lines are checked offline).
---
--- Party memory (per foe, cleared on load and map change): the element of the last party hit or damage spell on it and
--- who dealt it, who landed each ailment it holds, a Spotter mark, and which Oil a Gillie Boots wearer already used.
+-- Accessory effects: worn stages in the hybrid stage format (fixed values, no Clan rank, never reads the job), dispatched
+-- by the Proficiency runtime and applied through R.apply, so immunity checks and duration rules hold.
+-- A grant happens at most once per fight and never refreshes; one damage rider and one charge bonus per action (the larger);
+-- each accessory counts once in either slot; attach() drops any stage that copies a hybrid stage.
 local A = {version = '0.2.0'}
 
 A.ID = {rubicante = 4437, barbariccia = 4438, mistflow = 4440, hyperWrist = 4444, braver = 4451, elmdore = 4464,
         indigo = 4462, cameo = 4468, nishijin = 4469, shinobi = 4472, hermes = 4473, gillie = 4474}
 
 local h = 0.5
--- Stage = {event, conditions (all must hold) or nil, effects}. Effects: {'quick', percent} (your next action charges
--- faster), {'dmg', percent}, {'foe', status, durationScale}, {'self', status, durationScale, fresh = true},
--- {'mark'} (Spotter), {'dmgNext', percent, seconds} (your next damage spell), {'heal', percent} (the wearer heals that
--- share of its own max HP, never past full).
+-- Stage = {event, conditions or nil, effects}. Effects: {'quick', percent}, {'dmg', percent}, {'foe', status, durationScale},
+-- {'self', status, durationScale, fresh = true}, {'mark'}, {'dmgNext', percent, seconds}, {'heal', percent} (never past full).
 A.STAGES = {
-  -- Hermes Sandals, Opening stride: at the start of each fight the wearer gains a real, full-length Haste unless it is
-  -- already Hasted. The Haste is an ordinary Haste: every job and hybrid reads it (Zanshin II and III, the Hasted hybrid
-  -- stages), and when it ends their own Haste triggers take over. Once per fight, whoever the fight starts with.
+  -- Hermes Sandals: a full-length Haste at the start of each fight unless already Hasted.
   [4473] = {{'fightStart', nil, {{'self', 'haste', 1, fresh = true}}}},
-  -- Elmdore Fang, Drinker: each attack you land on a foe holding Sap or Poison heals you 3% of your max HP. Once per
-  -- attack: a combo's follow-up hits do not count, and neither do the other foes a sweep (a greatsword swing) reaches.
+  -- Elmdore Fang: once per attack; combo follow-ups and other foes of a sweep do not count.
   [4464] = {{'hit', {'sapOrPoison', 'notComboFollow', 'oncePerSwing'}, {{'heal', 3}}}},
-  -- Hyper Wrist, Opportunist: your hit on a foe holding an ailment an ally landed, or a foe an ally Broke or Staggered
-  -- (0.1.44, decisions 2 and 3).
+  -- Hyper Wrist, Opportunist: your hit on a foe holding an ailment an ally landed, or a foe an ally Broke or Staggered.
   [4444] = {{'hit', {'allyAilment'}, {{'quick', 10}}}},
   -- Braver Gloves, Rescue: a foe's physical hit drops an ally to critical HP.
   [4451] = {{'ally', nil, {{'quick', 25}}}},
   -- Nishijin Belt, Burst: your damage spell on the element another member hit that foe with in the last 5 s.
   [4469] = {{'magick', {'allyElement'}, {{'dmg', 20}}}},
-  -- Shinobi Tabi, Vanish: once per fight, a physical hit that drops you to critical HP turns you Invisible (the timed
-  -- status, which the game ends when you act and a damaging magick ends too).
+  -- Invisible is the timed status the game ends when you act; a damaging magick ends it too.
   [4472] = {{'struck', {'dropCritical'}, {{'self', 'invisible', 1, fresh = true}}, once = 'fight'}},
   -- Gillie Boots, Kindling: your first hit on an Oiled foe, once per Oil, Slows it (half duration).
   [4474] = {{'hit', {'oiled', 'firstOnOil'}, {{'foe', 'slow', h}}}},
-  -- Cameo Belt, Spotter: a combo follow-up or a critical hit marks the foe (0.1.43; before, any hit); the next attack on
-  -- it by another member that rolls a dodge cannot be dodged (Forge 34). Shots that never roll a dodge (formula 26
-  -- crossbows, guns) leave the mark for someone else.
+  -- Cameo Belt: shots that never roll a dodge (formula 26 crossbows, guns) leave the mark (Forge 34).
   [4468] = {{'hit', {'comboOrCrit'}, {{'mark'}}}},
   -- Rubicante Ring, Spellcatcher: a foe's spell you bounce with Reflect powers your next damage spell within 10 s.
   [4437] = {{'reflected', nil, {{'dmgNext', 25, 10}}}},
 }
-A.ELEMENT_WINDOW = 5000000     -- clock units (microseconds): Burst reads an ally's element hit up to 5 s old
+A.ELEMENT_WINDOW = 5000000  -- microseconds: Burst reads an ally's element hit up to 5 s old
 A.MARK_WINDOW = 6000000        -- Spotter mark
-A.SWING_WINDOW = 100000         -- one Attack's hits on several foes are processed together (Drinker heals once per swing)
-A.FIGHT_GAP = 30000000         -- no foe seen for 30 s: the next foe starts a new fight (Vanish and Hermes are once per fight)
+A.SWING_WINDOW = 100000  -- one Attack's hits on several foes are processed together (Drinker heals once per swing)
+A.FIGHT_GAP = 30000000  -- no foe seen for 30 s: the next foe starts a new fight
 A.INDIGO_SCALE = 0.5           -- Indigo Pendant: ailments its wearer's Vitality-checked spells land last half as long
 A.SPILL_SHARE = 10             -- Mistflow: the overflow heals the most hurt ally, at most 10% of that ally's max HP
 
@@ -76,15 +49,13 @@ function A.reset()
   fight, lastFoe = fight + 1, nil
 end
 
--- A foe was seen in a fight at `now`; a long quiet gap starts a new fight.
 function A.touch(now)
   if type(now) ~= 'number' then return end
   if lastFoe ~= nil and now - lastFoe > A.FIGHT_GAP then fight = fight + 1 end
   lastFoe = now
 end
 function A.fight() return fight end
--- True once per fight: the caller then sends 'fightStart' to every party member's stages. A new fight (a 30 s gap, a
--- load or a map change) is a new number, so it is true again.
+-- A 30 s gap, a load or a map change starts a new fight number.
 function A.fightStarted()
   if dispatched == fight then return false end
   dispatched = fight
@@ -102,18 +73,15 @@ local function wearerMem(address)
   return m
 end
 
--- ---------- party memory ----------
--- The element mask of a party member's damaging hit or spell on a foe, and who dealt it.
+-- Party memory, per foe, cleared on load and map change.
 function A.noteElement(target, by, mask, now)
   if type(mask) ~= 'number' or mask == 0 or type(target) ~= 'number' then return end
   foeMem(target).element = {mask = mask, by = by, at = now}
 end
--- A party member landed ailment `id` on a foe (its own hit or spell, or a Proficiency effect it caused).
 function A.noteAilment(target, id, by, now)
   if type(target) ~= 'number' or type(id) ~= 'number' then return end
   foeMem(target).ailments[id] = {by = by, at = now}
 end
--- What a hit saw on the foe: a held ailment that is gone is forgotten, and a foe without Oil can be kindled again.
 function A.noteStatus(target, status)
   local m = foe[target]
   if not m then return end
@@ -124,8 +92,7 @@ function A.noteStatus(target, status)
   if not status.oil then m.kindled = nil end
 end
 
--- A party member hit a foe: true when it is a combo follow-up, the same member on the same foe again within `window`
--- clock units (the Proficiency runtime's COMBO_WINDOW). Called for every party hit, whoever wears what.
+-- `window` is the Proficiency runtime's COMBO_WINDOW. Called for every party hit, whoever wears what.
 function A.noteHit(by, target, now, window)
   if type(by) ~= 'number' or type(target) ~= 'number' or type(now) ~= 'number' then return false end
   local prev = lastHit[by]
@@ -133,13 +100,11 @@ function A.noteHit(by, target, now, window)
   return prev ~= nil and prev.target == target and type(window) == 'number' and now - prev.at < window
 end
 
--- ---------- conditions ----------
 local LOCAL = {}
--- This hit is a combo follow-up or a critical hit (not critical HP: that is the hybrid condition of the same name).
+-- Not critical HP: that is the hybrid condition of the same name.
 function LOCAL.comboOrCrit(s)
   return s.hitCombo == true or s.hitCritical == true
 end
--- The foe holds Sap or Poison (Drinker). `targetStatus` is the foe's status set as the hit saw it.
 function LOCAL.sapOrPoison(s)
   local t = s.targetStatus or {}
   return t.sap == true or t.poison == true
@@ -149,12 +114,10 @@ function LOCAL.oncePerSwing(s)
   local drank = wearerMem(s.self).drank
   return not (drank and type(s.now) == 'number' and s.now >= drank and s.now - drank <= A.SWING_WINDOW)
 end
--- This hit starts its Attack: a combo's follow-up hits (the same member on the same foe within the combo window) do not.
 function LOCAL.notComboFollow(s)
   return s.hitCombo ~= true
 end
--- The foe holds an ailment that another party member landed, or another member Broke or Staggered it (0.1.44: the
--- runtime sets allyBroken and allyStaggered from the family module's Broken clock and the push budget).
+-- allyBroken and allyStaggered come from the family module's Broken clock and the push budget.
 function LOCAL.allyAilment(s)
   if s.allyBroken == true or s.allyStaggered == true then return true end
   local m = foe[s.target]
@@ -165,18 +128,15 @@ function LOCAL.allyAilment(s)
   end
   return false
 end
--- Another party member hit this foe with an element of `mask` within the window (also Resonance I's party rhythm, 0.1.44).
 function A.partyElement(target, by, mask, now)
   local m = foe[target]
   local e = m and m.element
   return e ~= nil and e.by ~= by and type(mask) == 'number' and mask & e.mask ~= 0
     and type(now) == 'number' and now - e.at <= A.ELEMENT_WINDOW
 end
--- Another party member hit this foe with an element of this spell within the window.
 function LOCAL.allyElement(s)
   return A.partyElement(s.target, s.self, s.element, s.now)
 end
--- This Oil has not been kindled yet (the Oil an ally's landing recorded, or the one the foe already held).
 function LOCAL.firstOnOil(s)
   local m = foeMem(s.target)
   local landed = m.ailments[A.OIL]
@@ -199,7 +159,6 @@ local function holds(stage, s, ev)
   return true
 end
 
--- ---------- effects ----------
 local function add(a, field, id, scale)
   a[field] = a[field] or {}
   a[field][id] = math.max(a[field][id] or 0, scale or 1)
@@ -220,7 +179,7 @@ local function apply(fx, ev, s, a)
       else add(a, 'casterAdd', S[fx[2]], fx[3]) end
     end
   elseif op == 'heal' then
-    -- the wearer's own max HP, never past full: a heal at full HP writes nothing
+    -- a heal at full HP writes nothing
     local max, now = s.selfMaxHp, s.casterHp
     wearerMem(s.self).drank = s.now     -- this swing has had its heal, whether or not HP was missing
     if type(max) == 'number' and type(now) == 'number' then
@@ -249,7 +208,7 @@ function A.wears(s, id)
   return false
 end
 
--- Decide the wearer's stages for one event. Returns the action table R.apply takes, or nil.
+-- Returns the action table R.apply takes, or nil.
 function A.decide(ev, s)
   local a = {}
   local fired = {}
@@ -308,13 +267,11 @@ function A.spotted(target, by, now)
   return true
 end
 
--- Spellcatcher: a foe's spell bounced off the wearer.
 function A.reflected(s)
   return A.decide('reflected', s)
 end
 
--- Mistflow, Spill: healing that overflows the wearer's max HP heals the most hurt other ally for the overflow, at most
--- SPILL_SHARE % of that ally's max HP. Returns {unit, amount} or nil.
+-- Returns {unit, amount} or nil.
 function A.spill(s, overflow)
   if type(overflow) ~= 'number' or overflow <= 0 then return nil end
   local best
@@ -328,9 +285,8 @@ function A.spill(s, overflow)
   return {unit = best.address, amount = amount}
 end
 
--- Barbariccia Ring, Stormcaller: the wearer's own magick keeps the weather and terrain bonuses (x1.2) Forge 94 gives
--- and skips its penalties (x0.5). Forge 94 skips every rule for a Weatherproof caster, so the adapter asks for the
--- bonuses here. `has(element)` reads the action's elements; weather, wind and terrain are the values Forge 94 reads.
+-- Forge 94 gives weather and terrain bonuses (x1.2) and penalties (x0.5) but skips every rule for a Weatherproof caster,
+-- so the adapter asks for the bonuses here.
 A.WEATHER_BONUS = {
   {'fire', function(w, wind, t) return wind == 2 end},
   {'lightning', function(w, wind, t) return w == 0 or t == 0 end},
@@ -347,7 +303,6 @@ function A.weatherBonus(has, weather, wind, terrain)
   return factor
 end
 
--- ---------- copies ----------
 local function hears(spec, ev)
   if type(spec) == 'table' then
     for _, e in ipairs(spec) do if e == ev then return true end end

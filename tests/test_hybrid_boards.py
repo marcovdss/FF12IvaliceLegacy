@@ -15,8 +15,6 @@ STAGED = os.environ.get('IVALICE_LEGACY_STAGED')
 
 
 def deployed(relative):
-    """A deployed file, or its staged replacement when IVALICE_LEGACY_STAGED names a folder of game-relative files
-    (a release candidate checked before it is installed)."""
     staged = Path(STAGED)/relative if STAGED else None
     return staged.read_bytes() if staged and staged.is_file() else (Path(GAME)/relative).read_bytes()
 
@@ -32,8 +30,6 @@ class HybridNamesTest(unittest.TestCase):
 
 
 class HybridLicenseMovesTest(unittest.TestCase):
-    """BaseJobs 0.7.0 (0.1.35): Telekinesis on Warrior (7), Protectga/Shellga and Dispel/Stona on White Mage (0) only,
-    Achilles on Gunner (2). A hybrid holds a license exactly when one of its parents does."""
 
     def test_moved_licenses_follow_their_new_owner(self):
         boards = json.loads((ROOT/'patches/hybrid_boards.json').read_text(encoding='utf-8'))

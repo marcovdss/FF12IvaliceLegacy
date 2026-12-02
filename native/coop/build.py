@@ -1,17 +1,9 @@
-"""Build the co-op module ivalice-legacy-coop.dll. No game files are read or written.
+"""Build the co-op module ivalice-legacy-coop.dll into native/coop/build/ (or --out). No game files are touched.
 
-The output goes to native/coop/build/ (or --out). Nothing is copied into package/ or into a game folder.
-
-Toolchain pin: MSYS2 UCRT64 g++ 16.2.0 (Rev3) with GNU ld 2.47.20260726, and the exact pacman package versions
-in EXPECTED_PACKAGES (gcc, binutils, mingw-w64 CRT and headers); any other version is refused. The DLL uses the
-normal mingw-w64 DLL start-up (DllMainCRTStartup) on the Universal CRT, with libgcc and libstdc++ linked
-statically, and no exceptions or RTTI. After linking, build.py runs audit_pe.py against pe-allowlist.json and
-fails the build on any finding.
-
-The bridge schema: tools/bridge_schema.cpp is compiled with the same g++ and prints the wire format expanded
-from include/ilc/bridge_abi.h. The result must equal schema/bridge-abi-v1.json byte for byte (LF), or the
-build fails (run with --update-schema after an intended ABI change). The JSON's SHA-256 goes into the DLL and
-comes back in HELLO.
+Toolchain pin: MSYS2 UCRT64 g++ 16.2.0 (Rev3), GNU ld 2.47.20260726 and the pacman versions in EXPECTED_PACKAGES;
+anything else is refused. UCRT, static libgcc and libstdc++, no exceptions or RTTI. The DLL must pass audit_pe.py
+against pe-allowlist.json, and tools/bridge_schema.cpp's output must equal schema/bridge-abi-v1.json byte for byte
+(its SHA-256 comes back in HELLO).
 
   python build.py                  build into native/coop/build/
   python build.py --out DIR        build into DIR
@@ -57,108 +49,110 @@ SOURCES = ['src/boot/dllmain.cpp', 'src/boot/efl_exports.cpp', 'src/bridge/bridg
            'src/bridge/validate.cpp', 'src/runtime/probe.cpp',
            'src/input/input_core.cpp', 'src/input/input_live.cpp', 'src/input/input_service.cpp',
            'src/input/sha256.cpp']
-# Action layer: bindings, edges, repeat, absorption; seat commands (pairing, capture); keyboard reader.
+# Action layer, seat commands, keyboard reader.
 SOURCES += ['src/input/actions.cpp', 'src/input/seat_control.cpp', 'src/input/keyboard_live.cpp']
-# Patch layer: MinHook 1.3.4, static, built by third_party/minhook/build_minhook.py (pinned in its lock).
+# Patch layer: MinHook 1.3.4, static, pinned in its lock.
 SOURCES += ['src/patch/patch_engine.cpp', 'src/patch/patch_stubs.cpp']
-# Call-type sites: rel32 rewrite to a jump-only island, stubs with static unwind data (no MinHook).
+# Call-type sites: rel32 rewrite to a jump-only island, stubs with static unwind data.
 SOURCES += ['src/patch/call_island.cpp', 'src/patch/call_stubs.cpp']
-# Input isolation: guest pads and keyboard never drive the game; P1 on SDL fed through the finalize hooks.
+# Input isolation: guest devices never drive the game; P1 on SDL is fed through the finalize hooks.
 SOURCES += ['src/input/pad_mirror.cpp', 'src/isolation/isolation.cpp']
-# Co-op switches: kill switch (ordered disarm), seat drop-in/out toggles, P1 lock.
+# Co-op switches: kill switch (ordered disarm), drop-in/out, P1 lock.
 SOURCES += ['src/control/control.cpp']
-# Shared camera: group focus and zoom, collision limiter, pair-wise corridor capsules, the camera hooks.
+# Shared camera.
 SOURCES += ['src/camera/camera_math.cpp', 'src/camera/camera.cpp']
-# Game-thread queue and the UI-tick handler (UT-01): linked, not called until the boot wires them.
+# Game-thread queue and UT-01: not called until the boot wires them.
 SOURCES += ['src/runtime/game_thread.cpp', 'src/runtime/tick.cpp']
-# Diagnostics for the Mod Menu's developer options: the counters record and the co-op thread stall test.
+# Developer diagnostics: counters record and stall test.
 SOURCES += ['src/runtime/diag.cpp']
-# Player options read on any thread (one word, from the applied settings) and diagnostic lines in the loader's hook.log.
+# Options word and hook.log lines.
 SOURCES += ['src/runtime/options.cpp', 'src/runtime/log.cpp']
-# Boot: host probe, instance guard, Ivalice Together detection, the start-up switch, the init thread.
+# Boot: host probe, instance guard, Together detection, start-up switch, init thread.
 SOURCES += ['src/boot/boot.cpp', 'src/boot/together_detect.cpp', 'src/boot/settings_file.cpp']
-# Session core: world reads through the fault-safe probe, epochs and gates, the seat table, ownership hand-off,
-# the published session record. Per-consumer edge cursors at the input seam.
+# Session core and per-consumer edge cursors.
 SOURCES += ['src/session/reader.cpp', 'src/session/world.cpp', 'src/session/policy.cpp', 'src/session/handoff.cpp',
             'src/session/session.cpp', 'src/input/edge_history.cpp']
-# Guest movement: steering maths, the per-seat planner, the published steering record, the movement detours and
-# the follow-the-leader game-thread operation.
+# Guest movement and the follow-the-leader operation.
 SOURCES += ['src/movement/steering.cpp', 'src/movement/planner.cpp', 'src/movement/movement.cpp',
             'src/movement/hooks.cpp']
-# Town visibility (PARTY): only player-controlled characters keep a body in towns (TW-01 filter, rebuild job).
+# Town visibility: only player-controlled characters keep a body in towns.
 SOURCES += ['src/towns/filter.cpp', 'src/towns/towns.cpp', 'src/towns/hooks.cpp']
-# Guest interactions: gateways, doors/chests/crystals, NPC talk and shops through the consumer window, loot.
+# Guest interactions through the consumer window.
 SOURCES += ['src/interaction/rules.cpp', 'src/interaction/interaction.cpp', 'src/interaction/hooks.cpp']
-# The guests' interaction prompt ("!"): the game's own marker drawn once more per guest (IX-21).
+# The guests' "!" prompt (IX-21).
 SOURCES += ['src/interaction/prompt.cpp']
-# Chests to the combat log without a pause (TL-01/TL-02, MOVEMENT, optional; Together's treasure-to-log).
+# Chests to the combat log without a pause (TL-01/TL-02).
 SOURCES += ['src/interaction/treasure_log.cpp']
-# Seat changes (PARTY): change-character requests, atomic swaps and leader changes, the leader watcher.
+# Seat changes: swaps, leader changes, the leader watcher.
 SOURCES += ['src/party/assign.cpp', 'src/party/remap.cpp', 'src/party/party.cpp']
-# Guest battle menus: catalogs from the game's loaded tables, the per-seat menu model, Gambits state (data model).
+# Guest battle menus: catalogs, per-seat model, Gambits state.
 SOURCES += ['src/menu/tables.cpp', 'src/menu/catalog.cpp', 'src/menu/model.cpp', 'src/menu/gambits.cpp',
             'src/menu/live.cpp', 'src/menu/menus.cpp']
-# What an action costs as the game charges it (MP, Mist charges, gil) plus Legacy's MP economy; help from the game's text.
+# Action costs as the game charges them, Legacy's MP economy, help text.
 SOURCES += ['src/menu/cost.cpp', 'src/menu/help.cpp']
-# Input firewall and stock-frontend gate (FIREWALL_MENUS): per-device masks, pulses, P1 parity, refused frontends.
+# Input firewall and stock-frontend gate.
 SOURCES += ['src/firewall/policy.cpp', 'src/firewall/firewall.cpp', 'src/firewall/hooks.cpp']
-# Battle-menu targets and requests: target candidates and cursor, the request slots, the game-thread operations
-# (actions, Gambits, Dismiss, combat indicator, menu sounds) and the summon owner.
+# Targets, request slots, game-thread operations and the summoner.
 SOURCES += ['src/targets/targets.cpp', 'src/targets/live.cpp', 'src/submit/submit.cpp', 'src/submit/ops.cpp']
-# The co-op battle menus at run time (input bindings, external frontends, the native Party request, the party-down
-# policy, the firewall's menu report) and the Wait engine (pause reason 0 from the UI tick).
+# Co-op battle menus at run time and the Wait engine.
 SOURCES += ['src/wait/wait.cpp', 'src/frontend/rules.cpp', 'src/frontend/presenter.cpp', 'src/frontend/frontend.cpp']
-# Keep running in background (the player's own setting): the application stays active in windowed and borderless
-# mode, and player 1's pads and mouse read neutral while another window has the focus.
+# Keep running in background: P1's pads and mouse read neutral while another window has focus.
 SOURCES += ['src/focus/focus.cpp']
-# The co-op HUD canvas: the frame hook HD-01 replays a canvas frame with the game's own text and sprite functions
-# under a draw guard.
+# HUD canvas: HD-01 replays a frame with the game's text and sprite functions under a draw guard.
 SOURCES += ['src/runtime/guard.cpp', 'src/hud/canvas.cpp', 'src/hud/replay.cpp']
-# Native HUD relayout and toggles (RENDER): the reduced party list (live field-layout edit) and target circles off.
+# Native HUD relayout and target circles off.
 SOURCES += ['src/hud/relayout.cpp', 'src/hud/circles.cpp', 'src/hud/native.cpp']
-# The HUD frame driver (element passes in order, the presenter stamp) and the HudSnapshot sampler.
 SOURCES += ['src/hud/driver.cpp', 'src/hud/snapshot.cpp']
-# The party list row additions (the party-extras pass) and the low-HP glow's HP colour call rows.
 SOURCES += ['src/hud/party_rows.cpp']
-# The co-op battle menus drawn in the native window style (the menu pass) and the view they are drawn from.
 SOURCES += ['src/hud/menus_draw.cpp', 'src/hud/menus_draw_view.cpp']
-# The expanded Target Info (its pass, the view the co-op thread composes, TI-01 keeping the native window closed).
+# Expanded Target Info; TI-01 keeps the native window closed.
 SOURCES += ['src/hud/target_info.cpp', 'src/hud/target_info_sample.cpp']
-# The native TARGET INFO window given back when ours stops, and the target mode's aim for the snapshot.
 SOURCES += ['src/hud/target_info_native.cpp']
-# The battle log (its pass, the model, the view the co-op thread composes, LG-01 copying the message feed).
+# Battle log; LG-01 copies the message feed.
 SOURCES += ['src/hud/battle_log.cpp', 'src/hud/battle_log_model.cpp', 'src/hud/battle_log_sample.cpp']
-# Seat marks in the world (seat-coloured target lines, seat diamonds) and the AoE-only ring rule (TARGETS_CARDS).
 SOURCES += ['src/hud/world_marks.cpp', 'src/hud/rings.cpp']
+SOURCES += ['src/hud/target_circle.cpp']
 SOURCES += ['src/hud/battle_hud.cpp', 'src/hud/layout.cpp']
-# Our own overlay (OV-01): D3D11 drawing inside the game's frame, a baked SDF font, precompiled shaders.
+# Overlay (OV-01): D3D11 inside the game's frame, baked SDF font, precompiled shaders.
 SOURCES += ['src/overlay/font.cpp', 'src/overlay/batch.cpp', 'src/overlay/scene.cpp', 'src/overlay/gpu.cpp',
             'src/overlay/overlay.cpp']
-# HUD themes (Phase 8): the three built-ins compiled in (C the default, A, B), the theme reader and module, the marks.
+# HUD themes: three built-ins (C default, A, B), reader, marks.
 SOURCES += ['src/overlay/theme_builtin.cpp', 'src/overlay/theme_builtin_bold.cpp', 'src/overlay/theme_builtin_humanist.cpp',
             'src/overlay/theme_builtin_crisp.cpp', 'src/overlay/theme_json.cpp', 'src/overlay/theme_read.cpp',
             'src/overlay/theme.cpp', 'src/overlay/marks.cpp']
-# The HUD elements on the overlay (party list, Target Info, battle log, Wait), the vanilla pieces they hide, their feed
-# and the Legacy script states (PUSH_HUD_STATES).
+# HUD elements on the overlay, the vanilla pieces they hide, their feed and script states.
 SOURCES += ['src/overlay/hud_scene.cpp', 'src/overlay/hide.cpp', 'src/overlay/feed.cpp', 'src/overlay/states.cpp',
             'src/overlay/marquee.cpp']
-# The Status icons option: the vanilla set read from the game, Ivalice Legacy's improved set (ILSI).
 SOURCES += ['src/overlay/icons.cpp']
+SOURCES += ['src/overlay/diorama.cpp', 'src/overlay/diorama_scene.cpp']
+# DN-01: the windows the overlay replaces are skipped in the game's window draw.
+SOURCES += ['src/overlay/never_draw.cpp']
+# Party stage (LM-12, RI-01..RI-03).
+SOURCES += ['src/overlay/diorama_stage.cpp']
+# IN-G, HN-1 and the driver.
+SOURCES += ['src/overlay/diorama_input.cpp']
+# Backdrop: an RT-pool texture under the party stage (test card or .bdpk zone scene).
+SOURCES += ['src/overlay/backdrop.cpp', 'src/overlay/bdpk.cpp', 'src/overlay/backdrop_pack.cpp',
+            'src/overlay/backdrop_scene.cpp']
+# The backdrop pack, built in memory from the game's archive.
+SOURCES += ['src/overlay/map_inflate.cpp', 'src/overlay/map_reader.cpp', 'src/overlay/map_phyre.cpp',
+            'src/overlay/map_scene.cpp', 'src/overlay/map_build.cpp']
+# The 3D layer through the game's post-AA pass.
+SOURCES += ['src/overlay/menu_aa.cpp']
 MINHOOK_DIR = Path(os.environ.get('ILC_MINHOOK_DIR', str(HERE / 'build' / 'minhook')))
 MINHOOK_LOCK = 'third_party/minhook/minhook.lock.json'
-# Input service: SDL 2.32.10, static, built by third_party/sdl2/build_sdl2.py into SDL2_DIR (pinned in its lock).
+# SDL 2.32.10, static, pinned in its lock.
 SDL2_DIR = Path(os.environ.get('ILC_SDL2_DIR', str(HERE / 'build' / 'sdl2')))
 SDL2_LOCK = 'third_party/sdl2/sdl2.lock.json'
-# What SDL's own CMake links on Windows; --gc-sections keeps only the imports SDL actually reaches.
+# What SDL's CMake links on Windows; --gc-sections keeps only the imports SDL reaches.
 SDL2_SYSTEM_LIBS = ['-lsetupapi', '-lole32', '-loleaut32', '-luuid', '-lversion', '-limm32', '-lwinmm', '-lgdi32',
                     '-luser32', '-ladvapi32', '-lshell32', '-ldinput8']
-# Host-test build only (never shipped): the same sources plus testsupport/, with extra ILCT_* exports.
+# Host tests only: shipped sources plus testsupport/ and ILCT_* exports.
 TEST_DLL_NAME = 'ilc-coop-test.dll'
 TEST_SOURCES = ['testsupport/input_replay.cpp', 'testsupport/test_exports.cpp']
 TEST_SOURCES += ['testsupport/patch_tests.cpp', 'testsupport/island_tests.cpp', 'testsupport/isolation_tests.cpp']
 TEST_SOURCES += ['testsupport/control_tests.cpp']
-# The loopback codec at the seam (src/runtime/loopback.h): host-test builds only. The shipped DLL is compiled without
-# ILC_LOOPBACK_CODEC, so every hook is empty there.
+# Host tests only; the shipped DLL has no ILC_LOOPBACK_CODEC, so every hook is empty there.
 TEST_SOURCES += ['testsupport/loopback.cpp', 'testsupport/loopback_drill.cpp']
 TEST_DEFINES = ['-DILC_LOOPBACK_CODEC=1']
 TEST_SOURCES += ['testsupport/camera_tests.cpp']
@@ -191,6 +185,12 @@ TEST_SOURCES += ['testsupport/treasure_log_tests.cpp']
 TEST_SOURCES += ['testsupport/overlay_hud_tests.cpp']
 TEST_SOURCES += ['testsupport/theme_tests.cpp']
 TEST_SOURCES += ['testsupport/icons_tests.cpp']
+TEST_SOURCES += ['testsupport/diorama_tests.cpp']
+TEST_SOURCES += ['testsupport/diorama_stage_tests.cpp']
+TEST_SOURCES += ['testsupport/diorama_input_tests.cpp']
+TEST_SOURCES += ['testsupport/backdrop_tests.cpp']
+TEST_SOURCES += ['testsupport/map_build_tests.cpp']
+TEST_SOURCES += ['testsupport/menu_aa_tests.cpp']
 SCHEMA_TOOL = 'tools/bridge_schema.cpp'
 DEF_FILE = 'coop.def'
 CXXFLAGS = ['-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-fno-exceptions', '-fno-rtti',
@@ -277,8 +277,7 @@ def committed_schema() -> str | None:
 
 
 def sdl2_inputs(compiler: Path, tarball: Path | None) -> tuple[dict, list[str], list[str]]:
-    """The pinned SDL2 static library (built from the tarball when the cache does not match the lock).
-    Returns its manifest, the include flags and the link inputs, with paths relative to native/coop if possible."""
+    """Built from the tarball when the cache does not match the lock. Returns manifest, include flags, link inputs."""
     manifest = build_sdl2.ensure(compiler.parent / 'gcc.exe', SDL2_DIR, tarball)
 
     def rel(path: Path) -> str:
@@ -293,7 +292,7 @@ def sdl2_inputs(compiler: Path, tarball: Path | None) -> tuple[dict, list[str], 
 
 
 def minhook_inputs(compiler: Path, tarball: Path | None) -> tuple[dict, list[str], list[str]]:
-    """The pinned MinHook static library (built from the tarball when the cache does not match the lock)."""
+    """Built from the tarball when the cache does not match the lock."""
     manifest = build_minhook.ensure(compiler.parent / 'gcc.exe', MINHOOK_DIR, tarball)
 
     def rel(path: Path) -> str:
@@ -319,8 +318,7 @@ def test_def_file(out: Path) -> Path:
 
 def build_test_dll(compiler: Path, out: Path, sdl2_tarball: Path | None = None,
                    minhook_tarball: Path | None = None) -> Path:
-    """The host-test DLL: shipped sources + testsupport/, exports from coop.def plus ILCT_*. Not audited for
-    shipping and never packaged."""
+    """Shipped sources + testsupport/, exports from coop.def plus ILCT_*. Never audited or packaged."""
     check_toolchain(compiler)
     _, sdl_include, sdl_link = sdl2_inputs(compiler, sdl2_tarball)
     _, mh_include, mh_link = minhook_inputs(compiler, minhook_tarball)
@@ -336,15 +334,23 @@ def build_test_dll(compiler: Path, out: Path, sdl2_tarball: Path | None = None,
 
 
 def check_overlay_inputs() -> dict:
-    """The overlay's generated inputs belong to the committed sources: shaders.inc to overlay.hlsl, the built-in themes
-    (src/overlay/themes/<id>/font.inc, theme.json, theme_json.inc) to themes.lock.json (tools/gen_overlay_shaders.py and
-    tools/gen_overlay_themes.py regenerate them; neither runs here)."""
-    hlsl = (HERE / 'src' / 'overlay' / 'overlay.hlsl').read_bytes().replace(b'\r\n', b'\n')
-    hlsl_sha = hashlib.sha256(hlsl).hexdigest()
-    shaders = (HERE / 'src' / 'overlay' / 'shaders.inc').read_bytes().decode('utf-8')
-    if f'// hlsl-sha256: {hlsl_sha}' not in shaders:
-        raise RuntimeError('overlay shader drift: src/overlay/shaders.inc was not generated from overlay.hlsl. '
-                           'Run tools/gen_overlay_shaders.py after an intended shader change.')
+    """Generated overlay inputs must match their sources: shaders, backdrop zones and built-in themes (the gen_* tools
+    regenerate them; none runs here)."""
+    shas = {}
+    for source, inc in (('overlay.hlsl', 'shaders.inc'), ('backdrop.hlsl', 'backdrop_shaders.inc')):
+        hlsl = (HERE / 'src' / 'overlay' / source).read_bytes().replace(b'\r\n', b'\n')
+        shas[source] = hashlib.sha256(hlsl).hexdigest()
+        shaders = (HERE / 'src' / 'overlay' / inc).read_bytes().decode('utf-8')
+        if f'// hlsl-sha256: {shas[source]}' not in shaders:
+            raise RuntimeError(f'overlay shader drift: src/overlay/{inc} was not generated from {source}. '
+                               'Run tools/gen_overlay_shaders.py after an intended shader change.')
+    zones_json = (HERE / 'tools' / 'backdrop_zones.json').read_bytes().replace(b'\r\n', b'\n')
+    zones_sha = hashlib.sha256(zones_json).hexdigest()
+    zones_inc = (HERE / 'src' / 'overlay' / 'backdrop_zones.inc').read_bytes().decode('utf-8')
+    if f'// zones-sha256: {zones_sha}' not in zones_inc:
+        raise RuntimeError('backdrop zone drift: src/overlay/backdrop_zones.inc was not generated from '
+                           'tools/backdrop_zones.json. Run tools/gen_backdrop_zones.py after an intended change.')
+    hlsl_sha = shas['overlay.hlsl']
     themes = HERE / 'src' / 'overlay' / 'themes'
     lock = json.loads((themes / 'themes.lock.json').read_text(encoding='utf-8'))
     digests = {}
@@ -359,7 +365,8 @@ def check_overlay_inputs() -> dict:
         if f'// atlas-digest: {entry["atlasDigest"]}' not in font_inc:
             raise RuntimeError(f'theme pin: src/overlay/themes/{theme_id}/font.inc atlas digest differs from the lock')
         digests[theme_id] = entry['atlasDigest']
-    return {'hlslSha256': hlsl_sha, 'themeAtlasDigests': digests}
+    return {'hlslSha256': hlsl_sha, 'backdropHlslSha256': shas['backdrop.hlsl'], 'backdropZonesSha256': zones_sha,
+            'themeAtlasDigests': digests}
 
 
 def build(compiler: Path, out: Path, update_schema: bool = False, sdl2_tarball: Path | None = None,
@@ -381,7 +388,7 @@ def build(compiler: Path, out: Path, update_schema: bool = False, sdl2_tarball: 
 
     files = source_files()
     sid = source_id(files)
-    # HELLO carries both ids as two little-endian u64 each; the hex is split so the bytes read back in order.
+    # HELLO carries each id as two little-endian u64; the hex is split so the bytes read back in order.
     defines = [f'-DILC_SOURCE_ID0=0x{sid[0:16]}ull', f'-DILC_SOURCE_ID1=0x{sid[16:32]}ull',
                f'-DILC_SCHEMA_ID0=0x{schema_sha[0:16]}ull', f'-DILC_SCHEMA_ID1=0x{schema_sha[16:32]}ull']
     out.mkdir(parents=True, exist_ok=True)

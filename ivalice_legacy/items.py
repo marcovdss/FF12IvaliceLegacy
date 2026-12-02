@@ -1,10 +1,5 @@
-"""Source-pinned price edits to the consumable item table (battle_pack section 18).
-
-Section 18 is an ST2E table of 64 rows (u32 row count at +4, u16 row size at +8, u32 first-row offset at +12). Each
-row is one item content ID: u8 sort, three unknown bytes, u8 icon, two unknown bytes, u8 help link, u16 action ID,
-u16 price. Only the price is edited here; the action link, sort and icon never change. Every edit states the price it
-expects, so another mod's table or a different game version is rejected instead of patched.
-"""
+"""Source-pinned price edits to the consumable item table (battle_pack section 18)."""
+# ST2E, 64 rows: u8 sort, three unknown bytes, u8 icon, two unknown bytes, u8 help link, u16 action ID, u16 price.
 import struct
 
 ITEM_COUNT = 64

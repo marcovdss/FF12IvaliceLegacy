@@ -1,26 +1,3 @@
-"""Host tests for the seat marks in the world and the AoE-only ring rule (native/coop/src/hud/world_marks.*, rings.*).
-No game run, nothing deployed; the exe is only read (IVALICE_LEGACY_GAME, a copy) for the image twin.
-
-* the site rows: TG-06 (line CLUT) and TG-05 (arrow CLUT) are the site table's own TARGETS_CARDS detours; WM-01 is an
-  OPTIONAL TARGETS_CARDS call row on the overhead pass call, RG-01 one on the stock target list's ring call; their
-  signatures measured at one hit; the game bytes WM-01 and the ring operation rely on are pinned at attach;
-* the rules: line and arrow CLUTs (a party palette from a seat -> seat palette, gambit ally -> 6, foe, unknown and
-  any special palette -> native; the arrow: gold and the party palettes -> the seat's, red always kept), colour ->
-  palette and gem cell, the diamond's fade-in / hold / fade-out, the show triggers (fight start after a
-  quiet stretch, swap, drop-in, Identify; a new world is a baseline), the ring gate table (magick/technick AoE yes,
-  Attack no, the Attack Area Experiment's Attack no, cones and single targets no, Quickenings/items no) and 0x31a990's
-  area kinds;
-* the handlers on a synthetic ctx: TG-06/TG-05 change only the CLUT register(s) and only for a seat or gambit source;
-  WM-01 wraps the pass only while a diamond is visible and appends a gem and a numeral per visible seat, never more
-  than the pool holds, nothing without an anchor, a texture or the switch;
-* the ring operation on doubles of the game's functions over a synthetic area list: one ring per seat in its colour,
-  four live at once, a shared target in the most recent seat's colour, refused rings never applied, rings released when
-  the page closes or the target changes, the give-back when not wanted; RG-01 gives Attack the no-ring flag;
-* the co-op thread's records from a synthetic session and snapshot;
-* unicorn on the hooked twin: the game's own target-line code from the type load through TG-06 to the CLUT bind, and
-  the arrow's from its loads through TG-05 to the bind call, with seat, gambit, foe and unknown sources; disarmed is
-  the stock CLUT.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -110,7 +87,7 @@ SIGNATURES = {
     'ILCT_WmClutOfColour': ([u32], u32), 'ILCT_WmGemCell': ([u32], u32), 'ILCT_WmAlpha': ([u64, u64], u32),
     'ILCT_WmTriggerStep': ([P(TriggerState), u32, P(SeatInput), u32, u64], u32),
     'ILCT_WmPersistStep': ([P(TriggerState), P(SeatInput), u64], None),
-    'ILCT_WmReset': ([], None), 'ILCT_WmPublishLines': ([P(LinesRecord)], None),
+    'ILCT_WmReset': ([], None), 'ILCT_WmPublishLines': ([P(LinesRecord)], None), 'ILCT_WmSeatClut': ([u32], u32),
     'ILCT_WmPublishDiamonds': ([P(DiamondsRecord)], None), 'ILCT_WmReadLines': ([P(LinesRecord)], i32),
     'ILCT_WmReadDiamonds': ([P(DiamondsRecord)], i32), 'ILCT_WmSetLinesEnabled': ([i32], None),
     'ILCT_WmSetDiamondsEnabled': ([i32], None), 'ILCT_WmIdentify': ([u32], None), 'ILCT_WmSetImageBase': ([u64], None),
@@ -311,6 +288,13 @@ class RuleTest(unittest.TestCase):
         n = self.d.ILCT_WmSizes(out, 16)
         self.assertEqual(list(out[:n]), SIZES)
 
+    def test_seat_clut_reads_the_published_record(self):
+        d = self.d
+        d.ILCT_WmPublishLines(ctypes.byref(lines(STANDARD)))
+        self.assertEqual([d.ILCT_WmSeatClut(s) for s in range(4)], [GOLD, SAPPHIRE, 0xFF, 0xFF])
+        d.ILCT_WmPublishLines(ctypes.byref(lines([(SEAT1, MARK_SEAT, 1, 9)])))
+        self.assertEqual(d.ILCT_WmSeatClut(0), 0xFF, 'not a targetline_p palette')
+
     def test_line_clut_table(self):
         r = lines(STANDARD)
         d = self.d
@@ -332,10 +316,6 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(d.ILCT_WmLineClut(ctypes.byref(bad), SEAT1, 3, 0), 0, 'a palette outside the seven: native')
 
     def test_arrow_clut_seat_colours_every_state_but_red(self):
-        """The arrow's native palettes are 4 gold (in range) and 1 red (out of range). Parity with the co-op fork's
-        arrow cave and our earlier rule: gold, and the party palettes 0 and 3 (another hook's), take the source's
-        entry palette (the seat's colour: the arrow identifies whoever leads; 6 for a gambit ally); red is kept. A
-        source without an entry, and any other palette, keep the native value."""
         r = lines(STANDARD)
         d = self.d
         for source, native, want in ((SEAT1, 4, GOLD), (SEAT2, 4, SAPPHIRE), (GAMBIT, 4, CLUT_GAMBIT), (FOE, 4, 4),
@@ -348,7 +328,6 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(d.ILCT_WmArrowClut(ctypes.byref(empty), SEAT1, 4), 4, 'no record entries: native gold')
 
     def test_arrow_clut_red_stays_red(self):
-        """The game's out-of-range red (palette 1) is never recoloured, whoever the source is."""
         r = lines(STANDARD)
         d = self.d
         for source in (SEAT1, SEAT2, GAMBIT, FOE, STRANGER, 0):
@@ -360,7 +339,7 @@ class RuleTest(unittest.TestCase):
 
     def test_colours(self):
         d = self.d
-        # 0.1.60: pink (no palette of its own: 2 is yellow) takes purple, bronze (6 is the gambit white) gold; never 6.
+        # Pink (no palette of its own: 2 is yellow) takes purple, bronze (6 is the gambit white) gold; never 6.
         self.assertEqual([d.ILCT_WmClutOfColour(c) for c in range(8)], [0, 1, 5, 3, 4, 5, 4, 0xFF])
         # pink and bronze: the grey gem, tinted with the seat colour (world object RGB)
         self.assertEqual([d.ILCT_WmGemCell(c) for c in range(8)], [1, 4, 7, 2, 6, 3, 7, 0])
@@ -412,8 +391,6 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(st.epoch, EPOCH + 1)
 
     def test_a_held_seat_keeps_its_diamond(self):
-        """0.1.57: identification stays while a seat plays: after the triggers, persist_step fades a held
-        seat's diamond in and then holds it at full; a seat that leaves loses it at once."""
         st = TriggerState()
         p1, p2 = (1, 0, SEAT1, 0), (1, 2, SEAT2, 0)
         for now in (NOW, NOW + 20):
@@ -602,7 +579,6 @@ class LineHandlerTest(unittest.TestCase):
 @native_test
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
 class DiamondTest(unittest.TestCase):
-    """WM-01's handler and after-handler on host memory with doubles of the pool, frame and list functions."""
 
     CAP = 128
 
@@ -757,7 +733,6 @@ class DiamondTest(unittest.TestCase):
 @native_test
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
 class RingTest(unittest.TestCase):
-    """The ring operation over doubles of the game's area info, liveness check and factory (a synthetic area list)."""
 
     @classmethod
     def setUpClass(cls):
@@ -994,8 +969,6 @@ class RecordTest(unittest.TestCase):
     def test_diamonds_baseline_then_identify_drop_in_and_fight(self):
         d = self.d
         _, _, m = self.records()
-        # 0.1.57: a held seat keeps its diamond (persist_step), from the world's first beat on; the triggers still
-        # restart a faded one, and a fresh drop-in fades in from its own beat.
         self.assertEqual([m.seats[s].shown_ms for s in range(4)], [NOW, NOW, 0, 0], 'held seats show at once')
         d.ILCT_WmIdentify(1)
         _, _, m = self.records(NOW + 20)
@@ -1090,8 +1063,6 @@ class TwinTest(unittest.TestCase):
         s = WmStatus()
         self.d.ILCT_WmStatus(ctypes.byref(s))
         self.assertEqual(s.attached, 7)
-        # The operation's bit depends on the queue (registered once per process, refused once sealed); RG-01 attaches
-        # on its own either way.
         r = RgStatus()
         self.d.ILCT_RgAttach(TWIN_BASE)
         self.d.ILCT_RgStatus(ctypes.byref(r))
@@ -1126,8 +1097,6 @@ NODE = pe.SCRATCH + 0x60000
 @unittest.skipUnless(GAME and pe.unicorn is not None and pe.capstone is not None,
                      'requires IVALICE_LEGACY_GAME, unicorn and capstone')
 class NativeLineTest(unittest.TestCase):
-    """The game's own target-line and arrow code in unicorn on the hooked twin: from the type load through TG-06 and
-    0x2713b0 to the CLUT bind 0x2715a0, and from the arrow's loads through TG-05 to the bind 0x181930."""
 
     @classmethod
     def setUpClass(cls):
@@ -1218,8 +1187,6 @@ class NativeLineTest(unittest.TestCase):
             self.d.ILCT_WmSetLinesEnabled(1)
 
     def test_the_arrow(self):
-        """Through the game's own arrow code: a seat's gold arrow reaches the bind in the seat's palette (a gambit
-        ally's in 6), red reaches it unchanged for every source, a foe's or a stranger's gold stays gold."""
         for source, base, want in ((SEAT1, 4, GOLD), (SEAT2, 4, SAPPHIRE), (GAMBIT, 4, CLUT_GAMBIT), (SEAT1, 1, 1),
                                    (SEAT2, 1, 1), (GAMBIT, 1, 1), (FOE, 4, 4), (STRANGER, 4, 4),
                                    (SEAT1, 0, GOLD), (FOE, 0, 0)):

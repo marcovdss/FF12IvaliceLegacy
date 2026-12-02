@@ -1,11 +1,7 @@
--- Proficiency: each job's Clan line, earned from Montblanc one Clan rank at a time and applied to whatever the
--- character wields. 12 ranks = 3 stages x 4 levels: ranks 1-4 raise stage I, 5-8 stage II, 9-12 stage III.
--- The line is chosen by the character's CURRENT job. This module only decides; the Forge adapters apply the result
--- through Forge's own end-of-hit step (statuses, durations, HP/MP), the charge time, or helpers on other units.
--- Every level is built from operations already seen working in play; where a designed effect needed an engine detail
--- nobody has proven, the level does the nearest thing those operations allow.
+-- Proficiency: each job's Clan line by current job; 12 ranks = 3 stages x 4 levels (1-4 stage I, 5-8 II, 9-12 III).
+-- This module only decides; the Forge adapters apply the result.
 local M = {}
-M.version = '0.5.11'
+M.version = '0.5.12'
 
 M.NO_JOB = 255
 M.JOB = {whiteMage = 0, lancer = 1, gunner = 2, greenMage = 3, knight = 4, mystic = 5, timeMage = 6, warrior = 7,
@@ -16,15 +12,12 @@ M.STATUS = {ko = 0, stop = 3, sleep = 4, confuse = 5, blind = 7, poison = 8, sil
             libra = 30}
 M.HINDERED = {'blind', 'poison', 'silence', 'slow', 'sap', 'disease', 'immobilize', 'disable', 'oil', 'stop'}
 M.BUFFS = {'protect', 'shell', 'haste', 'bravery', 'faith', 'reflect', 'regen', 'float', 'bubble', 'invisible', 'berserk'}
--- Ailments with a running timer, shortest first (status table durations: Disable 20, Immobilize 50, Poison 50, Slow 60).
--- Blind, Silence, Sap, Oil and Disease have no timer, so renewing them would do nothing.
+-- Timed ailments, shortest first (Disable 20, Immobilize 50, Poison 50, Slow 60); Blind, Silence, Sap, Oil and Disease have no timer.
 M.TIMED = {'disable', 'immobilize', 'poison', 'slow'}
--- "A foe with an ailment" tests for the base lines (0.1.44, decision 3): the ailments, Stop, and Broken (a pseudo-flag the
--- runtime puts on a foe snapshot while a party member's cut on it is under 10 s old).
+-- "A foe with an ailment": the ailments, Stop, and the runtime's Broken pseudo-flag.
 M.HINDERED_TEST = {'blind', 'poison', 'silence', 'slow', 'sap', 'disease', 'immobilize', 'disable', 'oil', 'stop', 'broken'}
 M.AILMENTS = {'blind', 'poison', 'silence', 'slow', 'sap', 'disease', 'immobilize', 'disable', 'oil'}
--- "An ailment you land" (hybrid `status` stages): the same set on the weapon route (hook 182) and the spell route
--- (hook 181). It is the ailments plus Stop, Sleep and Confuse; the base Chemist's Contagion keeps reading the nine ailments.
+-- Hybrid `status` stages: the ailments plus Stop, Sleep and Confuse, on both hook 182 and hook 181.
 M.LANDED = {'blind', 'poison', 'silence', 'slow', 'sap', 'disease', 'immobilize', 'disable', 'oil', 'stop', 'sleep', 'confuse'}
 M.LANDED_ID = {}
 for _, name in ipairs(M.LANDED) do M.LANDED_ID[M.STATUS[name]] = name end
@@ -32,7 +25,6 @@ M.GREATSWORD = 2
 M.MAX_RANK = 12
 -- Legendary weapons: any job wields them at base power; full power needs Clan mastery in the job that owns the family.
 M.MASTER_DAMAGE = 1.25
--- BaseJobs 0.6.0 (2026-11-10 decision): hammers moved from Warrior to Time Mage, measures from Time Mage to Chemist.
 M.FAMILY_OWNER = {[1] = M.JOB.knight, [2] = M.JOB.warrior, [3] = M.JOB.samurai, [4] = M.JOB.samurai, [5] = M.JOB.lancer,
                   [6] = M.JOB.mystic, [7] = M.JOB.hunter, [8] = M.JOB.chemist, [9] = M.JOB.gunner, [10] = M.JOB.warrior,
                   [11] = M.JOB.timeMage, [12] = M.JOB.hunter, [13] = M.JOB.whiteMage, [14] = M.JOB.blackMage,
@@ -40,11 +32,11 @@ M.FAMILY_OWNER = {[1] = M.JOB.knight, [2] = M.JOB.warrior, [3] = M.JOB.samurai, 
 M.LEGENDARY = {[4130] = true, [4266] = true, [4267] = true, [4268] = true, [4270] = true, [4272] = true, [4288] = true,
                [4290] = true, [4291] = true, [4292] = true, [4293] = true, [4294] = true, [4295] = true}
 M.DISEASE = 16
-M.CAST_WINDOW = 200000   -- clock units (microseconds): fallback only; area spells reach targets ~1 s apart, so the
+M.CAST_WINDOW = 200000  -- microseconds: fallback only; area spells reach targets ~1 s apart, so the
                          -- runtime's cast id (Forge 222, initial target) decides what is one cast
 M.HIT_MP_SHARE = 2       -- MP a weapon hit hands anyone from its damage: at most this % of the receiver's max MP
 M.SUPPRESSION_CT_BASE, M.SUPPRESSION_CT_CAP = 24, 2   -- Gunner: push x weapon CT/24, at most x2
-M.STOP_EXTENDS = 4       -- Time Mage III-3: at most this many extensions per Stop, so a Stop always ends
+M.STOP_EXTENDS = 4  -- at most this many extensions per Stop, so a Stop always ends
 
 local function int(v, lo, hi) return type(v) == 'number' and v % 1 == 0 and v >= lo and v <= hi end
 local function has(set, list) for _, n in ipairs(list) do if set[n] then return n end end end
@@ -56,8 +48,7 @@ function M.levels(claimedRank)
   return out
 end
 
--- The Writs are key items (Apprentice's, Journeyman's, Master's). A stage only works while its Writ is owned:
--- the Writ is handed over first and the Proficiency follows it.
+-- A stage only works while its Writ (a key item) is owned.
 M.WRIT_IDS = {0x81F0, 0x81F1, 0x81F2}
 M.STAGE_START = {1, 5, 9}
 function M.writCap(owned)
@@ -88,7 +79,7 @@ end
 -- Action helpers. a.targetAdd/casterAdd = {[statusId] = durationScale}; a.others = {{op, unit, ...}}.
 local function add(t, field, id, scale)
   t[field] = t[field] or {}
-  -- Multiple passives may grant the same status in one decision; keep the longest before it reaches Forge.
+  -- Several passives may grant the same status in one decision; keep the longest before it reaches Forge.
   t[field][id] = math.max(t[field][id] or 0, scale or 1)
 end
 local function push(t, field, v) t[field] = t[field] or {}; t[field][#t[field] + 1] = v end
@@ -106,7 +97,7 @@ local HELP = {slot = function(actor) return slot(actor) end, add = add, push = p
 rules[M.JOB.hunter] = {hit = function(s, a)
   if not s.foe then return end
   local L = s.L
-  local prey = has(s.targetStatus, M.HINDERED_TEST)   -- an ailment, or Broken (0.1.44)
+  local prey = has(s.targetStatus, M.HINDERED_TEST)
   local m = slot(s.actorId)
   if prey and L[1] >= 1 then
     local factor = L[1] >= 4 and 1.25 or 1.15
@@ -126,7 +117,7 @@ rules[M.JOB.hunter] = {hit = function(s, a)
         push(a, 'targetRenew', M.STATUS[name]); renewed = renewed + 1
       end
     end
-    -- II-3/4 (decision 10): the restarted timers last 10% longer than a normal one (this replaced Libra).
+    -- restarted timers last 10% longer
     if L[2] >= 3 and renewed > 0 then a.renewScale = 1.10 end
   end
   if m.slowNext and L[3] >= 2 then
@@ -154,7 +145,7 @@ rules[M.JOB.warrior] = {hit = function(s, a)
   local low = s.casterHpPct < 50 or (L[2] >= 3 and s.casterHpPct < 75)
   if L[2] >= 1 and low then
     if not brave and not (a.casterAdd and a.casterAdd[M.STATUS.bravery]) then add(a, 'casterAdd', M.STATUS.bravery) end
-    -- II-2..4 (2026-11-16, Reckless is gone): the hit also Breaks the foe, through the shared Broken state (the Pierce route)
+    -- the hit also Breaks the foe through the shared Broken state
     if L[2] >= 2 then a.breakFoe = true end
     if L[2] >= 4 then
       for _, p in ipairs(s.party) do
@@ -175,12 +166,12 @@ end}
 rules[M.JOB.lancer] = {hit = function(s, a)
   if not s.foe then return end
   local L, strip = s.L, {}
-  -- Foes are immune to Float and none cast it, so it cannot be the whole of the first level.
+  -- Foes are immune to Float and none cast it.
   if L[1] >= 1 and s.targetStatus.float then strip[#strip + 1] = 'float' end
   for i, name in ipairs({'haste', 'faith', 'regen', 'bravery'}) do
     if L[1] >= i and s.targetStatus[name] then strip[#strip + 1] = name end
   end
-  if L[2] >= 1 and (has(s.targetStatus, M.HINDERED_TEST) or s.broken) then   -- an ailment, or Broken (0.1.43)
+  if L[2] >= 1 and (has(s.targetStatus, M.HINDERED_TEST) or s.broken) then
     if s.targetStatus.protect then strip[#strip + 1] = 'protect' end
     if s.targetStatus.shell and (L[2] >= 2 or not s.targetStatus.protect) then strip[#strip + 1] = 'shell' end
     if L[2] >= 3 and s.targetStatus.reflect then strip[#strip + 1] = 'reflect' end
@@ -220,14 +211,11 @@ rules[M.JOB.samurai] = {
       end
     end
     if L[1] < 1 or not s.foe then return end
-    -- Zanshin I (0.5.1, 2026-11-10): a combo, or from 2/4 a critical hit, gives Haste, once per Attack. It used
-    -- to count hits in a row on one foe, which is the fists' Cadence trigger; the blade's own moment is the combo.
-    -- A combo's follow-up hits arrive with s.comboFollow; a fresh hit opens a new Attack.
+    -- Zanshin I: a combo, or from 2/4 a critical hit, gives Haste once per Attack; follow-ups carry s.comboFollow.
     if not s.comboFollow then m.fired = nil end
     if m.fired or not (s.comboFollow or (L[1] >= 2 and s.critical)) then return end
     m.fired = true
-    -- 0.1.35 (study S-1): Zanshin I grants Haste, it does not refresh it. A Samurai who is already Hasted gets neither the
-    -- Haste nor the stage-4 bonus, so a long Haste window ends and Zanshin III (a kill while Hasted) is what extends it.
+    -- Zanshin I grants Haste, it does not refresh it.
     if s.casterStatus.haste then return end
     add(a, 'casterAdd', M.STATUS.haste, L[1] >= 3 and 0.75 or 0.5)
     if L[1] >= 4 then a.damage = (a.damage or 1) * 1.15 end
@@ -235,8 +223,7 @@ rules[M.JOB.samurai] = {
   -- Evasion setup (Forge 22) for the Samurai's own attacks during Haste.
   aim = function(s, a)
     if s.L[2] >= 1 and s.casterStatus.haste then
-      -- 0.1.35 (study S-2): II-1 is the dodge (the body roll, evadeParry), II-2 adds the parry and the block (the weapon
-      -- and shield rolls). A ninja sword's Unseen already ignores parry and block, so II-1 makes it unevadable.
+      -- II-1 removes the dodge (evadeParry), II-2 also parry and block; with Unseen, II-1 makes a ninja sword unevadable.
       a.evade = {parry = true, weapon = s.L[2] >= 2, shield = s.L[2] >= 2}
     end
   end,
@@ -268,8 +255,7 @@ rules[M.JOB.gunner] = {hit = function(s, a)
     if L[3] >= 3 and not s.targetStatus.slow then add(a, 'targetAdd', M.STATUS.slow, 0.5) end
     if L[3] >= 4 and s.kill then m.carry = true end
   end
-  -- 0.1.34 (audit D15): the push scales with the weapon's charge time, CT/24 capped at double, so the slow gun carries
-  -- Suppression. An unknown charge time (no weapon data) leaves the push as it was.
+  -- The push scales with the weapon's charge time, CT/24 capped at double. Unknown charge time leaves it as is.
   if frac > 0 and int(s.weaponCt, 1, 255) then frac = frac * math.min(M.SUPPRESSION_CT_CAP, s.weaponCt / M.SUPPRESSION_CT_BASE) end
   if frac > 0 and c and int(c.current, 1, 0x7FFFFFFF) and int(c.required, 1, 0x7FFFFFFF)
       and c.current < c.required and c.last == c.current then
@@ -281,8 +267,7 @@ end}
 rules[M.JOB.timeMage] = {hit = function(s, a)
   if not s.foe or s.targetStatus.stop then return end
   local L = s.L
-  -- 0.1.34 (audit D10b): Disabled foes count from I-1, so a hammer's Disable sets up Detonate at once.
-  -- 0.1.35 (study T-1 A): Confused foes count from I-3, so a hand-bomb's Chaos Bombs set up Detonate.
+  -- Disabled foes count from I-1, Confused foes from I-3.
   local held = s.targetStatus.slow or s.targetStatus.disable or (L[1] >= 2 and s.targetStatus.immobilize)
     or (L[1] >= 3 and s.targetStatus.confuse)
   if L[1] >= 1 and held and s.roll(L[1] >= 4 and 25 or 15) then
@@ -291,7 +276,7 @@ rules[M.JOB.timeMage] = {hit = function(s, a)
       for i = 1, (L[2] >= 2 and 2 or 1) do
         local f = s.foes[i]
         if f then
-          -- Slow cancels Haste by itself (status table), so level 3 gives something new instead.
+          -- Slow cancels Haste by itself (status table).
           if not f.status.slow then other(a, {op = 'add', unit = f.address, id = M.STATUS.slow, scale = L[2] >= 4 and 1.5 or 1}) end
           if L[2] >= 3 then other(a, {op = 'push', unit = f.address, fraction = 0.10}) end
         end
@@ -300,14 +285,12 @@ rules[M.JOB.timeMage] = {hit = function(s, a)
   end
 end}
 
--- Observe the target before any action can apply a new Stop. This also runs for spells, so an expired Stop's
--- four-hit budget is cleared even when the next action reapplies Stop before anyone lands an unstopped hit.
+-- Also runs for spells, so an expired Stop's four-hit budget is cleared before a new Stop lands.
 function M.observeStop(targetId, stopped)
   if targetId ~= nil and not stopped and mem.stopHits then mem.stopHits[targetId] = nil end
 end
 
--- One Stop is stretched at most M.STOP_EXTENDS times, whoever stretches it (Detonate III, or a hybrid's `extend stop`).
--- `s.stopCounted` makes every source in one event count once, and a decision made twice (see decide) spend one extension.
+-- `s.stopCounted` makes every source in one event count once, and a decision made twice spend one extension.
 function M.stopExtend(s)
   if s.targetId == nil then return false end
   mem.stopHits = mem.stopHits or {}
@@ -333,32 +316,27 @@ local function timeMageAura(s, a)
   if best >= 3 and s.targetId and M.stopExtend(s) then a.targetExtend = {[M.STATUS.stop] = 0.10} end
 end
 
--- Damage-based drain is finalized after all hit bonuses, as healing and splash are. The same drain feeds
--- the caster's recovery, shared MP, and the empty-MP Silence condition.
--- Leech: a foe counts as drained dry only when it has a pool (max MP above 0) and nothing left in it. A unit with no
--- MP pool at all, or an unknown pool, is never dry.
+-- Drain is finalized after all hit bonuses. A foe is drained dry only with a pool (max MP above 0) and nothing left.
 local function dryFoe(mp, maxMp) return mp == 0 and type(maxMp) == 'number' and maxMp > 0 end
 M.dryFoe = dryFoe
 
 local function manaLeech(s, a, damage)
   local L = s.L
-  -- Leech (0.5.10): a foe known to have no MP left cannot be drained, so the same share heals your HP instead, once the
-  -- per-hit cap has had its say (a.leechHp, finalized in decide). The MP riders (Silence, the shared drain) need MP.
+  -- A foe known to have no MP left heals your HP instead (a.leechHp, finalized in decide).
   if dryFoe(s.targetMp, s.targetMaxMp) then
     a.leechHp = math.max(1, (damage * (L[1] >= 4 and 8 or 5)) // 100)
     return
   end
   local drain = math.min(math.max(1, (damage * (L[1] >= 4 and 8 or 5)) // 100), s.targetMp)
   a.drainMp = drain
-  -- "A foe drained down to 0 MP is Silenced": decide() grants it once the per-hit MP cap has had its say, because a
-  -- drain the cap cuts short does not empty the foe (the shared drain below is not cut, so it Silences here).
+  -- decide() grants Silence after the per-hit MP cap, because a capped drain does not empty the foe.
   if L[1] >= 2 and not s.targetStatus.silence then a.leechSilence = 1 end
   if L[1] >= 3 then a.healHp = drain end
   if L[2] >= 1 and s.casterMp and s.casterMaxMp and s.casterMp >= s.casterMaxMp then
     a.drainMp = nil
     if a.leechSilence and drain == s.targetMp then add(a, 'targetAdd', M.STATUS.silence) end
     a.leechSilence = nil
-    -- The drain is shared, never multiplied: allies get what the foe lost. Level 4 makes the foe lose 50% more.
+    -- The drain is shared, never multiplied: allies get what the foe lost.
     a.targetMpLoss = L[2] >= 4 and math.min(s.targetMp, drain + drain // 2) or drain
     local sorted = {}
     for _, p in ipairs(s.party) do if p.address ~= s.self and p.maxMp > 0 then sorted[#sorted + 1] = p end end
@@ -387,8 +365,7 @@ rules[M.JOB.greenMage] = {hit = function(s, a)
   a.manaLeech = true
 end}
 
--- Knight: reactions when an attack on the Knight is parried, blocked or dodged (Forge 240), and when an ally is
--- struck to critical HP (Forge 165, target = party member).
+-- Knight: Forge 240 (attack on the Knight avoided) and Forge 165 (an ally struck to critical HP).
 rules[M.JOB.knight] = {
   guard = function(s, a)
     local L = s.L
@@ -418,7 +395,7 @@ rules[M.JOB.knight] = {
   end,
 }
 
--- Mystic: when it counters an attack (Forge 240 sees the counter roll).
+-- Mystic: Forge 240 sees the counter roll.
 rules[M.JOB.mystic] = {guard = function(s, a)
   if s.outcome ~= 'counter' then return end
   local L = s.L
@@ -443,24 +420,23 @@ rules[M.JOB.mystic] = {guard = function(s, a)
       end
     end
     if L[3] >= 2 then other(a, {op = 'add', unit = s.self, id = M.STATUS.protect, scale = 0.5}) end
-    -- Haste only when not already Hasted (the opening Haste Hermes Sandals grant counts), like Zanshin I: a counter streak
-    -- no longer keeps renewing it.
+    -- Haste only when not already Hasted, like Zanshin I.
     if L[3] >= 3 and not s.casterStatus.haste then
       other(a, {op = 'add', unit = s.self, id = M.STATUS.haste, scale = 0.5})
     end
   end
 end}
 
--- White Mage: healing past full HP (Forge 110, s.overflow > 0 on the healed ally s.target).
+-- White Mage: Forge 110, s.overflow > 0 on the healed ally s.target.
 rules[M.JOB.whiteMage] = {heal = function(s, a)
   if not (s.overflow and s.overflow > 0) then return end
   local L = s.L
   if L[1] < 1 or (s.item and L[1] < 2) then return end
   local regen = L[1] >= 4 and 1.5 or 1
   add(a, 'targetAdd', M.STATUS.regen, L[2] >= 4 and regen * 1.25 or regen)  -- Regen cures Sap by itself (status table)
-  -- MP back from overflow: healing spells only (items cost gil, not MP: no gil-for-MP exchange).
+  -- healing spells only: items cost gil, not MP
   if L[1] >= 3 and not s.item then other(a, {op = 'mp', unit = s.self, amount = math.max(1, s.overflow // 20)}) end
-  -- Regen for the others belongs to the cast: a Curaga reaching four allies gives it once (items have no cast id).
+  -- belongs to the cast (items have no cast id)
   local m = slot(s.actorId)
   local again = s.castId ~= nil and m.overflowCast == s.castId
   if s.castId ~= nil then m.overflowCast = s.castId end
@@ -477,11 +453,11 @@ rules[M.JOB.whiteMage] = {heal = function(s, a)
   if L[3] >= 3 then add(a, 'targetAdd', M.STATUS.faith, 0.5) end
 end}
 
--- Black Mage: magick damage (Forge 170). s.element = element mask of the spell (0 = none).
+-- Black Mage: Forge 170. s.element = element mask of the spell (0 = none).
 rules[M.JOB.blackMage] = {magick = function(s, a)
   if not int(s.element, 1, 0xFF) then return end
   local L, m = s.L, slot(s.actorId)
-  -- Forge calls this once per target: a spell hitting three foes is one cast, not three.
+  -- Forge calls this once per target.
   local first
   if s.castId ~= nil then
     first = not (m.castId == s.castId and m.castElement == s.element)
@@ -498,7 +474,7 @@ rules[M.JOB.blackMage] = {magick = function(s, a)
     end
     m.castAt, m.castId, m.castElement = s.now, s.castId, s.element
     m.full = m.element == s.element and m.chain % 3 == 0
-    -- 0.1.44 (decision 10): another member's hit or spell of this element on the foe in the last 5 s counts too
+    -- another member's hit or spell of this element on the foe in the last 5 s counts too
     if L[1] >= 1 and ((m.element == s.element and m.chain >= 2) or s.partyElement == true or (L[1] >= 3 and ended)) then
       a.casterCharge = L[1] >= 4 and 0.30 or 0.20
     end
@@ -520,7 +496,7 @@ rules[M.JOB.blackMage] = {magick = function(s, a)
   end
 end}
 
--- Chemist: statuses its attacks land (Forge 182, s.landed = list of status ids being added to the target).
+-- Chemist: Forge 182, s.landed = status ids being added to the target.
 rules[M.JOB.chemist] = {hit = function(s, a)
   local L = s.L
   if not s.foe or L[2] < 1 or not int(s.damage, 1, 99999) then return end
@@ -531,7 +507,7 @@ rules[M.JOB.chemist] = {hit = function(s, a)
     local p = hurt[i]
     if p then
       other(a, {op = 'hp', unit = p.address, damagePct = L[2] >= 2 and 20 or 10})
-      -- II-3/4 (decision 11): the healed ally is cured of one ailment (this replaced Protect).
+      -- the healed ally is cured of one ailment
       if L[2] >= 3 then
         for _, n in ipairs(M.AILMENTS) do
           if p.status[n] then other(a, {op = 'remove', unit = p.address, id = M.STATUS[n]}); break end
@@ -540,7 +516,7 @@ rules[M.JOB.chemist] = {hit = function(s, a)
     end
   end
 end, buff = function(s, a)
-  -- 0.1.34 (audit D12): a buff the Chemist's measure lands on one ally spreads to a second ally at Contagion's chance.
+  -- a buff the Chemist's measure lands on one ally spreads to a second ally at Contagion's chance
   local L = s.L
   if not s.landed or #s.landed == 0 or L[1] < 1 then return end
   local names = {}
@@ -577,7 +553,7 @@ end, status = function(s, a)
       if s.canLand(f.address, id) and s.roll(easy and chance + 15 or chance) then
         other(a, {op = 'add', unit = f.address, id = id, scale = L[1] >= 2 and 1 or 0.75})
         if L[3] >= 2 then other(a, {op = 'hp', unit = f.address, amount = -math.max(1, (s.damage or 0) // 10)}) end
-        -- III-3/4 (decision 10): a foe the spread reaches loses its Regen (this replaced Libra).
+        -- a foe the spread reaches loses its Regen
         if L[3] >= 3 and f.status.regen and not stripped[f.address] then
           stripped[f.address] = true
           other(a, {op = 'remove', unit = f.address, id = M.STATUS.regen})
@@ -587,8 +563,7 @@ end, status = function(s, a)
   end
 end}
 
--- Decide one event for one party member. Returns an action table or nil.
--- Legendary mastery: the owning job, or a hybrid with that job as a parent.
+-- Returns an action table or nil. Legendary mastery: the owning job, or a hybrid with that job as a parent.
 function M.masters(job, owner)
   if owner == nil then return false end
   if job == owner then return true end
@@ -606,7 +581,7 @@ function M.decide(event, s, claimedRank)
   s.casterStatus, s.targetStatus = s.casterStatus or {}, s.targetStatus or {}
   s.casterHpPct = s.casterHpPct or 100
   s.canLand = s.canLand or function() return true end
-  -- A hit decided twice (see below) keeps the rolls of the first pass, or a second roll could undo the first.
+  -- A hit decided twice keeps the rolls of the first pass.
   local native, rolls, rolled = s.roll or function() return false end, {}, 0
   s.roll = function(percent)
     rolled = rolled + 1
@@ -623,7 +598,7 @@ function M.decide(event, s, claimedRank)
         a.damage = (a.damage or 1) * M.MASTER_DAMAGE
       end
     end
-    -- A combo's follow-up hits (same foe, a fraction of a second later) give no MP or HP back: once per attack.
+    -- A combo's follow-up hits give no MP or HP back: once per attack.
     if event == 'hit' and s.comboFollow then
       a.manaLeech, a.drainPct, a.healPct, a.healHp, a.leechHp = nil, nil, nil, nil, nil
       local kept = {}
@@ -657,8 +632,7 @@ function M.decide(event, s, claimedRank)
       if final > 0 then a.healHp = math.max(1, final * a.healPct // 100) end
       a.healPct = nil
     end
-    -- Leech: the HP a drain against a foe with no MP pays. A weapon hit pays at most HIT_MP_SHARE percent of your max HP
-    -- (a spell has no cap, like its own heal); with your max HP unknown a hit pays nothing. It joins the hit's own heal.
+    -- A weapon hit pays at most HIT_MP_SHARE percent of your max HP (a spell has no cap); unknown max HP pays nothing.
     if a.leechHp then
       local leech = a.leechHp
       a.leechHp = nil
@@ -667,8 +641,7 @@ function M.decide(event, s, claimedRank)
       end
       if leech > 0 then a.healHp = (a.healHp or 0) + leech end
     end
-    -- Audit 2026-11-16: an effect worth a share of the damage has nothing to share when no damage is known (the status SPELL
-    -- route, hook 181, carries none): drop it instead of paying the 1-point floor below.
+    -- The status spell route (hook 181) carries no damage, so a damage-share effect is dropped instead of paying the floor.
     if final == 0 and a.others then
       local kept = {}
       for _, o in ipairs(a.others) do
@@ -685,7 +658,7 @@ function M.decide(event, s, claimedRank)
         o.amount, o.damagePct = o.damagePct < 0 and -size or size, nil
       end
     end
-    -- MP a weapon hit hands out from its damage is capped per hit: damage grows far faster than MP pools.
+    -- damage grows far faster than MP pools
     if event == 'hit' then
       local function cap(maxMp) return math.max(1, maxMp * M.HIT_MP_SHARE // 100) end
       if a.drainMp and int(s.casterMaxMp, 1, 99999) then a.drainMp = math.min(a.drainMp, cap(s.casterMaxMp)) end
@@ -697,8 +670,7 @@ function M.decide(event, s, claimedRank)
         end
       end
     end
-    -- leechSilence (hybrid): a foe the drain empties is Silenced. Decided after the per-hit MP cap, so only the MP that
-    -- really moves counts; the runtime checks it again against the cast's MP budget.
+    -- Decided after the per-hit MP cap; the runtime checks it again against the cast's MP budget.
     if a.leechSilence then
       local scale, mp = a.leechSilence, s.targetMp
       a.leechSilence = nil
@@ -724,9 +696,7 @@ function M.decide(event, s, claimedRank)
   return a
 end
 
--- What each job's Proficiency does, for the gear descriptions: line name, then for each stage the text at levels 1-4
--- (the whole effect at that level, as the rules above do it). '\n' starts the item's one extra line: the stage header
--- and the first sentence share a line, the second line explains the details.
+-- Gear description text per job: line name, then each stage's text at levels 1-4. '\n' starts the item's one extra line.
 M.GEAR = {
   [M.JOB.whiteMage] = {line = 'Overflow',
     {'Healing spells that heal past full HP give the target Regen',
@@ -885,7 +855,7 @@ M.GEAR = {
      'Contagion can spread to 2 foes\nEach takes 10% of the damage and loses its Regen',
      'Contagion can spread to 3 foes\nEach takes 10% of the damage and loses its Regen'}},
 }
-M.GEAR_LIMIT = 60       -- characters on the stage header's line (the header itself takes about 16 more)
+M.GEAR_LIMIT = 60  -- characters on the stage header's line (the header itself takes about 16 more)
 M.GEAR_LINE_LIMIT = 60  -- characters on the one extra line
 -- The gear lines for one job at the effective rank: header, then stages I-III (nil = nothing to show).
 function M.gearLines(job, effectiveRank)
@@ -901,8 +871,7 @@ function M.gearLines(job, effectiveRank)
   return out
 end
 
--- Montblanc's lines. Every box fits the native dialogue window: at most 3 lines of 48 characters ({color:...} markup
--- does not count). Numbers are plain digits.
+-- Each dialogue box fits at most 3 lines of 48 characters ({color:...} markup does not count).
 local WRIT = {"Apprentice's Writ", "Journeyman's Writ", "Master's Writ"}
 local function gold(text) return '{color:gold}' .. text .. '{color:none}' end
 
@@ -919,10 +888,9 @@ M.REMINDER = 'Kupo! Before you go: your Clan rank has\nrisen. Ask me about ' .. 
 -- "Have I earned anything new?" when the claim could not be handled now (a Writ could not be granted, or the Clan rank
 -- could not be read): a neutral line, never "nothing new".
 M.CLAIM_WAIT = 'Give me a moment to find your papers, kupo.\nAsk me again shortly.'
--- "About Proficiency." with no Legacy campaign loaded: one short line, and nothing is claimed. A campaign is known only
--- once its save is loaded, so a new game asks for both until then, saved or not (0.1.50); another save gets it too.
+-- A campaign is known only once its save is loaded.
 M.NO_CAMPAIGN = 'Save your journey and load it, kupo, then I\'ll\nopen your papers.'
--- The topic menu, most used first; the last choice is also Cancel. M.TOPIC names each choice's 0-based index.
+-- The last choice is also Cancel. M.TOPIC names each choice's 0-based index.
 M.TOPIC_CHOICES = {'Have I earned anything new?', 'Where do I stand?', 'Tell me about the Writs.', 'What is Proficiency?',
                    "That's all."}
 M.TOPIC = {claim = 0, stand = 1, writs = 2, about = 3, bye = 4}
@@ -947,8 +915,7 @@ function M.greeting(state)
   return 'Proficiency, kupo? What would you like\nto know?'
 end
 
--- What the next rank needs (the game's rank table row in state.need, the save's counts in state.have). `short` gives the
--- answer to "Have I earned anything new?" when nothing is. Returns boxes, or nil when either table is unreadable.
+-- Returns boxes, or nil when either table is unreadable.
 function M.nextNeeds(state, short)
   state = type(state) == 'table' and state or {}
   local need, have = state.need, state.have
@@ -1031,8 +998,7 @@ function M.writStatus(state)
   return boxes
 end
 
--- Montblanc's lines for newly rewarded ranks (from+1 .. to). Returns a list of dialogue boxes. One "kupo" per Writ handed
--- over, none on a plain stamp.
+-- Returns a list of dialogue boxes. One "kupo" per Writ handed over.
 function M.speech(from, to)
   if not int(from, 0, M.MAX_RANK) or not int(to, 0, M.MAX_RANK) or to <= from then return {} end
   local boxes = {}

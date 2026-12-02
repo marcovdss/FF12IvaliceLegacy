@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: seat assignment rules (see assign.h).
 #include "party/assign.h"
 
 #include <string.h>
@@ -13,7 +12,7 @@ bool in_session(const seats_view& s, uint32_t seat)
     return seat < ACTIVE_SEATS && (seat == 0 || (s.flags[seat] & session::SEATF_IN_SESSION) != 0);
 }
 
-// The seat that controls `member`, or NO_SEAT.
+// NO_SEAT if nobody does.
 uint8_t holder_of(const seats_view& s, uint32_t member)
 {
     for (uint32_t k = 0; k < ACTIVE_SEATS; ++k) {
@@ -45,7 +44,7 @@ bool member_able(const party_view& p, uint32_t member)
     return k >= 0 && p.able[k] == 1;
 }
 
-}  // namespace
+}
 
 bool benched(const seats_view& s, uint32_t seat)
 {
@@ -98,8 +97,7 @@ int32_t plan_change(const seats_view& s, const party_view& p, uint32_t seat, uin
     if (!seats_unique(s)) {
         return REFUSE_DUPLICATE;
     }
-    // Player 1 drives the native leader: any change waits while that is not so (a KO promotion, a change the
-    // session has not adopted yet).
+    // Player 1 drives the native leader: any change waits while that is not so (KO promotion, unadopted change).
     if (s.member[0] == MEMBER_NONE || p.leader != s.member[0]) {
         return REFUSE_P1_UNSTABLE;
     }
@@ -122,7 +120,7 @@ int32_t plan_change(const seats_view& s, const party_view& p, uint32_t seat, uin
     }
     const uint8_t holder = holder_of(s, target);
     if (holder != NO_SEAT) {
-        // Swap when taken: the holder gets the requester's member, which must be one it can play.
+        // Swap when taken: the holder gets the requester's member, which it must be able to play.
         if (mine == MEMBER_NONE) {
             return REFUSE_BENCHED;
         }
@@ -159,4 +157,4 @@ bool same_plan(const change_plan& a, const change_plan& b)
            memcmp(a.after, b.after, sizeof(a.after)) == 0;
 }
 
-}  // namespace ilc::party
+}

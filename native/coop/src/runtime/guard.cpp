@@ -1,22 +1,21 @@
-// Ivalice Legacy co-op module: guarded call (see guard.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
 #include "runtime/guard.h"
+
+#include <string.h>
+
 #include "runtime/probe.h"
 
 extern "C" {
-// Written by ilc_guard_call_raw after its prolog, read by the handler: RSP of the guard frame.
-volatile uint64_t ilc_guard_frame_rsp = 0;
-int ilc_guard_call_raw(void (*f)(void*), void* arg);
+// frame: RSP of the guard frame after the prolog, read by the handler.
+int ilc_guard_call_raw(void (*f)(void*), void* arg, volatile uint64_t* frame);
 extern const char ilc_guard_recover[];
 }
 
-// ilc_guard_call_raw(f = RCX, arg = RDX) -> EAX 0 (f returned) or 1 (resumed at ilc_guard_recover by the handler).
-// Frame (entry RSP = E, E = 8 mod 16): eight pushes, then 0xC8 bytes, so the call below is made at RSP = 0 mod 16
-// with 0x20 bytes of shadow space; XMM6-15 at +0x20..+0xBF. Static unwind data (.seh_*), so a walk from inside f
-// reaches our caller. The handler sets RSP = ilc_guard_frame_rsp and RIP = ilc_guard_recover: the epilogue then
-// restores exactly what the prolog saved.
+// EAX 0 = f returned, 1 = resumed at ilc_guard_recover. Entry RSP = 8 mod 16: eight pushes then 0xC8 bytes, so the call
+// is made at RSP = 0 mod 16 with shadow space; XMM6-15 at +0x20..+0xBF. The handler sets RSP = *frame and RIP =
+// ilc_guard_recover, so the epilogue restores exactly what the prolog saved.
 asm(".text\n"
     ".p2align 4\n"
     ".globl ilc_guard_call_raw\n"
@@ -62,7 +61,7 @@ asm(".text\n"
     "    movaps %xmm15, 0xB0(%rsp)\n"
     "    .seh_savexmm %xmm15, 0xB0\n"
     "    .seh_endprologue\n"
-    "    movq %rsp, ilc_guard_frame_rsp(%rip)\n"
+    "    movq %rsp, (%r8)\n"
     "    movq %rcx, %rax\n"
     "    movq %rdx, %rcx\n"
     "    callq *%rax\n"
@@ -101,13 +100,25 @@ enum : long { NOT_INSTALLED = 0, INSTALLING = 1, INSTALLED = 2, FAILED = 3 };
 
 long g_state = NOT_INSTALLED;
 void* g_handler = nullptr;
-volatile uint32_t g_active = 0;  // a guarded call runs
-volatile uint64_t g_owner = 0;   // its thread id (TEB ClientId.UniqueThread)
+
+// Slot 0: call(), any fault site. Slot 1: call_filtered(), faults in our module, the game image or the CRT only.
+struct slot {
+    volatile uint32_t active;
+    volatile uint64_t owner;    // TEB ClientId.UniqueThread
+    volatile uint64_t frame;    // RSP of its guard frame
+};
+slot g_slots[2] = {};
+
+struct range {
+    uint64_t lo, hi;
+};
+range g_modules[3] = {};   // ours, the game image, ucrtbase.dll
+
 volatile uint64_t g_faults = 0;
 volatile uint32_t g_last_code = 0;
 volatile uint64_t g_last_rip = 0;
 
-// The current thread's id from the TEB (gs:[0x48]), as GetCurrentThreadId() returns it, without an import call.
+// TEB gs:[0x48], without an import call.
 uint64_t thread_id()
 {
     uint64_t id;
@@ -132,23 +143,66 @@ bool ours(DWORD code)
     }
 }
 
+bool in_modules(uint64_t rip)
+{
+    for (const range& r : g_modules) {
+        if (rip >= r.lo && rip < r.hi) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// [base, base + SizeOfImage), or empty.
+range image_of(const void* base)
+{
+    const uint8_t* b = static_cast<const uint8_t*>(base);
+    if (b == nullptr || b[0] != 'M' || b[1] != 'Z') {
+        return range{};
+    }
+    uint32_t nt = 0;
+    memcpy(&nt, b + 0x3C, 4);
+    if (nt == 0 || nt > 0x1000 || memcmp(b + nt, "PE\0\0", 4) != 0) {
+        return range{};
+    }
+    uint32_t size = 0;
+    memcpy(&size, b + nt + 0x50, 4);   // OptionalHeader.SizeOfImage (PE32+)
+    return range{reinterpret_cast<uint64_t>(b), reinterpret_cast<uint64_t>(b) + size};
+}
+
+// Slot 1 first: the worker never nests a slot 0 call.
+slot* owned(uint64_t tid)
+{
+    for (int32_t k = 1; k >= 0; --k) {
+        slot& s = g_slots[k];
+        if (__atomic_load_n(&s.active, __ATOMIC_ACQUIRE) != 0 && __atomic_load_n(&s.owner, __ATOMIC_RELAXED) == tid) {
+            return &s;
+        }
+    }
+    return nullptr;
+}
+
 LONG CALLBACK guard_handler(EXCEPTION_POINTERS* info)
 {
-    if (__atomic_load_n(&g_active, __ATOMIC_ACQUIRE) == 0 || !ours(info->ExceptionRecord->ExceptionCode)) {
+    if (!ours(info->ExceptionRecord->ExceptionCode)) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     CONTEXT* c = info->ContextRecord;
-    if (__atomic_load_n(&g_owner, __ATOMIC_RELAXED) != thread_id() || probe_fault_site(c->Rip)) {
+    slot* s = owned(thread_id());
+    if (s == nullptr || probe_fault_site(c->Rip)) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    const uint64_t frame = __atomic_load_n(&ilc_guard_frame_rsp, __ATOMIC_RELAXED);
+    if (s == &g_slots[1] && !in_modules(c->Rip)) {
+        return EXCEPTION_CONTINUE_SEARCH;   // another module's own fault
+    }
+    const uint64_t frame = __atomic_load_n(&s->frame, __ATOMIC_RELAXED);
     if (frame == 0) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     g_last_code = info->ExceptionRecord->ExceptionCode;
     g_last_rip = c->Rip;
     __atomic_add_fetch(&g_faults, 1, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_active, 0u, __ATOMIC_RELEASE);  // one shot: a fault in the recovery path is not ours
+    __atomic_store_n(&s->active, 0u, __ATOMIC_RELEASE);  // one shot: a fault in the recovery path is not ours
     c->Rsp = frame;
     c->Rip = reinterpret_cast<DWORD64>(ilc_guard_recover);
     c->EFlags &= ~static_cast<DWORD>(0x400);  // DF clear, as the ABI requires at a function boundary
@@ -168,12 +222,18 @@ struct handler_teardown {
 
 handler_teardown g_teardown;
 
-}  // namespace
+}
 
 bool attach()
 {
     long expected = NOT_INSTALLED;
     if (__atomic_compare_exchange_n(&g_state, &expected, INSTALLING, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        MEMORY_BASIC_INFORMATION mbi = {};
+        if (VirtualQuery(reinterpret_cast<const void*>(&guard_handler), &mbi, sizeof(mbi)) != 0) {
+            g_modules[0] = image_of(mbi.AllocationBase);
+        }
+        g_modules[1] = image_of(GetModuleHandleW(nullptr));
+        g_modules[2] = image_of(GetModuleHandleW(L"ucrtbase.dll"));
         void* handler = AddVectoredExceptionHandler(1, guard_handler);
         g_handler = handler;
         __atomic_store_n(&g_state, handler != nullptr ? INSTALLED : FAILED, __ATOMIC_RELEASE);
@@ -190,22 +250,32 @@ bool ready()
     return __atomic_load_n(&g_state, __ATOMIC_ACQUIRE) == INSTALLED;
 }
 
-int32_t call(fn f, void* arg)
+namespace {
+
+int32_t call_in(slot& s, fn f, void* arg)
 {
     if (!ready() || f == nullptr) {
         return NOT_READY;
     }
     uint32_t idle = 0;
-    if (!__atomic_compare_exchange_n(&g_active, &idle, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    if (!__atomic_compare_exchange_n(&s.active, &idle, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         return BUSY;
     }
-    __atomic_store_n(&g_owner, thread_id(), __ATOMIC_RELEASE);
-    const int raw = ilc_guard_call_raw(f, arg);
-    __atomic_store_n(&ilc_guard_frame_rsp, 0ull, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_owner, 0ull, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_active, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&s.owner, thread_id(), __ATOMIC_RELEASE);
+    const int raw = ilc_guard_call_raw(f, arg, &s.frame);
+    __atomic_store_n(&s.frame, 0ull, __ATOMIC_RELAXED);
+    __atomic_store_n(&s.owner, 0ull, __ATOMIC_RELAXED);
+    __atomic_store_n(&s.active, 0u, __ATOMIC_RELEASE);
     return raw == 0 ? RETURNED : FAULTED;
 }
+
+}
+
+int32_t call(fn f, void* arg) { return call_in(g_slots[0], f, arg); }
+
+int32_t call_filtered(fn f, void* arg) { return call_in(g_slots[1], f, arg); }
+
+bool test_filter_takes(uint64_t rip) { return in_modules(rip); }
 
 fault_view last_fault()
 {
@@ -223,4 +293,4 @@ void test_reset()
     g_last_rip = 0;
 }
 
-}  // namespace ilc::guard
+}

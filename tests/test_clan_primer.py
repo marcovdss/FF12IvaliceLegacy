@@ -1,5 +1,3 @@
-"""Tips in the Clan Primer's Traveler's Tips: patches/proficiency_tip.json (one gated tip, vanilla sources) and
-patches/families_tip.json (four ungated tips, deployed 17-entry sources)."""
 import copy
 import json
 import os
@@ -15,15 +13,6 @@ FAMILIES = json.loads((ROOT/'patches/families_tip.json').read_text(encoding='utf
 INV = {v: k for k, v in C.GLYPHS.items()}
 RESULT_KEYS = {'menuhandbook_tutorial.bin': 'list', 'menuhandbook_tutorial.dat': 'checks',
                'menuhandbook_tutorial000.dat': 'pages', 'penelosdiary.bin': 'titles'}
-# The pages files earlier releases installed (the previous families wordings): 0.1.33, 0.1.34 and 0.1.35-0.1.37
-# (families tips 0.1.5, the unformatted text), the 0.1.10 wording (installed through 0.1.58) before the text clarity
-# pass, the 0.1.11 clarity-pass build (b0f7db92, built but not shipped on its own: 0.1.12 replaced it), the 0.1.12 build
-# (f7196152, replaced on 2026-11-17 when the Proficiency tip began to define Leech) and the Proficiency tip's own earlier
-# pages file (2533c49f, the families source before that change), and the two builds of the same day that the counter
-# wording of the Leech paragraph replaced (00ec8cc4 the Proficiency tip, 384cd2b2 the families tips), and the two builds
-# its second rewording replaced (c1a37783, d22caacf), and the 0.1.15 families build (2432436d) that the 1117 gear and items
-# audit replaced when the Sword and Hammer lines were made true, and the 0.1.16 build (0894f8fa) that the 2026-11-18 review
-# replaced when the Armor line followed damage formula 0.8.2. A game still on any of them carries one of these.
 PREVIOUS_PAGES = ('33fec20605944c93a4407af2423a05f144d8b63d741d89637c53a107c0983090',
                   'd8a51b8508fba85d1f46fcd82fba6f96cb9acd0f628b6406fdcd48171bdc2984',
                   '134c6e934c2923f7ac4036e8cbe40417e6e8fdc5d16498eed8cd998e73b0943c',
@@ -46,7 +35,6 @@ def decode(raw):
 
 
 def pages(raw):
-    """[(record bytes, text bytes)] read the way the native code does: base + u32 offset + u16 header."""
     count = struct.unpack_from('<H', raw, 0x0A)[0]
     table = [struct.unpack_from('<H', raw, 0x10 + 2 * i)[0] for i in range(count + 2)]
     out = []
@@ -59,13 +47,11 @@ def pages(raw):
 
 
 def page_text(body):
-    """One hdatg text: u16 header offset 4, u16 0, encoded body, a zero, padded to four bytes."""
     text = struct.pack('<HH', 4, 0) + C.encode(body) + bytes(1)
     return text + bytes(-len(text) % 4)
 
 
 def synth_list(entries, categories=4):
-    """An hctgf Traveler's Tips list with the given (title ID, category) entries and the native header."""
     count = len(entries)
     raw = bytearray(b'hctgf\0\0\0' + bytes((4, 0x19)))
     raw += struct.pack('<7H', 0x30, 0x2C, count, 1, categories, 1, 1)
@@ -79,7 +65,6 @@ def synth_checks(count=16):
 
 
 def synth_pages(bodies):
-    """An hdatg pages file in the native layout: offset table (padded to four bytes), records, text block."""
     count = len(bodies)
     table_size = 2 * (count + 2)
     first = 0x10 + table_size + (-(0x10 + table_size) % 4)
@@ -100,7 +85,6 @@ def synth_pages(bodies):
 
 
 def synth_titles(rows):
-    """An ST2E titles file: rows = [(ID, bytes or b'')], each string in its own record."""
     n = len(rows)
     first_string = 4 + 4 * (n + 1)
     data, offsets = bytearray(), []
@@ -116,8 +100,6 @@ def synth_titles(rows):
 
 
 def synth_sources():
-    """A 16-entry tip set in the native layouts. Title IDs 0x16E8-0x16F7 (rows 8-23) are listed by the synthetic
-    book, like the native tips are; rows 24+ are free except rows 30 and 31, which hold text."""
     tips = [(0x116E8 + i, i % 4) for i in range(16)]
     bodies = [f'Native page number {i}, kept short.' for i in range(16)]
     titles = [(0x16E0 + i, b'A real title text.' if i in (30, 31) else b'') for i in range(32)]
@@ -126,7 +108,6 @@ def synth_sources():
 
 
 def patch_for(sources, tip=None, tips=None):
-    """A draft tip patch (null result hashes) pinned to the given synthetic sources."""
     patch = {'listSha256': C.sha(sources['list']), 'checksSha256': C.sha(sources['checks']),
              'pagesSha256': C.sha(sources['pages']), 'titlesSha256': C.sha(sources['titles']),
              'resultSha256': {'list': None, 'checks': None, 'pages': None, 'titles': None}}
@@ -138,13 +119,11 @@ def patch_for(sources, tip=None, tips=None):
 
 
 def build(patch, sources):
-    """All four tip transforms over the given sources."""
     return {'list': C.tip_list(sources['list'], patch), 'checks': C.tip_checks(sources['checks'], patch),
             'pages': C.tip_pages(sources['pages'], patch), 'titles': C.tip_title(sources['titles'], patch)}
 
 
 def pinned(patch, built):
-    """The patch with its result hashes filled in from an actual build."""
     out = copy.deepcopy(patch)
     out['resultSha256'] = {k: C.sha(v) for k, v in built.items()}
     return out
@@ -218,8 +197,6 @@ class TipContractTest(unittest.TestCase):
                 C.encode(bad, markup=True)
         with self.assertRaises(ValueError):
             C.encode('{y}Axe{/}')                                         # titles carry no markup
-        # The yellow token decodes to RGB (255, 255, 0) by the native rule: H low 3 bits = channel count,
-        # bits 3-5 = each channel's bit 7, value bytes = the low 7 bits.
         head, values = C.YELLOW[2], C.YELLOW[3:]
         self.assertEqual(head & 7, 3)
         self.assertEqual(tuple(((head >> (3 + i)) & 1) << 7 | (v & 0x7F) for i, v in enumerate(values)), (255, 255, 0))
@@ -236,8 +213,6 @@ class TipContractTest(unittest.TestCase):
 
 
 class SynthTipTest(unittest.TestCase):
-    """Transform mechanics on synthetic sources: legacy single-tip shape, multi-append chaining, check bytes,
-    title-row safety."""
 
     def test_single_tip_legacy_shape(self):
         sources = synth_sources()
@@ -326,12 +301,6 @@ class TipResourceTest(unittest.TestCase):
         return (self.deploy / rel).read_bytes()
 
     def families_source(self, rel):
-        """The families patch's pre-patch bytes for one source file.
-
-        Before 0.1.33 installs, that is the deployed file. Once the tips are deployed, the deployed file must equal
-        the patch's result pin, and the pre-patch copy is read from a previous release's Vortex staging folder
-        (found by its pinned hash).
-        """
         name = rel.rsplit('/', 1)[1]
         key = next(k for k, n in SOURCE_KEYS.items() if n == name)
         data = self.deployed(rel)
@@ -389,14 +358,12 @@ class TipResourceTest(unittest.TestCase):
             self.assertEqual(title(after, row), title(before, row))
 
     def test_proficiency_build_files(self):
-        """The existing single-tip patch still builds byte-identically from the vanilla archive."""
         files = C.build_files(self.archive.read, PATCH)
         self.assertEqual(sorted(files), sorted(C.DEPLOY + rel for rel in C.SOURCES))
         for rel, data in files.items():
             self.assertEqual(C.sha(data), PATCH['resultSha256'][RESULT_KEYS[rel.rsplit('/', 1)[1]]])
 
     def test_families_sources_are_the_deployed_files(self):
-        """The families patch is pinned to the deployed 17-entry state (or, once installed, its result)."""
         for key, name in SOURCE_KEYS.items():
             rel = next(r for r in C.SOURCES if r.rsplit('/', 1)[1] == name)
             self.assertIn(C.sha(self.deployed(rel)), (FAMILIES[key], FAMILIES['resultSha256'][RESULT_KEYS[name]],
@@ -405,7 +372,6 @@ class TipResourceTest(unittest.TestCase):
         self.assertNotEqual(C.sha(self.deployed(C.BOOK + '.bin')), C.sha(self.read(C.BOOK + '.bin')))
 
     def test_families_build_from_deployed(self):
-        """17 -> 21 entries against the deployed files, everything the patch declares verified."""
         files = C.build_files(self.families_source, FAMILIES)
         listing = files[C.DEPLOY + C.BOOK + '.bin']
         self.assertEqual(struct.unpack_from('<H', listing, 0x0E)[0], 21)
@@ -438,7 +404,6 @@ class TipResourceTest(unittest.TestCase):
             self.assertEqual(title(built, row), title(source, row))
 
     def test_free_title_rows_real(self):
-        """How the four title rows were found: empty rows whose ID no handbook book lists."""
         books = [self.read(n) for n in self.archive.names
                  if n.startswith('ps2data/image/ff12/myoshiok/us/handbook/') and n.endswith('.bin')
                  and self.read(n)[:4] == b'hctgf']

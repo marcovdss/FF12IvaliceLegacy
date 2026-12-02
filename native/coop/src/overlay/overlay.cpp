@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op module: our own overlay (see overlay.h).
+// Overlay (see overlay.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -19,12 +19,18 @@
 #include "hud/battle_log.h"
 #include "hud/party_rows.h"
 #include "hud/target_info.h"
+#include "overlay/backdrop.h"
 #include "overlay/batch.h"
+#include "overlay/diorama.h"
+#include "overlay/diorama_scene.h"
+#include "overlay/diorama_stage.h"
 #include "overlay/feed.h"
 #include "overlay/gpu.h"
 #include "overlay/hide.h"
+#include "overlay/never_draw.h"
 #include "overlay/hud_scene.h"
 #include "overlay/icons.h"
+#include "overlay/menu_aa.h"
 #include "overlay/scene.h"
 #include "overlay/states.h"
 #include "overlay/font.h"
@@ -82,13 +88,23 @@ constexpr bool gates_of_ov()
 static_assert(gates_of_ov(), "OV-V1..OV-V3 gate OV-01: the wrapper, its Present call and the renderer's fields");
 
 // A UI window's flags (+0x40, u32): the draw at 0x245e88 runs only while (flags & 0x405) == 5 (bit 0 drawn, bit 2
-// updated once, bit 10 being destroyed) [verified live and static].
+// updated once, bit 10 being destroyed).
 constexpr uint32_t WINDOW_FLAGS = 0x40;
 constexpr uint32_t WINDOW_DRAW_MASK = 0x405;
 constexpr uint32_t WINDOW_DRAWN = 0x005;
-constexpr uint32_t WINDOW_ALPHA = 0xA0;        // u8: the window's own alpha (0x80 = 1.0) [hud-hide study, window layout]
+constexpr uint32_t WINDOW_ALPHA = 0xA0;        // u8: the window's own alpha (0x80 = 1.0)
+constexpr uint32_t WINDOW_SHOWN = 0x001;
+constexpr uint32_t WINDOW_DYING = 0x400;
+constexpr uint32_t PANEL_CURSOR = 0xB48;       // s8: the party panel's cursor row (0x29C092)
+constexpr uint64_t PARTY_HUD = 0x22C8060;      // VA: the party-HUD array (0x35D320)
+constexpr uint32_t PARTY_HUD_HANDLE = 0x24;    // u32: the row's member handle (0x29C0A2)
+constexpr uint32_t PARTY_HUD_STRIDE = 0xC0;
+constexpr int32_t PANEL_ROWS = 4;              // the panel walks rows 0..3 (0x29C111)
 
 uintptr_t g_base = 0x120000;   // NOTADDR: the pinned image base until attach
+volatile uint32_t g_picker_handle = 0;     // game thread -> render thread: the member under the picker's cursor
+volatile uint64_t g_picker_ms = 0;         // its last picker beat
+volatile uint64_t g_picker_shown_ms = 0;   // render thread -> game thread: our list showed that row
 volatile uint32_t g_attached = 0;
 volatile uint32_t g_dead = 0;
 volatile uint64_t g_frame_ms = 0;   // module clock of the last frame-hook call (hide::watch: the game still presents)
@@ -172,6 +188,7 @@ struct job {
     uint8_t boss_gauge;
     uint8_t party_on;          // the party list element is switched on
     uint8_t reserved[2];
+    uint32_t picker_handle;    // the member under the stock leader picker's cursor (0 none)
     float alpha;
     int32_t result;            // gpu::result
     uint32_t finished;
@@ -180,7 +197,6 @@ struct job {
     gpu::frame_info info;
 };
 
-// Which HUD inputs this frame has (hud_presentable).
 enum hud_have : uint32_t {
     HAVE_SNAP = 0x01, HAVE_ROWS = 0x02, HAVE_FEED = 0x04, HAVE_TI = 0x08, HAVE_LOG = 0x10, HAVE_STATES = 0x20,
     HAVE_MENUS = 0x40,
@@ -189,8 +205,8 @@ enum hud_have : uint32_t {
 void run_job(void* arg)
 {
     job& j = *static_cast<job*>(arg);
-    // A theme the co-op thread read is applied here, at the frame boundary (gpu re-creates the atlas texture from it);
-    // the small-size tracking follows the last back buffer's scale.
+    // A theme the co-op thread read is applied at the frame boundary; the small-size tracking follows the back buffer's
+    // scale.
     theme::take_pending();
     {
         const gpu::status_view gs = gpu::status();
@@ -208,7 +224,6 @@ void run_job(void* arg)
         track_focus(j.now);
         j.menus_out = scene::seat_windows(g_batch, g_view, g_snap, j.now, j.p1 != 0, g_focus_ms);
     }
-    // The HUD elements next (each within its own budget, rolled back whole when it does not fit).
     if (j.hud != 0) {
         hud_scene::input in = {};
         in.snap = (j.hud & HAVE_SNAP) != 0 ? &g_snap : nullptr;
@@ -221,6 +236,7 @@ void run_job(void* arg)
         in.now = j.now;
         in.boss_gauge = j.boss_gauge;
         in.party_on = j.party_on;
+        in.picker_handle = j.picker_handle;
         in.theme_icons = icons::choice() == ILC_STATUS_ICONS_OURS ? 1 : 0;
         in.icon_set = gpu::icons_ready(icon_id) ? icons::get(icon_id) : nullptr;
         if ((j.hud & HAVE_TI) != 0 && g_ti.handle != g_ti_handle) {
@@ -262,6 +278,108 @@ void run_job(void* arg)
 void run_restore(void*)
 {
     gpu::restore_after_fault();
+}
+
+void run_backdrop(void* arg)
+{
+    backdrop::render(*static_cast<const uint64_t*>(arg));
+}
+
+void run_backdrop_restore(void*)
+{
+    backdrop::restore_after_fault();
+}
+
+// Backdrop card or scene, before the frame's own draw (render thread, inside the guard). A fault keeps it black.
+void backdrop_frame(uint64_t renderer)
+{
+    if (!backdrop::render_due()) {
+        return;
+    }
+    if (guard::call(run_backdrop, &renderer) == guard::FAULTED) {
+        guard::call(run_restore, nullptr);
+        guard::call(run_backdrop_restore, nullptr);
+        backdrop::note_fault();
+        bump(g_counters.faults);
+        event(EV_FAULT);
+    }
+}
+
+// ---- the main menu diorama (render thread) ----
+diorama::menu_state g_dio_state;
+diorama::labels_record g_dio_labels;
+diorama::party_record g_dio_party;
+diorama::footer_record g_dio_footer;
+
+struct dio_job {
+    uint64_t renderer;
+    uint64_t now;
+    int32_t result;
+    uint32_t finished;
+    uint32_t footer;
+    uint32_t reserved;
+    diorama_scene::output out;
+    gpu::frame_info info;
+};
+
+void run_dio_job(void* arg)
+{
+    dio_job& j = *static_cast<dio_job*>(arg);
+    theme::take_pending();
+    {
+        const gpu::status_view gs = gpu::status();
+        const space sp = make_space(gs.last_w, gs.last_h);
+        font::set_pixel_scale(sp.scale > 0.0f ? sp.scale : 1.0f);
+    }
+    const uint32_t icon_id = icons::active();
+    gpu::want_icons(icon_id);
+    g_batch.clear();
+    g_batch.alpha = 1.0f;
+    diorama_scene::input in = {};
+    in.state = &g_dio_state;
+    in.labels = &g_dio_labels;
+    in.party = &g_dio_party;
+    in.footer = j.footer != 0 ? &g_dio_footer : nullptr;
+    in.now = j.now;
+    in.icon_set = gpu::icons_ready(icon_id) ? icons::get(icon_id) : nullptr;
+    in.theme_icons = icons::choice() == ILC_STATUS_ICONS_OURS ? 1 : 0;
+    diorama_scene::compose(g_batch, in, &j.out);
+    j.result = gpu::frame(j.renderer, g_batch, &j.info);
+    j.finished = 1;
+}
+
+void note_result(int32_t r, const gpu::frame_info& info);
+
+// True when the frame was the diorama's (drawn or refused); the caller returns RUN_ORIGINAL.
+bool diorama_frame(patch::ctx* c, uint64_t now)
+{
+    if (!diorama::begin(now, &g_dio_state, &g_dio_labels, &g_dio_party)) {
+        return false;
+    }
+    frontend::presenter::break_run();
+    dio_job j = {};
+    j.renderer = c->rcx;
+    j.now = now;
+    j.footer = diorama::read_footer(now, &g_dio_footer) ? 1u : 0u;
+    const int32_t r = guard::call(run_dio_job, &j);
+    if (r == guard::FAULTED) {
+        guard::call(run_restore, nullptr);
+        bump(g_counters.faults);
+        event(EV_FAULT);
+        __atomic_store_n(&g_dead, 1u, __ATOMIC_RELEASE);
+        patch::fault_subsystem(ILC_SUBSYS_RENDER);
+        frontend::presenter::note_drawn(0);
+        return true;
+    }
+    if (r != guard::RETURNED || j.finished == 0) {
+        bump(g_counters.busy);
+        return true;
+    }
+    note_result(j.result, j.info);
+    if (j.result == gpu::DRAWN || j.result == gpu::READY) {
+        diorama::note_drawn(now);
+    }
+    return true;
 }
 
 // The guests' menus may be presented this frame: co-op on, FIREWALL_MENUS live, a fresh view and snapshot of this
@@ -469,8 +587,7 @@ void log_events()
 
 void report(uint64_t now)
 {
-    // One topic per line, each well under log::LINE_MAX (200 bytes with the 22-byte prefix): 0.1.59's two lines were
-    // cut in hook.log and hid the pieces, P1's menu state and the quads (0.1.60 first play).
+    // One topic per line, each well under log::LINE_MAX (200 bytes with the 22-byte prefix): longer lines are cut.
     const uint64_t calls = load(g_counters.drawn);
     const uint64_t avg = calls != 0 ? load(g_counters.cost_us_total) / calls : 0;
     const gpu::status_view gs = gpu::status();
@@ -497,7 +614,7 @@ void report(uint64_t now)
     c.s("overlay live: ").s(live(now) ? "yes" : "no").s(", field ").s(field_open_now() ? "open" : "closed")
         .s(", heartbeat age ").u(hud != 0 && now >= hud ? now - hud : 0).s(" ms, presented age ")
         .u(present != 0 && now >= present ? now - present : 0).s(" ms; beats HD-01 ").u(load(g_counters.heartbeats))
-        .s(", UI tick ").u(load(g_counters.tick_heartbeats));
+        .s(", UI tick ").u(load(g_counters.tick_heartbeats)).s(", picker beats ").u(load(g_counters.picker_beats));
     log::post(log::INFO, c);
     log::line c2;
     c2.s("overlay menus: stamps ").u(load(g_counters.stamps)).s(", windows ").u(load(g_counters.windows))
@@ -513,16 +630,70 @@ void report(uint64_t now)
     log::line e;
     e.s("overlay vanilla pieces: hidden ").x(hs.held).s(", wanted ").x(hs.wanted)
         .s(" (party 1, help 2|4, target 8, log B 0x10, log A 0x20, chain 0x40); pins ")
-        .s(hs.pins == 1 ? "ok" : (hs.pins == 2 ? "OFF" : "unknown"));
+        .s(hs.pins == 1 ? "ok" : (hs.pins == 2 ? "OFF" : "unknown")).s(", log box pin ")
+        .s(hs.own == 1 ? "ok" : (hs.own == 2 ? "OFF" : "unknown"));
     log::post(log::INFO, e);
+    if (hide::forced() && !never_draw::ready()) {
+        log::post(log::INFO, "overlay vanilla pieces: cannot be hidden, the never-draw switch (DN-01) is not armed");
+    }
+    const diorama::status_view ds = diorama::status();
+    const diorama::counters* dc = diorama::stats();
+    log::line e2;
+    e2.s("overlay main menu: ").s(diorama::enabled() ? "diorama" : "vanilla").s(", open ").u(ds.open).s(", drawing ")
+        .u(ds.drawing).s(", never drawn ").x(ds.held).s(" (list 1, panel 2, layer 4; ").u(ds.entries)
+        .s(" entries), why ").x(ds.why).s("; frames ").u(load(dc->frames)).s(", silent ")
+        .u(load(dc->silent_restores));
+    log::post(log::INFO, e2);
+    const never_draw::counters* nc = never_draw::stats();
+    log::line e3;
+    e3.s("overlay never-draw (DN-01): ").s(never_draw::ready() ? "armed" : "NOT armed").s(", skipped own ")
+        .u(load(nc->skipped_own)).s(", subtree ").u(load(nc->skipped_subtree)).s(", stale ").u(load(nc->stale))
+        .s(", publishes ").u(load(nc->publishes));
+    log::post(log::INFO, e3);
+    const diorama_stage::status_view ss = diorama_stage::status();
+    const diorama_stage::counters* sc = diorama_stage::stats();
+    log::line e4;
+    e4.s("overlay main menu stage: ").s(ss.armed != 0 ? "armed" : "NOT armed").s(", stale ").u(load(sc->stale))
+        .s(", copies ").u(ss.copies).s(", bands held ").u(ss.bands).s(" (").u(load(sc->band_publishes))
+        .s(" sets), live ").u(ss.live).s(", why ").x(ss.why);
+    log::post(log::INFO, e4);
+    log::line e5;
+    e5.s("overlay main menu stage frames: cleared ").u(load(sc->cleared)).s(", drawn ").u(load(sc->drawn))
+        .s(", passes ").u(load(sc->chr_passes)).s(", created ").u(load(sc->created)).s(", failed ")
+        .u(load(sc->create_failed)).s(", released ").u(load(sc->released)).s(", moved ").u(load(sc->moved))
+        .s(", gallery ").u(load(sc->gallery));
+    log::post(log::INFO, e5);
+    log::line e6;
+    e6.s("overlay main menu stage readiness: motion waits ").u(load(sc->motion_waits))
+        .s(", made without the base bank ").u(load(sc->motion_gave_up)).s(", weapons attached late ")
+        .u(load(sc->weapon_late)).s(", party slot unreadable ").u(load(sc->party_unread));
+    log::post(log::INFO, e6);
     const frontend::presenter::run_view r = frontend::presenter::run();
     log::line f;
+    frontend::p1_diag pd;
+    frontend::read_p1_diag(&pd);
+    const firewall::counters* fwc = firewall::stats();
     f.s("overlay P1: menu ").s(frontend::p1_native() ? "vanilla" : "overlay").s(", run ").u(r.frames).s(", missed ")
         .u(r.missed).s("; prompt ").s(firewall::p1_prompt_ready() ? "ready" : "not ready").s(", why ")
         .x(firewall::p1_prompt_why()).s(" (1 off, 2 driver, 4 vanilla, 8 menu, 0x10 none, 0x20 foe)");
     log::post(log::INFO, f);
-    // 0.1.63 B4 instrumentation: cumulative totals (consecutive reports give the deltas across a window). The
-    // isolation counters were diag-only before; they decide the "P1's pad neutral-blocked" hypothesis.
+    log::line f2;
+    f2.s("overlay P1 arm: why ").x(pd.why).s(", streak ").u(pd.streak_ms).s(" ms, hold ").u(pd.hold_ms)
+        .s(" ms, quick ").u(pd.quick);
+    log::post(log::INFO, f2);
+    log::post(log::INFO, "overlay P1 arm why: 1 native, 2 hold, 4 latch, 8 undrawn, 0x10 streak, 0x20 presenter, "
+                         "0x40 layer, 0x80 live, 0x100 refused, 0x200 off");
+    log::line f3;
+    f3.s("overlay P1 block: vanilla battle menu ").s(pd.blocked != 0 ? "blocked" : "allowed").s(", field ")
+        .s(pd.field_open != 0 ? "open" : "closed").s(", unowned ").u(pd.unowned_ms).s(" ms, refused ids 1/4 ")
+        .u(load(fwc->refused_battle));
+    log::post(log::INFO, f3);
+    log::line f4;
+    f4.s("overlay P1 press latch: ").s(pd.latch_pending != 0 ? "pending" : "none").s(", age ").u(pd.latch_age_ms)
+        .s(" ms, latched ").u(pd.latch.latched).s(", fired ").u(pd.latch.fired).s(", expired ").u(pd.latch.expired);
+    log::post(log::INFO, f4);
+    // Cumulative totals: consecutive reports give the deltas. The isolation counters show whether P1's pad is
+    // neutral-blocked.
     const firewall::counters* fw = firewall::stats();
     const isolation::counters* iso = isolation::stats();
     log::line g;
@@ -540,6 +711,8 @@ void report(uint64_t now)
 bool test_attach(uintptr_t image_base)
 {
     g_base = image_base;
+    backdrop::attach(image_base);
+    menu_aa::attach(image_base);
     LARGE_INTEGER hz;
     g_qpc_hz = QueryPerformanceFrequency(&hz) ? hz.QuadPart : 0;
     // The theme's default atlas: made by theme::attach at the boot (host tests: by prepare_atlas, without a themes folder).
@@ -561,8 +734,12 @@ bool attach(uintptr_t image_base)
 
 void configure_from_settings(const ilc_settings& s)
 {
-    theme::configure_from_settings(s);   // the HUD theme (hud_theme): read on the co-op thread, applied at a frame boundary
-    icons::configure_from_settings(s);   // the Status icons option (hud_status_icons): the set is loaded in step()
+    theme::configure_from_settings(s);   // read on the co-op thread, applied at a frame boundary
+    diorama::configure_from_settings(s);
+    backdrop::configure_from_settings(s);
+    menu_aa::configure_from_settings(s);
+    hide::set_forced(s.vanilla_hud == ILC_VANILLA_HUD_FORCED_OFF);
+    icons::configure_from_settings(s);   // the set is loaded in step()
     // Generation 0 is the native defaults record: the test card stays off until the player's settings say otherwise.
     const bool dev = s.header.generation != 0 && s.developer != 0;
     __atomic_store_n(&g_developer, dev ? 1u : 0u, __ATOMIC_RELEASE);
@@ -595,6 +772,12 @@ bool live(uint64_t now_ms)
            fresh(__atomic_load_n(&g_counters.hud_ms, __ATOMIC_ACQUIRE), now_ms, LIVE_MS) && field_open_now();
 }
 
+bool usable()
+{
+    return __atomic_load_n(&g_attached, __ATOMIC_ACQUIRE) != 0 && __atomic_load_n(&g_dead, __ATOMIC_ACQUIRE) == 0 &&
+           patch::subsystem_live(ILC_SUBSYS_RENDER);
+}
+
 live_streak live_track(uint64_t now_ms)
 {
     if (live(now_ms)) {
@@ -622,7 +805,7 @@ uint64_t presented_ms()
 void note_hud(uint64_t manager, uint64_t context)
 {
     if (__atomic_load_n(&g_attached, __ATOMIC_ACQUIRE) == 0 || manager == 0 || context == 0 || !field_open_now()) {
-        return;   // A menu or the pause screen is up while the HUD fades out under it
+        return;   // a menu or the pause screen is up while the HUD fades out
     }
     uint32_t ready = 0;
     uint32_t flags = 0;
@@ -706,6 +889,81 @@ void note_ui_tick()
     bump(g_counters.tick_heartbeats);
 }
 
+// ---- the stock leader picker (game thread, UI tick; see overlay.h) --------------------------------------------------------
+bool picker_gate(const picker_in& in)
+{
+    return in.command_flag == 1 &&
+           (in.command_actor & session::facts::FRONTEND_ID_MASK) == session::facts::FRONTEND_LEADER &&
+           in.pause_a == 0 && in.pause_b == 0 && (in.render_flags & sf::RENDER_UI) != 0 && in.panel != 0 &&
+           in.panel_handler == in.expected && (in.panel_flags & WINDOW_SHOWN) != 0 &&
+           (in.panel_flags & WINDOW_DYING) == 0 && in.panel_alpha != 0;
+}
+
+void note_picker_tick()
+{
+    namespace tf = hud::target_info::giveback::facts;
+    namespace gf = session::facts;
+    if (__atomic_load_n(&g_attached, __ATOMIC_ACQUIRE) == 0) {
+        return;
+    }
+    const auto u32_at = [](uint64_t va, uint32_t* out) {
+        return load_game(out, reinterpret_cast<const void*>(game(va)), sizeof(*out));
+    };
+    const auto u64_at = [](uint64_t address, uint64_t* out) {
+        return load_game(out, reinterpret_cast<const void*>(address), sizeof(*out));
+    };
+    picker_in in = {};
+    in.pause_a = in.pause_b = 1;
+    in.expected = game(hide::facts::PARTY_HANDLER);
+    uint64_t manager = 0;
+    if (!u32_at(gf::COMMAND_FLAG, &in.command_flag) || !u32_at(gf::COMMAND_ACTOR, &in.command_actor) ||
+        in.command_flag != 1 ||
+        (in.command_actor & gf::FRONTEND_ID_MASK) != gf::FRONTEND_LEADER || !u64_at(game(tf::PAUSE_PRIMARY), &in.pause_a) ||
+        !u64_at(game(tf::PAUSE_SECONDARY), &in.pause_b) || !u32_at(sf::RENDER_FLAGS, &in.render_flags) ||
+        !u64_at(game(hide::facts::UI_MANAGER_PTR), &manager) || manager == 0 ||
+        !u64_at(manager + hide::facts::UI_PARTY_PANEL, &in.panel) || in.panel == 0 ||
+        !u64_at(in.panel, &in.panel_handler) ||
+        !load_game(&in.panel_flags, reinterpret_cast<const void*>(in.panel + WINDOW_FLAGS), sizeof(in.panel_flags)) ||
+        !load_game(&in.panel_alpha, reinterpret_cast<const void*>(in.panel + WINDOW_ALPHA), sizeof(in.panel_alpha)) ||
+        !picker_gate(in)) {
+        if (__atomic_load_n(&g_picker_ms, __ATOMIC_RELAXED) != 0) {
+            __atomic_store_n(&g_picker_ms, uint64_t{0}, __ATOMIC_RELEASE);   // the band leaves with the picker
+            __atomic_store_n(&g_picker_handle, 0u, __ATOMIC_RELAXED);
+        }
+        return;
+    }
+    const uint64_t now = patch::now_ms();
+    store(g_counters.hud_alpha, in.panel_alpha);
+    __atomic_store_n(&g_counters.hud_ms, now, __ATOMIC_RELEASE);
+    bump(g_counters.picker_beats);
+    int8_t row = -1;
+    uint32_t handle = 0;
+    if (!load_game(&row, reinterpret_cast<const void*>(in.panel + PANEL_CURSOR), sizeof(row)) || row < 0 ||
+        row >= PANEL_ROWS ||
+        !u32_at(PARTY_HUD + PARTY_HUD_HANDLE + static_cast<uint32_t>(row) * PARTY_HUD_STRIDE, &handle)) {
+        handle = 0;
+    }
+    __atomic_store_n(&g_picker_handle, handle, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_picker_ms, now != 0 ? now : uint64_t{1}, __ATOMIC_RELEASE);
+}
+
+uint32_t picker_handle(uint64_t now_ms)
+{
+    return fresh(__atomic_load_n(&g_picker_ms, __ATOMIC_ACQUIRE), now_ms, LIVE_MS)
+               ? __atomic_load_n(&g_picker_handle, __ATOMIC_RELAXED)
+               : 0u;
+}
+
+void note_picker_shown(uint64_t now_ms)
+{
+    __atomic_store_n(&g_picker_shown_ms, now_ms != 0 ? now_ms : uint64_t{1}, __ATOMIC_RELEASE);
+}
+
+bool picker_shown(uint64_t now_ms)
+{
+    return fresh(__atomic_load_n(&g_picker_shown_ms, __ATOMIC_ACQUIRE), now_ms, LIVE_MS);
+}
+
 // ---- the frame hook (render thread) ----------------------------------------------------------------------------------------
 int32_t frame_hook(patch::ctx* c, uint32_t epoch)
 {
@@ -717,8 +975,7 @@ int32_t frame_hook(patch::ctx* c, uint32_t epoch)
         __atomic_store_n(&g_frame_ms, ms != 0 ? ms : uint64_t{1}, __ATOMIC_RELEASE);
     }
     const uint32_t row = static_cast<uint32_t>(ROW_OV);
-    // Every way out that presents nothing breaks the presenter's run of presented frames (Player 1's arming needs an
-    // unbroken run; frontend/presenter.h).
+    // Every way out that presents nothing breaks the presenter's run (P1's arming needs an unbroken run).
     if (__atomic_load_n(&g_attached, __ATOMIC_ACQUIRE) == 0 || __atomic_load_n(&g_dead, __ATOMIC_ACQUIRE) != 0 ||
         !guard::ready() || c == nullptr) {
         bump(g_counters.declined);
@@ -727,10 +984,14 @@ int32_t frame_hook(patch::ctx* c, uint32_t epoch)
         return patch::RUN_ORIGINAL;
     }
     const uint64_t now = patch::now_ms();
+    backdrop_frame(c->rcx);
+    if (diorama_frame(c, now)) {
+        return patch::RUN_ORIGINAL;   // the main menu is the diorama's this frame
+    }
     const uint64_t hud = __atomic_load_n(&g_counters.hud_ms, __ATOMIC_ACQUIRE);
     if (!fresh(hud, now, HUD_FRESH_MS) || !field_open_now()) {
-        // The game hides its HUD (menu, map, cutscene, fade), or a menu or the pause screen is up while the HUD still
-        // fades under it (read here, so the overlay leaves the very frame the game's flag says so).
+        // The game hides its HUD, or a menu or the pause screen is up while it still fades (read here so the overlay
+        // leaves on that very frame).
         bump(g_counters.hidden);
         frontend::presenter::break_run();
         return patch::RUN_ORIGINAL;
@@ -747,6 +1008,7 @@ int32_t frame_hook(patch::ctx* c, uint32_t epoch)
     j.hud = hud_presentable(epoch, now, j.menus != 0, j.menus != 0, &j.boss_gauge);
     // The party list element's switch: off, the list draws nothing, so the vanilla panel is never hidden.
     j.party_on = hud::party_rows::enabled() ? 1 : 0;
+    j.picker_handle = picker_handle(now);
     if (j.test_card == 0 && j.menus == 0 && j.hud == 0) {
         bump(g_counters.idle);
         frontend::presenter::break_run();
@@ -781,6 +1043,9 @@ int32_t frame_hook(patch::ctx* c, uint32_t epoch)
         const uint32_t drawn = j.hud_out.drawn;
         if ((drawn & (1u << hud_scene::EL_PARTY)) != 0) {
             hide::note_presented(hide::ELEM_PARTY, now);
+            if (j.picker_handle != 0 && hud_scene::picker_row(&g_snap, j.picker_handle) >= 0) {
+                note_picker_shown(now);   // the vanilla picker panel may stay hidden: ours shows its cursor row
+            }
         }
         if ((drawn & (1u << hud_scene::EL_TARGET)) != 0) {
             hide::note_presented(hide::ELEM_TARGET, now);
@@ -822,8 +1087,10 @@ int32_t frame_hook(patch::ctx* c, uint32_t epoch)
 // ---- co-op thread ------------------------------------------------------------------------------------------------------------
 void step(uint64_t now_ms)
 {
-    theme::step(now_ms);   // the themes folder scan, the selected theme read and handed over, retired themes freed
-    icons::step(now_ms);   // the status icon sets: the improved file, the game's own page, the chain, its hook.log lines
+    theme::step(now_ms);
+    backdrop::step(now_ms);
+    menu_aa::step(now_ms);
+    icons::step(now_ms);
     log_events();
     if (g_hook_logged == 0 && patch::current_mode() == patch::MODE_LIVE &&
         control::current_state() == control::STATE_ON) {
@@ -877,6 +1144,9 @@ status_view status()
 // ---- host tests ------------------------------------------------------------------------------------------------------------
 void test_reset()
 {
+    g_picker_handle = 0;
+    g_picker_ms = 0;
+    g_picker_shown_ms = 0;
     static_assert(sizeof(counters) % sizeof(uint64_t) == 0, "counters are 64-bit fields");
     volatile uint64_t* field = &g_counters.reached;
     for (uint32_t k = 0; k < sizeof(counters) / sizeof(uint64_t); ++k) {

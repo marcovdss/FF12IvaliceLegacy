@@ -1,6 +1,3 @@
-"""The 2026-11-16 weapons and accessories review (Marco: "downsides, never punishments"): what the shipped text and the
-modules now say, and that the removed rules are gone from every source. Behaviour is covered next to each module:
-test_family_identities, test_weapons_release_0134, test_combat_balance, test_mp_economy, test_accessory_effects."""
 import json
 from pathlib import Path
 import re
@@ -70,7 +67,7 @@ class FamilyTextTests(unittest.TestCase):
                        'a katana leaves no hand for a shield',
                        'A sword has no answer to armor or to a foe\'s evasion',
                        'The Breaks go on after that',
-                       'Heavy armor softens a blow by up to half, light by up to 40 percent and mystic by up to 30, unless your other Defense already softens it more than that',   # damage formula 0.8.2 (review 2026-11-18)
+                       'Heavy armor softens a blow by up to half, light by up to 40 percent and mystic by up to 30, unless your other Defense already softens it more than that',   # the damage formula's armour cap
                        'A counter always gets a parry chance of at least 30 percent, except for fists',
                        'Counter Boost quadruples the chance',
                        'a Warrior at low HP cuts it open'):

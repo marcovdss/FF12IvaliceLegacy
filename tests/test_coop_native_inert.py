@@ -1,21 +1,3 @@
-"""Host contracts for the inert co-op module native/coop (no game run, nothing deployed).
-
-* build: the pinned toolchain builds the DLL, the PE audit passes, and two builds are byte-identical;
-* audit: probe DLLs that import ws2_32 or name winhttp.dll are rejected;
-* ctypes: the real DLL is loaded into this process and every export is called (FF12HgetVer must return the RCX
-  pointer; ILC_Bridge is also called the way memory.execute calls it: 8 slots, full 64-bit values);
-* static: DllMain (found through the build's map file; the image entry is the CRT's DllMainCRTStartup) contains no
-  call or jump (capstone); the lifecycle exports only forward to the boot (src/boot/boot.cpp);
-* host: in a process that is not the pinned game build, FF12Hinit leaves the module inert (UNSUPPORTED_BUILD) and
-  starts no thread; FF12HinitDone and FF12Hcleanup change nothing. The boot matrix is test_coop_boot.py;
-* emulation: FF12HgetVer and FF12HgetName run under unicorn with a hidden-pointer destination in RCX. The same
-  harness runs the installed EFL modules' FF12HgetVer as a control when IVALICE_LEGACY_GAME names the game
-  folder (read-only).
-
-Needs the MSYS2 UCRT64 g++ named by IVALICE_LEGACY_CXX (default C:/msys64/ucrt64/bin/g++.exe) and a 64-bit
-Windows Python; unicorn for the emulation class. ILC_REQUIRE_NATIVE=1 turns the missing-g++ skips into failures.
-The bridge ABI itself is tested in test_coop_bridge_abi.py.
-"""
 from pathlib import Path
 import contextlib
 import ctypes
@@ -67,7 +49,6 @@ _built = {}
 
 
 def built_dll() -> Path:
-    """Build once per test run into a private temporary folder."""
     if not CAN_BUILD:
         raise AssertionError(f'native toolchain unavailable: {COMPILER} (ILC_REQUIRE_NATIVE=1)')
     if 'dll' not in _built:
@@ -158,8 +139,6 @@ class BuildAndAuditTest(unittest.TestCase):
         self.assertTrue(any('ordinal-only exports' in f for f in result['failures']), result['failures'])
 
     def test_audit_rejects_thread_local_storage(self):
-        # S3: thread_local is forbidden. g++ 16.2 compiles it to native TLS (a .tls template and gs:[0x58] reads);
-        # older mingw-w64 toolchains used emutls, which pulls in winpthreads. The audit catches either.
         result = self._probe('__thread int counter;\n'
                              '__declspec(dllexport) int probe(void){return ++counter;}\n')
         self.assertFalse(result['ok'])
@@ -173,7 +152,6 @@ class EflVersion(ctypes.Structure):
 
 @unittest.skipUnless(NATIVE, 'requires 64-bit Windows Python and the pinned MSYS2 g++')
 def _thread_count() -> int:
-    """Native threads of this process (Toolhelp)."""
     k32 = ctypes.WinDLL('kernel32')
     k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
     k32.Thread32First.argtypes = k32.Thread32Next.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
@@ -222,7 +200,7 @@ class CtypesHostTest(unittest.TestCase):
                          (ILC_ABI_MAGIC, ILC_ABI_VERSION, 2, HELLO_SIZE, 0))
         self.assertEqual((major, minor, patch), VERSION)
         self.assertEqual((state, reason, flags, reserved), (1, self.expected_reason, 0, 0))
-        self.assertEqual((settings_size, accepted, applied), (3576, 0, 0))  # sizeof(ilc_settings)
+        self.assertEqual((settings_size, accepted, applied), (3580, 0, 0))  # sizeof(ilc_settings)
         self.assertEqual(tid, threading.get_native_id())
         source_id = struct.pack('>2Q', *fields[17:19]).hex()
         self.assertEqual(source_id, _built['manifest']['sourceId'][:32])
@@ -242,8 +220,6 @@ class CtypesHostTest(unittest.TestCase):
         self.assertEqual((version.major, version.minor, version.patch), VERSION)
 
     def test_get_ver_returns_the_rcx_pointer(self):
-        # The loader reads the 12 version bytes at RAX, so RAX must be the hidden destination passed in RCX.
-        # Call it as `void* f(void* rcx)` at several destinations, aligned and not, with guard bytes around.
         address = ctypes.cast(self.dll.FF12HgetVer, ctypes.c_void_p).value
         explicit = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p)(address)
         raw = (ctypes.c_ubyte * 96)()
@@ -258,8 +234,6 @@ class CtypesHostTest(unittest.TestCase):
                 self.assert_untouched(data[offset + 12:])
 
     def test_lifecycle_in_a_foreign_process_stays_inert(self):
-        # This process is not FFXII_TZA.exe at 0x120000: FF12Hinit refuses at the host probe (UNSUPPORTED_BUILD,
-        # detail 1 = base), creates nothing and starts no thread. A private copy keeps the shared one untouched.
         source = built_dll()
         copy = source.parent / 'ilc-inert-lifecycle.dll'
         shutil.copyfile(source, copy)
@@ -341,9 +315,6 @@ class CtypesHostTest(unittest.TestCase):
         self.check_hello(data[3:])
 
     def test_extra_slots_match_a_clean_call_and_dirty_upper_halves_are_refused(self):
-        # memory.execute passes the full 64-bit Lua value and always fills 8 slots (slots 6-8 on the stack).
-        # Fail closed: a non-zero upper half in op, inLen or outCap is BAD_ARGS and writes nothing;
-        # garbage in slots 6-8 is ignored.
         address = ctypes.cast(self.bridge, ctypes.c_void_p).value
         u64, ptr = ctypes.c_uint64, ctypes.c_void_p
         eight = ctypes.CFUNCTYPE(ctypes.c_int32, u64, ptr, u64, ptr, u64, u64, u64, u64)(address)
@@ -382,8 +353,6 @@ STACK, BUFFER, SENTINEL = 0x10000000, 0x20000000, 0x30000000
 
 @contextlib.contextmanager
 def quiet_faulthandler():
-    """Unicorn's mem_map raises and handles a first-chance access violation on Windows (reproducible with a bare
-    Uc().mem_map call). Python's faulthandler reports it although it is handled, so mute it while emulating."""
     enabled = faulthandler.is_enabled()
     if enabled:
         faulthandler.disable()
@@ -395,7 +364,6 @@ def quiet_faulthandler():
 
 
 def emulate_export(image: bytes, name: str):
-    """Run one export of a PE32+ image in unicorn with RCX = BUFFER. Returns (rax, buffer bytes, writes, uc)."""
     with quiet_faulthandler():
         return _emulate_export(image, name)
 
@@ -448,8 +416,6 @@ class EmulatedExportTest(unittest.TestCase):
         self.assertEqual(self.check_get_ver(built_dll().read_bytes()), VERSION)
 
     def test_instrument_rejects_a_non_hidden_pointer_export(self):
-        # Control: point FF12HgetVer's export slot at FF12HgetName's code, which returns a string pointer
-        # instead of RCX and writes nothing; the hidden-pointer check must fail on it.
         image = bytearray(built_dll().read_bytes())
         pe = audit_pe.PE(bytes(image))
         exports = {e['name']: e for e in pe.exports()}
@@ -487,7 +453,6 @@ class EmulatedExportTest(unittest.TestCase):
 @unittest.skipUnless(NATIVE and capstone is not None, 'requires capstone and the pinned MSYS2 g++')
 class StaticCodeTest(unittest.TestCase):
     def straight_line(self, image: bytes, rva: int) -> list:
-        """Disassemble from rva to the first ret; fail on any call or jump before it."""
         pe = audit_pe.PE(image)
         md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
         listing = []
@@ -507,8 +472,6 @@ class StaticCodeTest(unittest.TestCase):
         return int(match.group(1), 16) - pe.image_base
 
     def test_dllmain_does_nothing(self):
-        # The image entry is the mingw-w64 CRT's DllMainCRTStartup, which runs the CRT
-        # start-up and static constructors and then calls our DllMain; DllMain itself stays a bare return TRUE.
         image = built_dll().read_bytes()
         pe = audit_pe.PE(image)
         self.assertEqual(pe.entry_rva, self.map_symbol('DllMainCRTStartup'))

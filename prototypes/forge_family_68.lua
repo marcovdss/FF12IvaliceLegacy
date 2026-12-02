@@ -1,6 +1,4 @@
--- Forge config/functions/68.lua: Family Sunder (prototypes/family_identities.lua). The axe damage
--- function sets this hit's Defence term first, so the dent this hit makes lands on every later hit.
--- Hand-bombs share function 68; the category gate inside the wrap excludes them.
+-- Forge 68: Family Sunder. 68 sets this hit's Defence term first, so the dent lands on later hits; hand-bombs share 68.
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/68.lua', 't', _ENV))()
 local Family = rawget(_G, 'IvaliceLegacyFamily')
 if not Family then

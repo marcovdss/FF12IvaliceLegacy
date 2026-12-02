@@ -1,22 +1,3 @@
-"""Host tests for what a co-op battle-menu entry costs and says (native/coop/src/menu/cost.*, help.*, the menu view's
-help line, package/.../coop/economy.lua). No game run, nothing deployed; the exe is only read (IVALICE_LEGACY_GAME, a
-copy whose SHA-256 is the sites.inc pin).
-
-* the game's own cost code run in unicorn on the exe: 0x309110 (MP), 0x2F95D0 (augment-adjusted cost), 0x309060 (gil)
-  and 0x308FF0 (Mist charges), called by a small driver loop for every base cost 0..255, over every set of augments
-  {32 Offering, 36 Parsimony, 51 Spellspring, 91..93 Channeling} x menu kinds x Quickening/Esper/plain ids x record
-  sides x where the augments sit (timed, lasting, both) x Channeling values; the module's restatement equals it row for
-  row;
-* the admission check 0x303BD0 in unicorn (its first check, about held content, answered 0) against the module's
-  verdict on cost over MP, Mist charges, the party's gil and the gil put aside; the catalog greys exactly what that
-  verdict refuses, with the reason;
-* Legacy's MP economy against prototypes/mp_economy.lua run through lupa (surcharge, total, paid; versions 0.1 and
-  0.2; several DIVISOR/CAP pairs), and how a catalog entry shows it;
-* help lines: the formatting tokens, fitting into the help strip, the game's help walk on synthetic memory (bank,
-  loaded flag, bounds), the view's choice between the game's help and its own lines; with ILC_HELP_ACTION (Legacy's
-  help_action.bin) and the battle pack, every Legacy item and menu action resolves to its help;
-* coop/economy.lua: the parameters Legacy's file gives, and nothing for a missing or unusable file.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -162,17 +143,12 @@ DRIVER, DATA, STACK = 0x10000, 0x40000000, 0x50000000
 ACTIONS_AT, AUGMENTS_AT, ACTOR_AT, RECORD_AT, GIL_AT, OUT_AT = (DATA + 0x10000, DATA + 0x30000, DATA + 0x40000,
                                                               DATA + 0x42000, DATA + 0x43000, DATA + 0x44000)
 ACTION_ROWS, ACTION_STRIDE = 0x21F, 60
-# The driver: for edi = 0..255 { byte [rbx] = dil (the base cost); eax = fn(rcx = r12 actor, edx = r13d action);
-# [rsi + rdi * 4] = eax }. Win64: rbx, rsi, rdi, r12..r14 survive the call; 32 bytes of shadow space, RSP 16-aligned at
-# each call.
 DRIVER_CODE = bytes.fromhex('4883ec28' '40883b' '4c89e1' '4489ea' '41ffd6' '8904be' 'ffc7' '81ff00010000' '75e7')
 DRIVER_TEXT = ['sub rsp, 0x28', 'mov byte ptr [rbx], dil', 'mov rcx, r12', 'mov edx, r13d', 'call r14',
                'mov dword ptr [rsi + rdi*4], eax', 'inc edi', 'cmp edi, 0x100', 'jne 0x10004']
 
 
 class GameCode:
-    """FFXII_TZA.exe's sections mapped at its fixed base in unicorn, a synthetic action table, augment table, actor,
-    member record and gil block (all below 4 GiB, the resource base 0), and the driver loop."""
 
     def __init__(self, exe: Path):
         raw = exe.read_bytes()
@@ -192,10 +168,7 @@ class GameCode:
         uc.mem_write(DRIVER, DRIVER_CODE)
         uc.mem_map(DATA, 0x100000)
         uc.mem_map(STACK, 0x10000)
-        # The admission's first check (an action whose content the party no longer holds) is not about cost.
         uc.mem_write(FN_HELD_CONTENT, bytes.fromhex('31c0c3'))   # xor eax, eax; ret
-        # Tables as the pack loader leaves them: a global holding a qword pointer to the header, whose +0x0C is the
-        # 32-bit address of the rows (+4 count, +8 row size).
         self.uc = uc
         self.put_table(ACTION_TABLE_PTR, DATA + 0x100, ACTIONS_AT, ACTION_ROWS, ACTION_STRIDE)
         self.put_table(AUGMENT_TABLE_PTR, DATA + 0x200, AUGMENTS_AT, 129, 8)
@@ -234,7 +207,6 @@ class GameCode:
         return row
 
     def run(self, fn, action, **kw) -> list[int]:
-        """fn(actor, action) for every base cost 0..255 (written at action row +0x0A by the driver)."""
         uc = self.uc
         row = self.setup(action, **kw)
         uc.reg_write(X.UC_X86_REG_RBX, row + 0x0A)
@@ -264,7 +236,6 @@ def native_seat(augments, side, mp=0, charges=0, gil_reserved=0) -> tm.Seat:
 @native_test
 @unittest.skipUnless(GAME and U and Cs, 'requires IVALICE_LEGACY_GAME (a copy of the exe), unicorn and capstone')
 class GameCostOracleTest(CostCase):
-    """The module's restatement against the game's own code, row by row (256 base costs per comparison)."""
 
     def compare(self, fns, action, kind, augments, side, where='timed', channeling=(5, 10, 15)):
         g = game_code()
@@ -345,7 +316,6 @@ class GameCostOracleTest(CostCase):
 @native_test
 @unittest.skipUnless(GAME and U and Cs, 'requires IVALICE_LEGACY_GAME (a copy of the exe), unicorn and capstone')
 class AdmissionOracleTest(CostCase):
-    """The admission check (0x303BD0) against the module's verdict on cost, row by row."""
 
     def compare(self, action, kind, augments, side, mp, charges, gil, reserved):
         g = game_code()
@@ -492,8 +462,6 @@ class EconomyTest(CostCase):
 
     def test_the_file_is_the_one_the_menus_follow(self):
         M = self.lua.eval('M')
-        # 0.3.0 (the MP surcharge was removed): CAP 1, the factor is always 1 (the game's own price);
-        # DIVISOR and CAP stay exported for the co-op menu's settings record.
         self.assertEqual((M.version, M.DIVISOR, M.CAP, M.MAGICK_CATEGORY), ('0.3.0', 30, 1, 1))
         self.assertEqual(dict(M.AUGMENTS), {'offering': 32, 'parsimony': 36, 'spellspring': 51, 'channeling3': 91,
                                             'channeling2': 92, 'channeling1': 93})
@@ -598,8 +566,6 @@ def encoded(text: str) -> bytes:
 
 
 def place_help_bank(img: Image, heap: tm.LowHeap, raw: bytes, bank=4, loaded=True) -> int:
-    """A help bank as the game holds it: header pointer per bank, its +0x14 the 32-bit address of the directory,
-    the directory's +4 the address of the text list, the list's entries text addresses (all below 4 GiB)."""
     raw = bytearray(raw)
     base = heap.alloc(len(raw), page=True)
     directory = struct.unpack_from('<I', raw, 0x14)[0]
@@ -617,7 +583,6 @@ def place_help_bank(img: Image, heap: tm.LowHeap, raw: bytes, bank=4, loaded=Tru
 
 
 def help_bank(texts: list[bytes]) -> bytes:
-    """A bank file: st2e header (+4 count, +0x14 directory), directory {1, +0xC}, list {count, offsets...}."""
     head = bytearray(32)
     head[:4] = b'st2e'
     struct.pack_into('<I', head, 4, len(texts))
@@ -741,9 +706,6 @@ class HelpTest(CostCase):
         self.assertTrue(line(1).startswith('Not enough MP.'), 'a grey says why, whatever the help says')
 
     def test_an_items_name_and_help_are_the_action_it_uses(self):
-        """An item row's +8 is its name TEXT link (equal to the used action's own name ref), not an action id. 0.1.60-0.1.63
-        read it as an action, so the motes (rows 0x2E..0x3C, link != action) were named and described after a different
-        mote than the one used. Fixture: item row k uses 0x52 + k; row 5's +8 is 0x200, which must not matter."""
         self.load((5, 10, 15))
         SEAT = 3
         self.d.ILCT_MenuSeatReset(SEAT)
@@ -769,7 +731,6 @@ class HelpTest(CostCase):
 @native_test
 @unittest.skipUnless(HELP_ACTION and BATTLE_PACK, "set ILC_HELP_ACTION (Legacy's help_action.bin) and ILC_BATTLE_PACK")
 class LegacyHelpTest(CostCase):
-    """Legacy's own help text: every item and every menu action resolves to its help line."""
 
     def test_every_legacy_item_and_menu_action_has_its_help(self):
         sections = tm.pack_sections(BATTLE_PACK, BATTLE_PACK_DIR)

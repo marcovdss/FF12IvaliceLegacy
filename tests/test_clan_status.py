@@ -1,4 +1,3 @@
-"""Pure adapter contracts; shipped Forge execution is a separate offline proof."""
 from pathlib import Path
 import unittest
 

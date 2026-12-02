@@ -1,8 +1,8 @@
-// Ivalice Legacy co-op overlay: the one vertex shader and the one pixel shader (compiled to DXBC by
-// tools/gen_overlay_shaders.py into shaders.inc; shader model 4.0 so any D3D11 feature level the game runs on takes it).
+// One vertex and one pixel shader (compiled to DXBC by tools/gen_overlay_shaders.py into shaders.inc; SM 4.0 so
+// any D3D11 feature level takes it).
 //
 // Every quad carries its own mode (m.x, not interpolated); the mode is floor(m.x), never a threshold on m.x itself: the
-// GLASS modes carry a fraction up to 1023/1024 (review ★2: 3 + 0.6 once read as HATCH):
+// GLASS modes carry a fraction up to 1023/1024 (a threshold would read 3 + 0.6 as HATCH):
 //   0 SOLID   colour c0 (per vertex: gradients and end fades come from the vertex colours)
 //   1 SDF     text and icons from the R8 distance atlas: core c0 inside the outline, edge c1 in the band p.x below
 //             it, a soft glow p.y beyond that (c1 again), p.z widens the anti-alias ramp (soft shadows)

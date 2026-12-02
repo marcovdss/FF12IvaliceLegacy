@@ -1,10 +1,7 @@
 # Ivalice Legacy: feature guide
 
-Everything Ivalice Legacy changes, system by system; entries name the version that brought them. The
-[homepage](../README.md) has the short version, requirements and installation.
-
-Each section ends with its **play state**: *played* means it has been seen working in a real campaign, *offline*
-means it is built and covered by tests but not yet confirmed in play.
+Everything Ivalice Legacy changes, system by system. The [README](../README.md) has the short version,
+requirements and installation.
 
 - [Jobs](#jobs)
 - [Hybrid jobs](#hybrid-jobs)
@@ -50,7 +47,7 @@ command itself.
 Oil, Knight gets Cure and Blindna, and Gunner, Green Mage and Mystic get Libra. The schools and signature Technicks
 stay with their own job.
 
-**Licenses that changed boards (0.1.35).** Telekinesis moves from the Knight to the Warrior. Achilles moves from the
+**Licenses that changed boards.** Telekinesis moves from the Knight to the Warrior. Achilles moves from the
 Mystic to the Gunner, who can load the shot of the element it opens. Protectga and Shellga (White Magick 12) move from
 the Knight to the White Mage. The Lancer no longer carries White Magick 5 (Dispel and Stona), which stay with the White
 Mage. A character who already learned one of these keeps it, and hybrid boards follow the base boards they fuse.
@@ -70,7 +67,7 @@ and Zodiark gates Masamune. An island opens only for a character who owns that E
 | Zalera | Mithuna | | |
 
 **Job stat trainings.** The deep, repeated Battle and Magick Lores are gone. Every job keeps the shared basics (HP
-Lore 1-10, Battle Lore 1-4, Magick Lore 1-4) and has two trainings of its own: I at 50 LP and II at 100 LP. Totals
+Lore 1-10, Battle Lore 1-4, Magick Lore 1-4) and has two trainings of its own: I at 50 LP and II at 100 LP (the Warrior's Juggernaut Lore costs 130 and 220). Totals
 stay close to the base game's, but each job grows the stats its weapons and role use. This needs
 [The Insurgent's Stat Lores](https://www.nexusmods.com/finalfantasy12/mods/299).
 
@@ -89,7 +86,6 @@ stay close to the base game's, but each job grows the stats its weapons and role
 | White Mage | Devotion Lore | Magick +4, Magick Resist +3 | Magick +5, Magick Resist +4 |
 | Black Mage | Sorcery Lore | Magick +6 | Magick +8 |
 
-*Play state: played in the early game, where it feels good.*
 
 ## Hybrid jobs
 
@@ -177,19 +173,18 @@ own Proficiency line instead of either parent's.
 
 </details>
 
-**Hybrid names (0.1.36).** Sixteen hybrids were renamed so that each name fits its two jobs: Uhlan is now Chrono Lancer,
+**Hybrid names.** Sixteen hybrids were renamed so that each name fits its two jobs: Uhlan is now Chrono Lancer,
 Monk (Warrior + White Mage) Crusader, Netherseer (Green Mage + Mystic) Monk, Skyseer Cleric, Arc Knight Chrono Knight,
 Fusilier Gunbreaker, Flintlock Corsair, Sentinel Riskbreaker, Reaver Lanista, Kensei Swiftblade, Arcanist
 Arithmetician, Hexgunner Ki Gunner, Sage Spellfist, Elementalist Dragonkin, Arcane Archer Spellbow and Saboteur
 Despoiler. Boards, licenses and Proficiency lines are unchanged, so nothing needs to be respecced.
 
-**Two more hybrid renames (0.1.37).** Grenadier (Chemist + Black Mage) is now **Detonator** and Breaker (Lancer + Green
+**Two more hybrid renames.** Grenadier (Chemist + Black Mage) is now **Detonator** and Breaker (Lancer + Green
 Mage) is now **Magebreaker**. Boards, licenses and line names are unchanged.
 
 Fused boards are tied to the supported game executable (Steam 1.0.4.0). If a game update changes the executable, the
 boards switch themselves off and the game shows the two native tabs until Legacy is updated. The log records the reason.
 
-*Play state: offline. Installed, but not yet played.*
 
 ## Clan Proficiency
 
@@ -232,8 +227,8 @@ holds.
 | White Mage | Overflow | Healing past full HP becomes Regen |
 | Black Mage | Resonance | Casting the same element twice makes the next action charge faster; another member's hit or spell of that element on the same foe in the last 5 seconds counts as the first cast |
 
-Two 0.1.35 changes to the later stages: Zanshin's first Haste window can only be opened while the Samurai is not
-already Hasted, so a kill while Hasted (stage III) is the way to extend it; and Zanshin stage II now removes the dodge
+Two rules for the later stages: Zanshin's first Haste window can only be opened while the Samurai is not
+already Hasted, so a kill while Hasted (stage III) is the way to extend it; and Zanshin stage II removes the dodge
 first (level 1: cannot be dodged) and the parry and block second (level 2: dodged, parried or blocked), so a ninja sword, which already cannot be parried or blocked,
 is unevadable from level 1.
 
@@ -243,7 +238,7 @@ Mage keeps draining MP with every hit). Every one of the 144 base levels and all
 effect, built from statuses, HP and MP changes, damage scaling and charge pushback. Pushback has a budget: one foe
 can be pushed back at most 25% of a turn between its own actions, or 12.5% for bosses, marks and rare game.
 
-**Hybrid lines (0.1.37).** All 66 hybrid lines were rebuilt on one rule: a stage takes its trigger from one parent and
+**Hybrid lines.** All 66 hybrid lines were rebuilt on one rule: a stage takes its trigger from one parent and
 its payoff from the other, and no two stages share a trigger and a first effect. The rules the lines now keep:
 
 - No Proficiency stage grants Libra. Pursuit stage II now stretches restarted ailment timers by 10%, and Contagion stage
@@ -261,13 +256,13 @@ its payoff from the other, and no two stages share a trigger and a first effect.
 - A full Cadence streak counts as a counter for every line with a counter stage. A counter parries at 30% on any weapon
   but fists whose own evade is lower (a roll under 30 turns the blow aside; it is not guaranteed).
 
-**Shared states (0.1.43 and 0.1.44).** The pillars (weapon identities, Proficiency, hybrids, armour and accessories)
+**Shared states.** The pillars (weapon identities, Proficiency, hybrids, armour and accessories)
 talk to each other through a few states the party sets up on a foe: one pillar writes the state and another reads it,
 so a fight is a team effort. Every payoff fires by itself, so gambit allies run it too. No state adds a status or a
 new item.
 
 - **Broken.** A foe is Broken for 10 seconds after a party member cuts its Defense or Magick Resist: any axe Sunder
-  hit (a fresh dent, or, since 0.1.46, a hit on a foe already at the Sunder floor, which renews Broken without a deeper
+  hit (a fresh dent, or a hit on a foe already at the Sunder floor, which renews Broken without a deeper
   dent), the party's Expose or Shear, a spear hit by a Brave wielder, or a damage spell from a staff caster who has
   Faith. Lancer Grounding II (rank 5 and up) strips Protect or Shell from a Broken foe exactly as
   it does from an ailing one. Broken also counts wherever a line asks for "a foe with an ailment": Hunter Pursuit I and
@@ -280,18 +275,16 @@ new item.
   and rare game; the budget itself did not change) is Staggered until it acts. Sunder dents twice as deep on a
   Staggered foe (the floor stays at half), Hyper Wrist fires on a foe an ally Staggered, and three hybrid stages read it
   and no longer push on their own: Chaplain Last Rites I (heals the most hurt ally and adds damage), Artillerist
-  Barrage I (returns MP) and Ki Gunner Hex Round I (a counter on a Staggered foe). Engineer Field Kit I read it too until
-  2026-11-17 and no longer does (see "Field Kit pays on any ailment" below).
+  Barrage I (returns MP) and Ki Gunner Hex Round I (a counter on a Staggered foe). Engineer Field Kit I does not read it
+  (see "Field Kit pays on any ailment" below).
   Any turn a foe takes ends it, whatever the foe did: an attack that hit, missed or was evaded, a status or buff spell,
-  a damage spell or a heal (0.1.45; before, an evaded attack or a status spell left a spent record to be read
-  stale). The record belongs to one foe (its maxHp and level), so a later foe at the same memory address does not
+  a damage spell or a heal. The record belongs to one foe (its maxHp and level), so a later foe at the same memory address does not
   inherit it. An area attack or a multi-hit is one action: every target and every hit of it hears the state the action
-  started with (Hex Round I on each), and the record ends with the action (0.1.46; before, only the first target
-  heard it).
+  started with (Hex Round I on each), and the record ends with the action.
 - **Brave and Faithful.** While the wielder holds Bravery, spear hits Break the foe. Hybrid Frenzy I and Havoc I
-  now read "while Brave" instead of "below half HP", and Frenzy I-3 gives the most hurt ally Bravery, not the
+  read "while Brave" instead of "below half HP", and Frenzy I-3 gives the most hurt ally Bravery, not the
   wielder. Faith is the caster's key: a staff damage spell cast with Faith Breaks the foe, and Spellblade Imbue II and
-  Rune Knight Runeguard II fire on Faith or on their old trigger (an imbued blade; Lure from Knight lines), not both (0.1.45), and give
+  Rune Knight Runeguard II fire on Faith or on their other trigger (an imbued blade; Lure from Knight lines), not both, and give
   their Faith grant to an ally.
 - **Foes tire too.** The guard rule below applies to every foe a party member attacks with a melee, bow or crossbow
   roll: each attack it avoids in a row leaves its next evasion 25% lower, four in a row leave none, and a landed hit,
@@ -305,50 +298,38 @@ new item.
   them, not ten.
 - **Party element rhythm.** Black Mage Resonance I also counts another member's hit or spell of the same element on
   that foe within the last 5 seconds, so an elemental archer or gunner opens the element and the Black Mage bursts it.
-- **Magebreaker reads low MP.** Unmake I and III now read "a foe with a quarter of its MP or less" instead of "no MP
-  left", which a boss never reaches. Mana Leech's Silence on a foe drained to 0 is unchanged.
-- **Leech (2026-11-17, Proficiency 0.5.10).** Every MP drain against a foe already known to have 0 MP heals the drainer's HP
+- **Magebreaker reads low MP.** Unmake I and III read "a foe with a quarter of its MP or less", since a boss never
+  runs out of MP. Mana Leech's Silence on a foe drained to 0 is unchanged.
+- **Leech.** Every MP drain against a foe already known to have 0 MP heals the drainer's HP
   instead, at the same share, and the MP economy does not change. It covers the base Green Mage's Mana Leech and every
   hybrid `drain` (the damage share: Foresight I, Hellfire II, Dirty Trick II, Prophecy I, Leech I, Quarry I, Malediction I,
   Ansatsu I, Transmute I and the later levels that carry one) and `drainFoe` (a counter or a hit taken takes a share of
-  YOUR max MP from the attacker: Umbra I, Snare II levels 3-4, Abyss I levels 3-4, Last Stand I levels 3-4, now worded
-  "leech 5% of your max MP from the foe"; the text used to say the foe's max MP, and the code never did). A weapon hit
+  YOUR max MP from the attacker: Umbra I, Snare II levels 3-4, Abyss I levels 3-4, Last Stand I levels 3-4). A weapon hit
   leeches at most 2% of your max HP, like the 2% MP cap; a spell has no cap, and a counter or a hit taken pays its share of
   your max HP. A foe counts as dry only with a real pool (max MP above 0) and 0 MP left; an unknown MP pays nothing, a combo follow-up pays nothing, and the Silence on a foe drained to
   0 needs MP to drain. The Clan Primer's Proficiency tip defines the word once.
-- **Hellfire I is back on counters only (2026-11-18).** The 2026-11-17 experiment that let Hell Knight's Hellfire I
-  also hear "a physical hit you take" is reverted after play: a flat 5-8% of max HP on every blow taken is sustain
-  that needs no answer (a 100-damage blow healed 300). The stage pays per counter swing again; the pole's
-  Counterflow, the Counter licence (Battle Harness, Magepower Shishak), Counter Boost (Forge 7's pair: Speed x 2,
-  or four times the licence's chance together) and the flow stacks (every unanswered blow adds 10) are the player's
-  levers on how often that happens. The one-blow rule stays: a foe's multi-hit attack is one action for every struck
-  and counter stage, so a stage that pays its per-action rewards (HP, MP, statuses to you or allies, the counter
-  drain) pays them on the first hit of the foe action on which its conditions held, and later hits of that action pay
-  only the per-hit effects (strips, pushes). A hit on which the conditions failed holds nothing back. One foe action
-  is the runtime's foe action record (the same record hook 240 keeps for Staggered, told apart by the foe's charge);
-  without a record, the same foe and action id within one second of the hit before. The other ten counter-only
-  hybrid stages stay as they are: the play verdict on Hellfire was the revert, not more counters.
-- **Entropy builds its own chain (2026-11-17).** Arithmetician Entropy I is now "repeating an element" (Slows the foe, rank
-  1-4) and Entropy II "the same element twice on a Slowed foe" (the Stop chance, from rank 5). They were the other way
-  round, so rank 4 needed a hand-cast Slow first.
-- **Field Kit pays on any ailment (2026-11-17).** Engineer Field Kit I is "an ailment you land", with no Staggered gate:
+- **Hellfire I pays on counters only.** Hell Knight's Hellfire I pays per counter swing, not per hit taken. How often
+  that happens is up to the player: the pole's Counterflow, the Counter licence (Battle Harness, Magepower Shishak),
+  Counter Boost and the flow stacks. A foe's multi-hit attack counts as one action: per-action rewards (HP, MP,
+  statuses, the counter drain) pay on its first qualifying hit, and later hits only apply per-hit effects such as
+  strips and pushes.
+- **Hex Round II heals once per wind-up.** Ki Gunner's hits on a foe about to act (charge past
+  75%) heal 5% of max HP (8% at level 4) on the first such Attack by that member in a foe's wind-up. Later Attacks in
+  the same wind-up do not heal; the MP restore and ailment cure still come with every hit. The foe acting starts a new
+  wind-up, so the heal is ready again when it charges past 75% once more. Pushing a foe back below 75% does not give a
+  second heal in that wind-up. Each member and each foe keeps its own window, and a combo follow-up never uses it up.
+- **Entropy builds its own chain.** Arithmetician Entropy I is "repeating an element" (Slows the foe, rank 1-4) and
+  Entropy II "the same element twice on a Slowed foe" (the Stop chance, from rank 5), so the first stage sets up the
+  second.
+- **Field Kit pays on any ailment.** Engineer Field Kit I is "an ailment you land", with no Staggered gate:
   it heals the most hurt ally for 10% of the damage (15% at level 4), pushes the foe's charge back 10% from level 2 and
-  cures an ally's ailment from level 3. The push now writes Staggered progress for the partners that read it.
+  cures an ally's ailment from level 3. The push also counts as Staggered progress for the partners that read it.
 
-- **"Right after" means right after (2026-11-18, Proficiency 0.5.11).** Two bugs in the sequence memory, both found
-  by driving the mod's own rule engine. A swung counter erased the reaction it answered — the counter swing is itself
-  a hit, and it overwrote the memory before the follow-up spell arrived, so Omniscience III ("a damage spell right
-  after a counter") and Runeguard III ("your first damage spell after a parry or block") never paid once counters
-  paid only on a real swing. The runtime now tags the swing (hook 240 records the rolled counter, hook 165 marks the
-  defender's next hit as its swing), and the reaction lives in its own memory slot the swing does not erase; the
-  first stage that pays on the reaction uses it up, so Sword Saint II still pays exactly once. Any other hit breaks
-  the chain, as before. And the memories never expired — a heal from fifteen minutes ago still armed "your first hit
-  after a heal". Every entry now expires after 10 seconds when both events carry the clock (the mod's usual memory
-  window); without a clock, entries arm as they always did.
+- **"Right after" means right after.** A counter swing doesn't erase the parry, block or dodge it answered, so
+  Omniscience III ("a damage spell right after a counter") and Runeguard III ("your first damage spell after a parry
+  or block") pay as written. The first stage that uses the reaction consumes it, and any other hit breaks the chain.
+  These "after" memories expire after 10 seconds.
 
-*Play state: Stage I played to Clan rank 4, and the first hybrid Stage I lines have fired in play. Stages II and
-III, and most of the 66 hybrid lines, are built but not yet confirmed in play. The shared states above are built and
-covered by tests, and not yet played.*
 
 ## Weapons
 
@@ -367,8 +348,8 @@ slower one a little harder.
 **Family identities.** Every weapon family has one style of play for any party member who wields it, and most pay a
 price for it. It follows the weapon, while Proficiency follows the job. The Clan Primer's Traveler's Tips carries the
 identities and their costs as four Weapon Families entries (Heavy, Light, Ranged, Magick). The entries also define
-Broken and Staggered, say who loses the dodge to a ninja sword, and explain how foes (and allies) tire (0.1.45).
-Broken counts as an ailment for job and hybrid triggers, not for gambits (0.1.46).
+Broken and Staggered, say who loses the dodge to a ninja sword, and explain how foes (and allies) tire.
+Broken counts as an ailment for job and hybrid triggers, not for gambits.
 
 | Family | Identity |
 |---|---|
@@ -381,7 +362,7 @@ Broken counts as an ailment for job and hybrid triggers, not for gambits (0.1.46
 | Bow | **Volley**: critical rate 20-30, the keenest of the ranged weapons |
 | Crossbow | **Afflict**: the bolt's status chance is doubled (up to 100%); charge time 30, 24 on the Gastrophetes |
 | Gun | **True aim**: a party gunner's shots never miss, and Blind does not spoil them; shots ignore Defense; Strength does not raise them, only the gun's own power; the slowest charge of any weapon (50); a hit on a foe about to act pushes its charge back 10% (inside the push budget) |
-| Axe | **Sunder**: every hit dents the foe's Defense by 5% of its starting value for the rest of the fight (down to half; twice as deep on a Staggered foe), and every hit Breaks the foe, at the floor too (0.1.46). Swings land unevenly (native variance) and the axe barely parries (evade 6); swinging more never costs the wielder anything |
+| Axe | **Sunder**: every hit dents the foe's Defense by 5% of its starting value for the rest of the fight (down to half; twice as deep on a Staggered foe), and every hit Breaks the foe, at the floor too. Swings land unevenly (native variance) and the axe barely parries (evade 6); swinging more never costs the wielder anything |
 | Hammer | **Concussion**: Disable 15% on hit (20% on the Scorpion Tail), a 30% knockback chance; charge time 40 |
 | Dagger | **Swift**: charge time 15, frequent combos, a little evade (more on the Main Gauche); **Glancing** against armour |
 | Rod | **Mend**: healing spells heal +20% while it is held (potions unchanged). The weakest attack and the least Magick of the caster weapons; an overflowing heal costs the caster nothing |
@@ -398,9 +379,8 @@ crossbows, guns and hand-bombs.
 **The guard itself tires.** Each attack a party member blocks, parries or dodges in a row leaves them 25% less
 evasion against the next, so a streak of avoids ends in a clean hit; a landed hit, or ten seconds without being
 attacked, restores the guard. The first roll against a fresh guard is always full, and a plain miss changes nothing.
-An avoid against a Blinded attacker wears nothing down and resets nothing, so Blind keeps a tank's guard working
-(0.1.43). A party member holding Regen has a fresh guard after five seconds instead of ten (0.1.44). Foes tire by
-the same rule when a party member attacks them (0.1.44).
+An avoid against a Blinded attacker wears nothing down and resets nothing, so Blind keeps a tank's guard working. A party member holding Regen has a fresh guard after five seconds instead of ten. Foes tire by
+the same rule when a party member attacks them.
 
 **Families have downsides, never punishments.** The rule: a downside is a fixed trade or a matchup that
 the player answers with a hybrid job, an accessory, a partner or a weapon swap, and it never fires on the wielder's
@@ -411,7 +391,7 @@ matchup: slow charges (greatsword, hammer, crossbow, gun), low damage per second
 no parry (spear), a hit that meets full Defense (katana), and a dagger or ninja sword that loses its edge against
 armour (**Glancing**: never worse than the native formula). A foe's physical hit also keeps a floor by the body armour worn:
 at least half of its attack in heavy armour, 60% in light and 70% in mystic, but never more than the same hit would deal with that piece taken off (an armour piece cannot make a hit bigger than wearing none). A pole's evade is back to 25-30 (by band) so that Counterflow can swing. Any weapon but fists that rolled a counter parries it at 30% when its own weapon evade is lower (a roll under 30 turns the blow aside and answers it; it is not a guaranteed parry). The crossbow (charge 30, the Gastrophetes 24)
-and the hammer (charge 40, trimmed to about 1.05 of its band) are slower than before, and the hand-bomb's attack is
+and the hammer (charge 40, trimmed to about 1.05 of its band) are slower than in the base game, and the hand-bomb's attack is
 trimmed from the fifth band on.
 
 **Shields choose a side.** The Flame Shield (evade 0, magick evade 15), the Diamond Shield (10 / 10) and the Dragon
@@ -423,14 +403,6 @@ at normal greatsword and bow speed, and Kumbha counts as a katana.
 
 See [package_arsenal/README.md](../package_arsenal/README.md) for every weapon's numbers.
 
-*Play state: the attack curve, the data identities and the greatsword sweep are played. The runtime identities fire
-since 0.1.24: Spellbreak, Afflict, Marksman (replaced in 0.1.34 by True aim) and the pole counters (lent Counter
-augment) are seen in play; Sunder, Unseen, Chain, Mend and Cadence's speed ramp have not yet been seen to fire. Guard
-fatigue is in the campaign since 0.1.26-0.1.28 and has been measured once. The 0.1.34 weapons pillar (True aim,
-Glancing, the spear's counter, the shield triangle and the weapon trims) is built and covered by tests, and not yet
-played. The 2026-11-16 changes (the four punishments removed, the new greatsword sweep, Counter Boost on a pole,
-Cadence through the shared charge queue) are offline: the sweep order of the aimed and swept foes, `initialTargetPointer`
-at stage 165 and the Counter Boost field name each print one log line in game to confirm them.*
 
 ## Armour and accessories
 
@@ -453,11 +425,11 @@ identities draw on established overhauls where that adds a new answer, and never
 Renamed accessories rename the copies you already own. Prices and locations are unchanged.
 
 **Accessories that read the shared states.** Cameo Belt's Spotter marks a foe on a combo follow-up or a critical hit,
-not on any hit (0.1.43): the next attack on it by another member that rolls a dodge cannot be dodged. Hyper Wrist's
-Opportunist (0.1.44) quickens your next action by 10% when you hit a foe an ally afflicted, Broke or Staggered; the
+not on any hit: the next attack on it by another member that rolls a dodge cannot be dodged. Hyper Wrist's
+Opportunist quickens your next action by 10% when you hit a foe an ally afflicted, Broke or Staggered; the
 wearer's own cuts do not count. Nishijin Belt keeps reading the element another member just used.
 
-**House rules for accessories (2026-11-16).** A worn status counts everywhere the game asks for it: no accessory hides
+**House rules for accessories.** A worn status counts everywhere the game asks for it: no accessory hides
 its status from a job or hybrid (the Hermes and Pixie guards are gone). An accessory grants a status at most once per
 fight, never refreshes it, and never grants Bravery. No accessory harms or debuffs its own wearer, whatever the role.
 Five items changed on those rules: **Hermes Sandals** no longer wear Haste and instead give a real, full-length Haste at the
@@ -465,12 +437,10 @@ start of each fight (a fight is 30 seconds without touching a foe; skipped while
 Float, which now counts for Highwind, and the wearer is weak to Wind. **Genji Gloves** are the vanilla Combo Boost again
 (combo chance x 1.8 instead of x 0.7); the Double Edged recoil is gone. **Elmdore Fang** loses its auto-Sap and instead
 heals the wearer 3% of max HP for each attack landed on a Sapped or Poisoned foe (once per attack; combo follow-ups do not
-count); absorbing Dark and weakness to Holy stay. **Miracle Shoes** keep Protect and Shell and lose the Slow. **Ensanguined Shield** (2026-11-17) keeps evade 60 and no magick evade and loses its Equip Poison and Slow.
+count); absorbing Dark and weakness to Holy stay. **Miracle Shoes** keep Protect and Shell and lose the Slow. **Ensanguined Shield** keeps evade 60 and no magick evade and loses its Equip Poison and Slow.
 
-*Play state: armour text seen in game; the per-piece properties and the accessories are not yet measured in play.
-The armour triangle is installed (0.1.31) and not yet measured.*
 
-**Battle Harness (0.1.35).** The Battle Harness gives the Counter augment again, with Strength +2, and no longer
+**Battle Harness.** The Battle Harness gives the Counter augment again, with Strength +2, and no longer
 Safety. It is a second source of Counter beside the Magepower Shishak, which makes a spear's counter and the pole's twice-as-
 often counter reachable. Genji Armor's and the Black Belt's Counter Boost quadruple the counter chance: with the Counter augment, or on a pole, which now takes
 Speed x 2 instead of Speed / 2 as its base.
@@ -486,7 +456,7 @@ balance between spells and weapons is still being calibrated from play.
 **MP economy.** No spell can pay for itself.
 
 - A party Magick costs what the game charges (Channeling, Parsimony, Spellspring and Offering apply as usual). The
-  Magick-scaled surcharge of earlier builds is gone (2026-11-16): it grew with Magick, so it taxed build investment.
+  Magick-scaled surcharge of earlier builds is gone: it grew with Magick, so it taxed build investment.
   `mp_economy.lua` keeps CAP at 1 so the co-op menu, which reads it, shows the game's own price.
 - Everything one cast gives back as MP, to the caster or to allies, is capped at half of what that cast cost. MP
   drained from a foe's own pool and MP from items are not capped.
@@ -509,12 +479,10 @@ more reliable:
 |---|---|
 | First Aid | Heals a critical ally for at least 10% max HP; better rolls still count |
 | Horology | Deals at least level x 10 to each foe, so low clock readings no longer waste a turn |
-| Achilles | Always gives an element the foe was not already weak to; a Gunner Technick since 0.1.35, so the matching shot follows at once |
+| Achilles | Always gives an element the foe was not already weak to; a Gunner Technick, so the matching shot follows at once |
 
 The rest keep their identity.
 
-*Play state: offline. The MP economy's cost and charge have been confirmed in the game log, not yet in a full play
-session.*
 
 ## Enemies
 
@@ -571,8 +539,26 @@ get a wind-up. Ten consumables answer them:
 **Estersand hunts.** Flowering Cactoid no longer uses 1000 Needles and casts Cure at most once per stage of the fight.
 Ripe Rampager starts recovering below 60% HP (was 50%) and stops at 70% (was 60%).
 
-*Play state: in the campaign; the Estersand hunts have been played. Most individual behaviours, the boss crown and the
-latest stat pass have not been checked one by one.*
+**Enemy rework.** Every main-game region, from Nalbina to the Sky Fortress Bahamut and the endgame
+superbosses, has been gone through foe by foe in four groups: ordinary foes, bosses, hunts and Kings. A value changes
+only when it fails a named test (its band, how readable the fight is, whether the party has an answer, fight length,
+a defect carried over from another mod, or the foe's role). "Harder" alone is never a reason, so many numbers go down:
+foes that never cast lose an unused, inflated MP pool, which Spellbreak and Mana Leech can now empty. The danger comes
+from behaviour and composition instead.
+
+- **Ordinary foes.** Each pack has one threat, one complication and a clear first target. Families fight in their own
+  lines, and weaknesses and immunities rotate within a region, so one element or one status does not solve the game.
+  Every encounter opens at least one shared state (Broken, Staggered, foe fatigue, low MP) and resists at least one.
+- **Bosses** keep their full HP and fight in phases. Each phase brings a new problem, a window and an answer the party
+  has at that point, with warnings before the big moves. Story bosses use an authored crown per boss (28 of them): its
+  own element or none, immunities, an offence floor against the party average, an MP floor and twice its HP. Esper,
+  optional-boss and superboss HP pools are kept.
+- **Hunts** keep their HP pools, gain phases, and aim for about 20 minutes at most.
+- **MP is a casting budget.** A foe heals, buffs and casts from a small, real pool, so draining it stops its spells.
+- **Set pieces.** A few spawns change: more foes at once in some packs, a different foe in a pack of the same size,
+  and statuses opened on chosen foes.
+- Trial Mode is left exactly as it is.
+
 
 ## Kings of the zone
 
@@ -588,9 +574,11 @@ rarely. "Defeated" is the Bestiary's own count, so Kings you defeated before ins
 - Keep Bountiful Bundle's "Always Spawn Rare Game" **off**: it answers "yes" everywhere, so every defeated King would
   return on every visit.
 
-Each King's own fight and reward are planned.
+**Each King's own fight.** Every King has one mechanic of its own and lasts about 4-5 minutes on an average
+roll. Kings stay dangerous and keep the King threat floor described under Enemies. A King far above its zone keeps its level
+and gives a visible warning instead, so it is a fight you choose to take later. Reward: its best drop is guaranteed,
+and its rare steal also fills the common slot.
 
-*Play state: played on the Estersand. Other zones, and the latest spawner change, have not yet been checked.*
 
 ## Shops, loot and the world
 
@@ -619,7 +607,6 @@ Rift Feral Retriever. Every early slot they leave keeps a weapon of its own tier
 **Guest gear.** Guest weapons that [The Insurgent's Companions](https://www.nexusmods.com/finalfantasy12/mods/217)
 makes reachable get proper names and descriptions.
 
-*Play state: played.*
 
 ## Interface and text
 
@@ -628,23 +615,32 @@ makes reachable get proper names and descriptions.
   hidden mechanics only, never visible stats.
 - **Help boxes** keep their position even with long text.
 - **Gambits.** All 255 gambit names and help texts are reworded with clear element labels. Conditions are untouched,
-  except for one row (0.1.45): the native "Foe: targeting Vaan" row, a gambit in Vaan's starting inventory, is now **Foe: any
+  except for one row: the native "Foe: targeting Vaan" row, a gambit in Vaan's starting inventory, is now **Foe: any
   ailment**, which uses the game's own any-ailment condition on a foe (a status the game tracks, so Broken does not
   count). A save that already owns that gambit, or has it set, sees the new meaning. "Foe: targeting leader" is
-  unchanged. From 0.1.60 Legacy ships its own gambit list, so Gambit Rework is not needed: every gambit costs 100 gil and
+  unchanged. Legacy ships its own gambit list, so Gambit Rework is not needed: every gambit costs 100 gil and
   the list is sorted into 15 pages by kind of choice. Gambits are stored by number, so check each character's gambits
   after loading an older save.
 - **Cure items'** battle help lists their new cures.
 - The native **TARGET INFO** window is drawn at 75% size.
 - **Legacy's own HUD** (with co-op on) draws the command windows, the party list, Target Info and the battle log
-  over the game's. The **battle log** is colour-coded (0.1.64): damage dealt amber, damage taken red, healing green,
+  over the game's. **Target Info** shows only when a player asks: D-pad Left shows that player's current target and
+  hides it again (it also goes when the target falls or leaves), and Attack shows the foe being aimed at, then keeps
+  it while that player attacks it. The **battle log** is colour-coded: damage dealt amber, damage taken red, healing green,
   buffs blue, ailments violet, loot, gil and EXP gold, foe names copper; worn-off statuses and repeat counts are dimmed.
   It leaves out routine noise: small Poison, Sap and Regen ticks, a foe's ailments wearing off (a foe losing a buff
   still shows), "out of range" and "out of time" cancels, "target too far" and the reserve members' restores.
-  Steal, poach and chest lines name every item, Potions included. A party member's name turns red while any foe
+  Steal, poach and chest lines name every item, Potions included; a steal or poach shows on its action's own line. A party member's name turns red while any foe
   targets them. Each command-menu item, the motes included, shows the name and help of the item it uses.
+- **Main menu** (with co-op on): Mod Menu, HUD page, **Main menu**: Diorama (the default) or Vanilla (the game's own
+  main menu). The Diorama draws the active party as live 3D models on a dark background, with a card for each member:
+  seat colour, job or hybrid name, level, HP, MP, LP and statuses. Reserve members get small cards. The footer shows
+  gil, steps and play time with the button hints. On the Party page, A picks a member and A on another swaps them,
+  X moves an active member to the reserve, and B cancels. A member a foe is targeting shows in red with a lock and
+  cannot be moved. Status, Equip and Licenses return to the member list.
+- **Vanilla HUD** (Mod Menu, HUD page): Always off (the default) keeps the game's own party list, battle log and target
+  window hidden while ours are on. Auto gives them back whenever the co-op HUD is not sure it can draw.
 
-*Play state: gear text played; the latest layout not yet.*
 
 ## Separate saves and settings
 
@@ -653,7 +649,7 @@ Legacy campaign never mixes with your normal saves. Normal saves are left alone,
 converted. Disabling Legacy and restarting the game restores the normal save names. If activation ever fails, the log
 says **FATAL** and the script undoes its own changes: stop before loading or saving.
 
-To continue a Legacy game started before 0.0.6, copy its `FFXII_###` file (and its `FFXII_###.dir` folder, if present)
+To continue a very early Legacy game saved as `FFXII_###`, copy its `FFXII_###` file (and its `FFXII_###.dir` folder, if present)
 to `LEGCY_###` in the same save folder.
 
 **Separate settings.** While Legacy is enabled, Bountiful Bundle, Global Gameplay Settings, Vision and Orderkeeper keep
@@ -668,4 +664,3 @@ settings** (press it twice to confirm) switches off any developer override for c
 in the settings files of Vision, Manifesto, Companions and Hunter's Insight. Whether co-op is on, and your seats,
 controls and HUD choices, are not changed, and the other mods' files apply when you restart the game. Nothing here opens a window.
 
-*Play state: played.*

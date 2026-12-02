@@ -1,4 +1,3 @@
-"""No-game contracts for the 66 hybrid Proficiency lines (prototypes/hybrid_proficiency.lua)."""
 import json
 from pathlib import Path
 import unittest
@@ -148,7 +147,7 @@ class HybridProficiencyTest(unittest.TestCase):
         ''')
 
     def test_seer_keeps_the_green_mage_leech_from_stage_one(self):
-        # 2026-11-10 play feedback: picking White Mage as second job must not erase Green Mage's sustain.
+        # Picking White Mage as second job must not erase Green Mage's sustain.
         self.lua.execute(r'''
           local a = P.decide('hit', S(14, {damage=400}), 1)
           assert(a and a.drainMp == 2, 'I-1: hits drain MP (5%, capped at 2% of max MP)')
@@ -187,7 +186,7 @@ class HybridProficiencyTest(unittest.TestCase):
 
     def test_memory_conditions(self):
         self.lua.execute(r'''
-          -- Chaplain I (0.1.44): the first hit after a heal, on a Staggered foe, heals the most hurt ally; the second does not
+          -- Chaplain I: the first hit after a heal, on a Staggered foe, heals the most hurt ally; the second does not
           P.decide('heal', S(13, {target=200, healAmount=100, overflow=0}), 1)
           local a = P.decide('hit', S(13, {staggered=true}), 1)
           assert(a and a.others and a.others[1].op == 'hp' and not a.chargeTo)
@@ -213,7 +212,7 @@ class HybridProficiencyTest(unittest.TestCase):
           P.CAST_WINDOW = 200000
           -- Runeguard II 4/4 (id 54): while Lured, a damage spell quickens the next action and gives Faith; the cast
           -- reaches three foes
-          -- (0.1.45: Lure or Faith, and the Faith goes to the most hurt ally)
+          -- (Lure or Faith, and the Faith goes to the most hurt ally)
           local function allyFaith(a) for _, o in ipairs(a and a.others or {}) do if o.op == 'add' and o.id == 22 then return true end end end
           local lured = {lure=true, faith=true}
           local first = P.decide('magick', S(54, {casterStatus=lured, element=1, now=500000, targetId=1}), 8)

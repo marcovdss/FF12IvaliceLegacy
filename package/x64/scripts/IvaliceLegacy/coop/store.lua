@@ -1,37 +1,14 @@
--- Ivalice Legacy co-op: the settings store (scripts/config/IvaliceLegacy/coop.json) and its push to the native module.
---
--- * Lua is the only writer of coop.json. Native never parses it live (it reads the module-enable flag once at start).
--- * The file is schema 2. Unknown keys are kept at every level of the structural containers (module, colours, each seat,
---   its bindings, diagnostics.disarm, play, battleHud and its elements and log), an older schema is migrated step by step (the old file is kept as coop.json.v<n>), a
---   newer schema makes the store read-only, a file that does not parse is copied to a rotating coop.json.bad[-n] sidecar
---   (ten slots, the oldest is dropped) and replaced by defaults. Nothing here can raise on bad data.
--- * Seeding is runtime-only: the package never ships coop.json (the package carries no settings file). A missing file is created from the
---   native defaults, with the module switch Off when Together is present.
--- * Defaults come from the native schema's default record, so a fresh store pushes exactly what native starts with.
--- * The in-memory state uses our own names. Record fields are addressed by their position in the schema (field order is
---   part of the ABI), never by name, so a rename of a native field cannot break this file; tests/test_coop_lua_positions.py
---   checks the kind and range at each position.
--- * Every accepted change is pushed with generation + 1 and then saved. A change the native module refuses is not kept.
+-- Co-op settings store: reads, migrates and writes coop.json (Lua is its only writer) and pushes it to native.
+-- Record fields are addressed by schema position, which is part of the ABI; tests/test_coop_lua_positions.py pins it.
 local M = {}
 
 M.SCHEMA = 2
--- Migrations: M.MIGRATIONS[n] turns a schema-n document into schema n+1 (it may edit and return its argument).
---   1 -> 2 (0.1.53): "Co-op On" means every subsystem works. The per-subsystem switches became a developer override that
---   disarms (diagnostics.disarm, default none), so the old diagnostics.arm block is dropped: a file that still carried
---   the test seed's all-false arm switches comes back fully armed. fullRoster (never read by the module) is dropped.
---   The new keys (play.*, the battle log's line counts and fade time, the two new HUD elements) take their defaults.
---   diagnostics.developer and diagnostics.hudTestDraw are set to false: the first test session's seed left both on (lab
---   leftovers), so a migrated file must not keep a developer override or the HUD test pattern. From schema 2 on they
---   are the player's own switches again (Advanced > Developer options) and a later start keeps them.
--- The HUD theme (battleHud.theme): a theme id, lower-case letters, digits, '-' or '_' (at most THEME_ID_MAX bytes); ''
--- stands for the built-in default (legacy-bold). A key that is absent takes the default (no schema change: new keys
--- take their defaults). Whether the theme exists is native's question at run time (a missing one draws the default).
+-- MIGRATIONS[n] turns a schema-n document into schema n+1 and may edit its argument in place.
+-- Theme id: [a-z0-9_-], at most THEME_ID_MAX bytes; '' is the built-in default. Native decides whether it exists.
 function M.validThemeId(v, max)
   return type(v) == 'string' and #v <= (max or 32) and (v == '' or v:find('^[a-z0-9_%-]+$') ~= nil)
 end
--- A stored seat that has no device and every binding list empty (or none at all) has no controls whatever: nothing a player
--- could have chosen (a reset restores the defaults; capturing a key adds one). Used by the 1 -> 2 migration and by the
--- one-time repair on load.
+-- A seat with no device and no bindings has no controls at all; no player could have chosen that.
 function M.blankSeat(s)
   if type(s) ~= 'table' or type(s.bindings) ~= 'table' then return false end
   if type(s.device) == 'table' and s.device.kind ~= nil and s.device.kind ~= 'NONE' then return false end
@@ -43,8 +20,7 @@ end
 M.MIGRATIONS = {
   [1] = function(doc)
     doc.fullRoster = nil
-    -- Schema 1 always wrote the fourth (then unused) seat with every binding list empty and no device. Drop it so the
-    -- fourth player's real defaults (guest layout, F9 join key) apply instead of a seat with no controls.
+    -- Schema 1 wrote an empty fourth seat; dropping it restores that seat's real defaults.
     if type(doc.seats) == 'table' and M.blankSeat(doc.seats[4]) then doc.seats[4] = nil end
     if type(doc.diagnostics) == 'table' then
       doc.diagnostics.arm = nil
@@ -59,7 +35,7 @@ M.PATH = 'scripts/config/IvaliceLegacy/coop.json'
 M.CHARACTERS = {'VAAN', 'ASHE', 'FRAN', 'BALTHIER', 'BASCH', 'PENELO'}
 M.COLOURS = {'SAPPHIRE', 'RUBY', 'PINK', 'EMERALD', 'GOLD', 'AMETHYST', 'BRONZE'}
 M.SUBSYSTEMS = {'inputIsolation', 'movement', 'party', 'camera', 'firewallMenus', 'wait', 'render', 'targetsCards'}
--- our key -> the schema's `subsystem` enum name (the bit comes from the schema, not from this file)
+-- our key -> the schema's `subsystem` enum name (the bit comes from the schema)
 M.SUBSYSTEM_BIT = {inputIsolation = 'INPUT_ISOLATION', movement = 'MOVEMENT', party = 'PARTY', camera = 'CAMERA',
                    firewallMenus = 'FIREWALL_MENUS', wait = 'WAIT', render = 'RENDER', targetsCards = 'TARGETS_CARDS'}
 -- Battle HUD elements in page order: our key -> the schema's `hud_element` enum name (the bit comes from the schema).
@@ -71,13 +47,13 @@ M.HUD_ELEMENT_BIT = {partyShrink = 'PARTY_SHRINK', seatEdge = 'SEAT_EDGE', lowHp
                      circlesOff = 'CIRCLES_OFF', partyTimers = 'PARTY_TIMERS', guestCursors = 'GUEST_CURSORS'}
 
 -- Field positions inside the schema structs (0-based, header = 0 where there is one).
--- Position 2 is a reserved byte (it was all_characters_at_start, which nothing read): never addressed.
+-- Position 2 is a reserved byte: never addressed.
 local SET = {moduleEnabled = 1, keyboardSeat = 3, colourMode = 4, logLevel = 5, networkMode = 6,
              aliasCount = 7, keepRunning = 8, characterColour = 9, hudTestDraw = 10, developer = 11, killSwitch = 12, economy = 13,
              seats = 14, aliases = 15, subsystemsDisarm = 16, hudEnabled = 17, logExpand = 18, logFilter = 19,
              logFilterSeat = 20, hudElements = 21, sharedCamera = 22, guestInteractions = 23, townView = 24, waitPause = 25,
              guestPause = 26, logLinesCompact = 27, logLinesExpanded = 28, logFadeSeconds = 29, hudTheme = 30,
-             hudStatusIcons = 31}
+             hudStatusIcons = 31, mainMenu = 32, vanillaHud = 33, menuBackdrop = 34, menuFocus = 35, menuAa = 36}
 local SEAT = {character = 0, colour = 1, uiSounds = 2, parked = 3, device = 5, bindings = 6}
 local ECO = {present = 0, major = 1, minor = 2, patch = 3, divisor = 4, cap = 5}
 local DEV = {kind = 0, slot = 1, sdl = 3}
@@ -108,8 +84,7 @@ local function unhex(h, n)
   return (h:gsub('%x%x', function(x) return string.char(tonumber(x, 16)) end))
 end
 
--- Unknown keys are kept, but only down to MAX_DEPTH levels: the native reader refuses documents nested 40 deep, so a
--- preserved subtree must never push the file past that. Deeper parts are dropped.
+-- Native refuses documents nested 40 deep, so preserved unknown subtrees are cut at MAX_DEPTH.
 M.MAX_DEPTH = 24
 local function capDepth(v, depth)
   if type(v) ~= 'table' then return v end
@@ -121,7 +96,7 @@ local function capDepth(v, depth)
   return t
 end
 
--- Integer-valued floats (what a JSON reader may hand back for 3 or 3.0) become integers; nothing else changes.
+-- A JSON reader may return 3.0 for 3: integer-valued floats become integers.
 local function coerce(v)
   if type(v) == 'table' then
     for k, x in pairs(v) do v[k] = coerce(x) end
@@ -131,10 +106,8 @@ local function coerce(v)
   return v
 end
 
--- opts: codec (required); config (loader table with loadJson/saveJson); fs (filesystem plugin, optional);
--- io (raw file access, optional); path; log(fn) optional; economy() optional -> {major, minor, patch, divisor, cap};
--- together() optional -> true when Ivalice Together is installed (first-run seed only: module switch Off);
--- schema / migrations (tests only: a pretend newer schema and its upgrade steps).
+-- opts: codec (required); config (loadJson/saveJson); fs, io, log, economy(), together() optional;
+-- schema / migrations override the real ones in tests.
 function M.create(opts)
   local C = opts.codec
   local schema, E = C.schema, C.enums
@@ -164,7 +137,6 @@ function M.create(opts)
   local function charName(v) return enumName('character', v) end
   local function isCharacter(name) return type(name) == 'string' and E.character[name] ~= nil end
 
-  ---- record <-> state -------------------------------------------------------------------------------------------
   local function identityFromRecord(r)
     local out = {ordinal = r[N.identity('ordinal')], guid = hex(r[N.identity('guid')])}
     if r[N.identity('hasUid')] == 1 then out.uid = hex(r[N.identity('uid')]) end
@@ -260,7 +232,7 @@ function M.create(opts)
       local a = rec[N.settings('aliases')][i]
       st.aliases[i] = {slot = a[N.alias('slot')], sdl = identityFromRecord(a[N.alias('sdl')])}
     end
-    -- disarm[k] = true keeps that subsystem off (a developer override; native honours it only while developer is on)
+    -- disarm[k] = true keeps that subsystem off; native honours it only while developer is on
     st.diagnostics = {disarm = {}, hudTestDraw = rec[N.settings('hudTestDraw')] == 1,
                       developer = rec[N.settings('developer')] == 1}
     local mask = rec[N.settings('subsystemsDisarm')]
@@ -277,7 +249,12 @@ function M.create(opts)
       compactLines = rec[N.settings('logLinesCompact')], expandedLines = rec[N.settings('logLinesExpanded')],
       fadeSeconds = rec[N.settings('logFadeSeconds')]},
       theme = (rec[N.settings('hudTheme')] or ''):gsub('%z.*$', ''),
-      statusIcons = enumName('status_icons', rec[N.settings('hudStatusIcons')])}
+      statusIcons = enumName('status_icons', rec[N.settings('hudStatusIcons')]),
+      mainMenu = enumName('main_menu', rec[N.settings('mainMenu')]),
+      vanillaHud = enumName('vanilla_hud', rec[N.settings('vanillaHud')]),
+      menuBackdrop = enumName('menu_backdrop', rec[N.settings('menuBackdrop')]),
+      menuFocus = enumName('menu_focus', rec[N.settings('menuFocus')]),
+      menuAa = enumName('menu_aa', rec[N.settings('menuAa')])}
     for _, k in ipairs(M.HUD_ELEMENTS) do st.battleHud.elements[k] = (hud & E.hud_element[M.HUD_ELEMENT_BIT[k]]) ~= 0 end
     return st
   end
@@ -321,6 +298,11 @@ function M.create(opts)
     rec[N.settings('logFadeSeconds')] = st.battleHud.log.fadeSeconds
     rec[N.settings('hudTheme')] = M.validThemeId(st.battleHud.theme, schema.const.THEME_ID_MAX) and st.battleHud.theme or ''
     rec[N.settings('hudStatusIcons')] = enumVal('status_icons', st.battleHud.statusIcons) or E.status_icons.IMPROVED
+    rec[N.settings('mainMenu')] = enumVal('main_menu', st.battleHud.mainMenu) or E.main_menu.DIORAMA
+    rec[N.settings('vanillaHud')] = enumVal('vanilla_hud', st.battleHud.vanillaHud) or E.vanilla_hud.FORCED_OFF
+    rec[N.settings('menuBackdrop')] = enumVal('menu_backdrop', st.battleHud.menuBackdrop) or E.menu_backdrop.BLACK
+    rec[N.settings('menuFocus')] = enumVal('menu_focus', st.battleHud.menuFocus) or E.menu_focus.SHARP
+    rec[N.settings('menuAa')] = enumVal('menu_aa', st.battleHud.menuAa) or E.menu_aa.GAME
     local cc = {}
     for i, name in ipairs(M.CHARACTERS) do cc[i] = enumVal('colour', st.colours.characters[name]) end
     rec[N.settings('characterColour')] = cc
@@ -349,8 +331,8 @@ function M.create(opts)
   function T.encode(st, generation, extras) return C.encode('ilc_settings', T.to_record(st, generation, extras)) end
 
   ---- device helpers for the pairing flows ------------------------------------------------------------------------------
-  -- views.lua entry ({kind, slot, identity}) -> the state's device table. Names are reduced to printable ASCII so the
-  -- stored value always passes the loader's own UTF-8 check.
+  -- views.lua entry ({kind, slot, identity}) -> device table; names reduced to printable ASCII to pass the loader's
+  -- UTF-8 check.
   function T.device_from_entry(e)
     if e.kind == 'SDL' then
       local id = copy(e.identity)
@@ -373,8 +355,7 @@ function M.create(opts)
     return true
   end
 
-  -- Remember that XInput slot `slot` and the SDL pad `identity` are the same physical pad (the pairing proof learned it).
-  -- An older alias for the slot or for the pad is replaced; the list is capped, the oldest goes first.
+  -- Record that XInput `slot` and SDL pad `identity` are the same pad. Capped list, oldest dropped first.
   function T.add_alias(st, slot, identity)
     local keep = {}
     for _, a in ipairs(st.aliases) do
@@ -397,9 +378,8 @@ function M.create(opts)
     end
     return b.kind ~= 'MOUSE' or b.code == 1 or b.code == 2
   end
-  -- The mouse buttons' virtual-key codes (1 left, 2 right, 4 middle, 5/6 X1/X2) are not keys: as a KEY binding of the
-  -- kill switch or a seat toggle they are refused, and the left button is never the kill switch (native refuses the
-  -- same). A refused list falls back to its default (the kill switch: F8), that field only.
+  -- Mouse virtual-key codes (1, 2, 4, 5, 6) are refused as KEY bindings of the kill switch or a seat toggle, as in
+  -- native. A refused list falls back to its default.
   local function mouseButtonKey(b) return b.kind == 'KEY' and (b.code == 1 or b.code == 2 or (b.code >= 4 and b.code <= 6)) end
   local function validToggleBinding(b) return validBinding(b) and not mouseButtonKey(b) end
   local function validKillBinding(b) return validToggleBinding(b) and not (b.kind == 'MOUSE' and b.code == 1) end
@@ -415,7 +395,7 @@ function M.create(opts)
     return true
   end
 
-  -- Overlay `loaded` on a copy of the defaults. Returns the state and the number of values that were repaired.
+  -- Returns the state and the number of repaired values.
   local function normalize(loaded)
     local st, fixes, repaired = T.defaults(), 0, {}
     local function take(ok, apply)
@@ -460,7 +440,7 @@ function M.create(opts)
           if present(s.parked) then take(isBool(s.parked), function() d.parked = s.parked end) end
           if present(s.device) then take(validDevice(s.device), function() d.device = copy(s.device) end) end
           if i >= 2 and M.blankSeat(s) then
-            repaired[#repaired + 1] = i        -- no controls at all: keep the defaults, and say so (see T.load)
+            repaired[#repaired + 1] = i        -- no controls at all: keep the defaults
           elseif type(s.bindings) == 'table' then
             for action in pairs(E.action) do
               local list = s.bindings[action]
@@ -532,6 +512,23 @@ function M.create(opts)
         take(type(h.statusIcons) == 'string' and E.status_icons[h.statusIcons] ~= nil,
              function() d.statusIcons = h.statusIcons end)
       end
+      if present(h.mainMenu) then
+        take(type(h.mainMenu) == 'string' and E.main_menu[h.mainMenu] ~= nil, function() d.mainMenu = h.mainMenu end)
+      end
+      if present(h.vanillaHud) then
+        take(type(h.vanillaHud) == 'string' and E.vanilla_hud[h.vanillaHud] ~= nil,
+             function() d.vanillaHud = h.vanillaHud end)
+      end
+      if present(h.menuBackdrop) then
+        take(type(h.menuBackdrop) == 'string' and E.menu_backdrop[h.menuBackdrop] ~= nil,
+             function() d.menuBackdrop = h.menuBackdrop end)
+      end
+      if present(h.menuFocus) then
+        take(type(h.menuFocus) == 'string' and E.menu_focus[h.menuFocus] ~= nil, function() d.menuFocus = h.menuFocus end)
+      end
+      if present(h.menuAa) then
+        take(type(h.menuAa) == 'string' and E.menu_aa[h.menuAa] ~= nil, function() d.menuAa = h.menuAa end)
+      end
       if type(h.elements) == 'table' then
         for _, k in ipairs(M.HUD_ELEMENTS) do
           local v = h.elements[k]
@@ -548,7 +545,6 @@ function M.create(opts)
           take(type(l.filter) == 'string' and E.log_filter[l.filter] ~= nil, function() d.log.filter = l.filter end)
         end
         if present(l.filterSeat) then take(isInt(l.filterSeat, 1, ACTIVE), function() d.log.filterSeat = l.filterSeat end) end
-        -- The ranges come from the schema; the compact view never shows more lines than the expanded one.
         local function range(name)
           local f = C.field('ilc_settings', name)
           return f.min, f.max
@@ -581,9 +577,7 @@ function M.create(opts)
     return true
   end
 
-  ---- files ----------------------------------------------------------------------------------------------------------
-  -- Returns the bytes, or nil and why: 'notfound' (the file does not exist), 'error' (it could not be read), or
-  -- 'unknown' (no reader available, so a missing file cannot be told from an unreadable one).
+  -- Returns the bytes, or nil and 'notfound' | 'error' | 'unknown' (no reader, so missing and unreadable look alike).
   local function readRaw(p)
     if fs and fs.readFile then
       local ok, data, _, code = pcall(fs.readFile, p)
@@ -622,8 +616,7 @@ function M.create(opts)
     return false
   end
 
-  -- Plain text access for the page's Safety rows (other mods' settings files): the same reader and writer as coop.json.
-  -- read_text returns the text, or nil and why (see readRaw); write_text returns true when the bytes were written.
+  -- Text access for other mods' settings files, through the same reader and writer as coop.json.
   function T.read_text(p) return readRaw(p) end
   function T.write_text(p, data) return writeRaw(p, data) end
 
@@ -635,9 +628,8 @@ function M.create(opts)
     return readRaw(p) ~= nil
   end
 
-  -- Rotating sidecars: coop.json.bad, .bad-1 ... .bad-<BAD_SLOTS-1>. The first free slot takes the new copy. When every slot
-  -- is taken the oldest is dropped: slots shift down one place and the newest goes in the last slot. If a slot cannot be
-  -- read (so a shift would lose data) only the last slot is replaced. Returns the path that holds the new copy, or nil.
+  -- Rotating sidecars coop.json.bad, .bad-1 .. .bad-<BAD_SLOTS-1>; when full the oldest is dropped. If a slot cannot
+  -- be read only the last slot is replaced. Returns the path of the new copy, or nil.
   local function badName(i) return i == 0 and (path .. '.bad') or (path .. '.bad-' .. i) end
 
   local function keepBad(raw)
@@ -663,9 +655,8 @@ function M.create(opts)
     return nil
   end
 
-  -- The on-disk document: the last document read or written, with the state laid over it. Only the structural containers
-  -- are merged (their unknown keys survive); every record the schema owns (devices, aliases, binding lists, kill switch)
-  -- is replaced wholesale, so a key the schema no longer uses cannot come back from an old copy.
+  -- On-disk document = last document read or written with the state laid over it. Structural containers are merged
+  -- (unknown keys survive); schema-owned records are replaced wholesale.
   local MERGE = {[''] = true, module = true, colours = true, ['colours.characters'] = true, seats = true,
                  ['seats.#'] = true, ['seats.#.bindings'] = true, diagnostics = true, ['diagnostics.disarm'] = true,
                  play = true, battleHud = true, ['battleHud.elements'] = true, ['battleHud.log'] = true}
@@ -687,9 +678,8 @@ function M.create(opts)
 
   local function jsonKeys(st) return overlay(T.raw, st, '') end
 
-  -- The loader's config API has no rename, and a rename over the Vortex-deployed link would replace the link, not the
-  -- staged file. So: write a scratch copy and read it back (the live file is untouched if that fails), then write the live
-  -- file and read it back. A failure keeps the previous file when the scratch stage fails, and reports 'unsaved'.
+  -- The config API has no rename, and renaming over a Vortex-deployed link would replace the link, not the staged
+  -- file. So: write a scratch copy and read it back, then write the live file and read it back.
   function T.save()
     if T.readOnly then return false, 'settings are read-only this session' end
     local data = jsonKeys(T.state)
@@ -721,9 +711,7 @@ function M.create(opts)
     return type(t) == 'table' and #t == 0 and next(t) ~= nil and math.type(t.schema) == 'integer'
   end
 
-  -- The state a brand-new file starts from: the native defaults, with the module switch Off when Together is installed.
-  -- (Native itself keeps its own default, On, when the file is absent and refuses to arm next to Together on its own, so
-  -- this only makes the menu and the file say what will happen.)
+  -- A brand-new file starts from the native defaults, with the module switch Off when Together is installed.
   local function seeded()
     local st = T.defaults()
     if opts.together then
@@ -734,7 +722,7 @@ function M.create(opts)
   end
   T.seeded = seeded
 
-  -- Walk a document from `from` up to CURRENT. Returns the migrated copy, or nil and why.
+  -- Returns the migrated copy, or nil and why.
   local function migrate(doc, from)
     local cur = copy(doc)
     for n = from, CURRENT - 1 do
@@ -748,8 +736,7 @@ function M.create(opts)
     return cur
   end
 
-  -- Load the file. Always leaves T.state usable. fileStatus: new | ok | repaired | migrated | reset | recovered | readonly |
-  -- unreadable (the file exists but could not be read: nothing is saved this session).
+  -- Leaves T.state usable. fileStatus: new | ok | repaired | migrated | reset | recovered | readonly | unreadable.
   function T.load()
     T.raw, T.readOnly, T.repairs, T.badPath, T.migratedFrom, T.seatRepaired = {}, false, 0, nil, nil, nil
     local raw, why = readRaw(path)
@@ -771,7 +758,7 @@ function M.create(opts)
       return T.state
     end
     if not usable(loaded) then
-      if raw == nil then                                -- no file (or no way to tell it from an unreadable one)
+      if raw == nil then                                -- no file, or no way to tell it from an unreadable one
         local scratch = coerce(config.loadJson(tmpPath)) -- a save that was interrupted after the scratch write
         if usable(scratch) and scratch.schema == CURRENT then
           loaded, recovered = scratch, true
@@ -842,11 +829,10 @@ function M.create(opts)
     return nil
   end
 
-  ---- push to native --------------------------------------------------------------------------------------------------
   T.generation = 0          -- the last generation this script sent or found in sync
   T.next, T.fails = {}, {}  -- retry gates (page-clock ms) and consecutive failures, per kind: 'sync', 'save'
 
-  -- After a failure, wait 1 s, 2 s, 4 s ... (capped at 30 s) before trying again. `now` is the caller's clock in ms.
+  -- Backoff after a failure: 1 s, 2 s, 4 s ... capped at 30 s. `now` is in ms.
   M.BACKOFF_MS, M.BACKOFF_CAP_MS = 1000, 30000
   local function failed(kind, now)
     local n = (T.fails[kind] or 0) + 1
@@ -877,13 +863,11 @@ function M.create(opts)
     return text
   end
 
-  -- STALE_GENERATION, GENERATION_CONFLICT and FAULT leave the module's state unknown to us (a FAULT may have staged the
-  -- record, or left a partial reply). Re-read the module's view, then try again once.
+  -- These errors leave the module's state unknown (a FAULT may have staged the record): re-read, then retry once.
   local RECOVERABLE = {STALE_GENERATION = true, GENERATION_CONFLICT = true, FAULT = true}
 
-  -- The one place that writes settings to native. The bridge is ready, so HELLO has been read. Asks the module what it
-  -- holds first: nothing is sent when it already holds this exact content (a restarted script, or a FAULT that had
-  -- staged the record); otherwise sends accepted generation + 1. Returns true, 'in sync'|'pushed' or false, error name.
+  -- The only writer of settings to native. Sends nothing when the module already holds this content, else accepted
+  -- generation + 1. Returns true, 'in sync'|'pushed' or false, error name.
   local function send(st, bridge)
     local ex = extras()
     local digest = C.digest(T.encode(st, 1, ex))
@@ -911,7 +895,6 @@ function M.create(opts)
     return false, err
   end
 
-  -- Called on every script start once the bridge is ready, and again if the module restarted.
   function T.sync(bridge, now)
     if not bridge.is_ready() then return false, 'bridge not ready' end
     if gated('sync', now) then return false, 'backing off' end
@@ -926,10 +909,8 @@ function M.create(opts)
     return true, how
   end
 
-  -- Apply a change. mutate(copy) edits a copy of the state. Only per-field ranges are checked here; cross-field rules
-  -- belong to the native module, and its refusal is shown to the player. A refused change is not kept. Then it is saved.
-  -- Returns true, or false and a reason for the player.
-  -- mutate may refuse by returning false and a reason.
+  -- mutate(copy) edits a copy, or returns false and a reason. Only per-field ranges are checked here; cross-field rules
+  -- are native's. A refused change is not kept. Returns true, or false and a reason for the player.
   function T.change(mutate, bridge)
     if T.readOnly then return false, 'settings are read-only this session' end
     local st = copy(T.state)
@@ -954,14 +935,11 @@ function M.create(opts)
     return true
   end
 
-  -- Rewrite the file once from the state (the page asks for it when native found the file invalid at start-up although
-  -- this script read it fine). Never on a read-only store. Returns true when the file was written.
   function T.force_save()
     if T.readOnly then return false end
     return (T.save())
   end
 
-  -- At exit or on a timer: retry a failed save.
   function T.flush(now)
     if not T.unsaved or T.readOnly then return true end
     if gated('save', now) then return false end

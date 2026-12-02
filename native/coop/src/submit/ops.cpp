@@ -1,8 +1,5 @@
-// Ivalice Legacy co-op module: the game-thread operations of battle-menu requests and their attach (see submit.h).
-//
-// Every operation runs inside the UT-01 callback, after the queue has matched the job's epoch and generation. Each
-// proves the rest again from the published session record and fault-safe reads, then calls the game at most once.
-// No allocation, no lock, no I/O.
+// Game-thread operations, inside UT-01 after the queue matched epoch and generation. Each proves the rest again from
+// the session record and fault-safe reads, then calls the game at most once.
 #include <string.h>
 
 #include "menu/menu_facts.h"
@@ -27,7 +24,7 @@ using session::session_record;
 
 uintptr_t at(uintptr_t va) { return base() + (va - facts::IMAGE_VA); }
 
-// The game's functions (relocated), or the host test's doubles.
+// Relocated, or the host test's doubles.
 game_fns live_fns()
 {
     if (g_test_fns != nullptr) {
@@ -72,7 +69,7 @@ bool record_of_job(const gtq::job& j, session_record* rec)
 }
 
 // The seat still names the job's character, handle and actor; the actor still carries the handle and its record is
-// the party block's record for that party id. *record_out = the record.
+// the party block's record for that id.
 bool issuer_holds(game_reader& r, const session_record& rec, uint32_t seat, const issuer_args& a,
                   uintptr_t* record_out)
 {
@@ -103,9 +100,8 @@ int32_t reject(int32_t code)
     return code;
 }
 
-}  // namespace
+}
 
-// ---- attach ---------------------------------------------------------------------------------------------------------
 bool attach(uintptr_t image_base)
 {
     __atomic_store_n(&g_image_base, image_base, __ATOMIC_RELEASE);
@@ -115,7 +111,7 @@ bool attach(uintptr_t image_base)
         uint8_t now[facts::PROLOGUE];
         if (!r.read(r.global(p.va), now, sizeof(now)) || memcmp(now, p.bytes, sizeof(now)) != 0) {
             bump(g_counters.prologue_mismatch);
-            return false;  // fail closed: no operation is registered, every request is refused
+            return false;  // fail closed: every request is refused
         }
     }
     const uint32_t sub = ILC_SITE_SUBSYS_FIREWALL_MENUS;
@@ -133,7 +129,6 @@ bool enabled()
     return is_enabled();
 }
 
-// ---- operations -----------------------------------------------------------------------------------------------------
 int32_t op_action(const gtq::job& j)
 {
     if (!is_enabled()) {
@@ -164,8 +159,7 @@ int32_t op_action(const gtq::job& j)
         return reject(REJ_STATUS);
     }
     if (kind == RK_ACTION && target != a.handle) {
-        // A foe or neutral must still be alive at the call (a revival excepted): one that died since the guest
-        // chose it would otherwise take the action, or the game would turn it on whoever stands nearest.
+        // A foe or neutral must still be alive (revival excepted), or the game turns the action on whoever stands nearest.
         const bool alive_required = (flags & RF_WORLD) != 0 && (flags & RF_REVIVE) == 0;
         const uintptr_t now = targets::live_actor(r, target, alive_required);
         if (now == 0 || now != target_actor) {
@@ -228,8 +222,7 @@ int32_t op_dismiss(const gtq::job& j)
 
 namespace {
 
-// The Gambits identity proof (repeated before the setter): handle -> the same actor, the same physics object, the
-// actor's record = the party block's record for the id = what the game's own getter returns; KO and Stone refuse.
+// handle -> same actor and physics object; actor record = party block record = the game's getter; KO and Stone refuse.
 int32_t gambit_proof(game_reader& r, const game_fns& f, const issuer_args& a, uint64_t physics, uint64_t record)
 {
     uint32_t handle_now = 0;
@@ -258,7 +251,7 @@ int32_t gambit_proof(game_reader& r, const game_fns& f, const issuer_args& a, ui
     return menu::GB_APPLIED;
 }
 
-}  // namespace
+}
 
 int32_t op_gambits(const gtq::job& j)
 {
@@ -286,7 +279,7 @@ int32_t op_gambits(const gtq::job& j)
         return reject(REJ_GAMBIT - proof);
     }
     const uint32_t desired = f.query(static_cast<uint8_t>(a.member)) == 0 ? 1u : 0u;
-    // The query is a game call: prove the whole identity again right before the setter.
+    // The query is a game call: prove the identity again right before the setter.
     proof = gambit_proof(r, f, a, physics, record);
     if (proof != menu::GB_APPLIED) {
         return reject(REJ_GAMBIT - proof);
@@ -357,4 +350,4 @@ int32_t op_sound(const gtq::job& j)
     return OPR_DONE;
 }
 
-}  // namespace ilc::submit
+}

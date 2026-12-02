@@ -45,19 +45,14 @@ def apply_license_contents(raw, patch):
 
 
 def name_entry(name):
-    """A license-name entry as the game lays them out: two zero bytes, the name and its terminator, then at least
-    three zero bytes so the next entry starts on four bytes."""
+    """License-name entry: two zero bytes, the name and its terminator, then at least three zero bytes (4-byte aligned)."""
     from .job_labels import encode_label
     body = b'\0\0' + encode_label(name) + b'\0\0\0'
     return body + bytes(-len(body) % 4)
 
 
 def license_names(section61, patch):
-    """Return the license-name sub-table of the word table with names replaced.
-
-    The sub-table is rebuilt with new offsets, so a name may be longer than the one it replaces (as the equipment-name
-    sub-table already is); every other entry keeps its exact bytes.
-    """
+    """Return the license-name sub-table with names replaced; rebuilt with new offsets, other entries keep their bytes."""
     require(sha(section61) == patch['sourceSha256'], 'Word table source hash mismatch')
     tables = struct.unpack_from('<I', section61, 0)[0]
     bounds = [struct.unpack_from('<I', section61, 4 + 4 * i)[0] for i in range(tables)] + [len(section61)]

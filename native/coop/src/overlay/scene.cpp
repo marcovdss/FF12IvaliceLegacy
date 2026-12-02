@@ -1,5 +1,4 @@
-// Ivalice Legacy co-op overlay: the frame's content (see scene.h). Pure: reads only its arguments, no game memory, no
-// C runtime call; the module runs it on the render thread inside the fault guard, the host tests call it directly.
+// Frame content (see scene.h). Pure: reads only its arguments, no game memory, no CRT call.
 #include "overlay/scene.h"
 
 #include "overlay/font.h"
@@ -27,7 +26,6 @@ constexpr float GLOVE_KEYLINE = 4.0f;   // the ink layer (grow + edge) and the s
 
 constexpr uint32_t SEATS = md::SEATS;
 
-// A short line built in place (no snprintf).
 struct line {
     char s[112];
     uint32_t n = 0;
@@ -54,7 +52,6 @@ struct line {
         s[n] = '\0';
         return *this;
     }
-    // A value in tenths, shown with one decimal ("16.7").
     line& tenths(uint64_t v10)
     {
         u(v10 / 10);
@@ -123,7 +120,6 @@ const char* header_of(const md::seat_view& sv, uint32_t* cap)
     return t;
 }
 
-// A style in a colour (the theme's outline and shadow).
 text_style coloured(const text_style& base, uint32_t core)
 {
     text_style s = base;
@@ -131,9 +127,8 @@ text_style coloured(const text_style& base, uint32_t core)
     return s;
 }
 
-// The seat tab above the window's left end (theme tab.kind): A "P2 - Fran" with the seat number in the seat colour
-// under a thin seat-colour accent; B the seat diamond with its number, the name and a seat-colour underline; C a
-// numbered block in the seat colour and the name. The tab's height and offset are the theme's; its slot is the engine's.
+// Seat tab above the window's left end (theme tab.kind): A "P2 - Fran" under a seat-colour accent; B seat diamond,
+// name and underline; C a numbered block and the name.
 void draw_tab(batch& b, uint32_t seat, const md::seat_view& sv, const rect& slot_tab, const rect& frame, float dy,
               uint32_t seat_rgba)
 {
@@ -233,7 +228,7 @@ void draw_rows(batch& b, const md::seat_view& sv, const slot& sl, float dy, uint
         marquee::text(b, FACE_BODY, rx, top + (pitch - lh) * 0.5f, T.row_em, r.text, md::ROW_TEXT, grey ? T.grey : T.row,
                       name_w > 20.0f ? name_w : 20.0f, now, focus, k == sv.cursor);
     }
-    // The glove over the rows (pokes out of the window's left edge, as FF12's glove does), bobbing toward the row.
+    // The glove over the rows, poking out of the window's left edge as FF12's does, bobbing toward the row.
     if (sv.cursor >= sl.start && sv.cursor < sl.start + sl.visible && sv.cursor < sv.row_count) {
         const float top = ry + static_cast<float>(sv.cursor - sl.start) * pitch;
         const float bob = T.glove_bob * wave(now, 800);
@@ -243,7 +238,6 @@ void draw_rows(batch& b, const md::seat_view& sv, const slot& sl, float dy, uint
         const float out = T.glove_out < SLOT_GAP - GLOVE_KEYLINE ? T.glove_out : SLOT_GAP - GLOVE_KEYLINE;
         marks::glove(b, sl.frame.x - out + bob - box * GLOVE_INSET, top + (pitch - box) * 0.5f, box, seat_rgba);
     }
-    // Scroll chevrons in the margin right of the rows, beside the first and the last row shown.
     const float ax = right + 3.0f;
     if (sv.first + sl.start > 0) {
         marks::chevron(b, marks::DIR_UP, ax, ry + (pitch - arrow) * 0.5f, arrow);
@@ -300,12 +294,10 @@ void draw_window(batch& b, uint32_t seat, const md::seat_view& sv, const slot& s
     const float title_w = sl.header.w - right_w;
     text(b, pface, sl.header.x, hy, T.header_em, title, cap, hst, title_w > 40.0f ? title_w : 40.0f);
     draw_rows(b, sv, sl, dy, seat_rgba, now, focus);
-    // Footer: a thin rule, then the help line.
     const float fty = sl.footer.y + dy;
     solid(b, sl.footer.x, fty, sl.footer.w, 1.0f, T.rule);
     if (sv.help[0] != '\0') {
-        // The help line in the carousel ("Cause magicks to be refle..." was cut): a line wider than the
-        // footer glides side to side as the focused row's name does, restarting when the cursor arrives on a row.
+        // A help line wider than the footer glides side to side, restarting when the cursor arrives on a row.
         marquee::text(b, FACE_BODY, sl.footer.x + 2.0f,
                       fty + (sl.footer.h - font::line_height(FACE_BODY, T.help_em)) * 0.5f + 1.0f, T.help_em, sv.help,
                       md::HELP_TEXT, T.help_st, sl.footer.w - 4.0f, now, focus, true);
@@ -396,7 +388,6 @@ bool test_card(batch& b, const card_info& in)
     status.t("   overlay ").u(in.draw_us).t(" us   HUD ").u(in.hud_alpha_pct).t("%   guest menus ")
         .t(in.menus_live != 0 ? "live" : "idle").t("   theme ").t(T.id);
     text(b, FACE_BODY, AUTHOR_W * 0.5f, 150.0f, 22.0f, status.s, sizeof(status.s), T.row, 1100.0f, 2);
-    // The marks in the seat colours: seat diamonds, glove, chevrons, dot.
     float x = AUTHOR_W * 0.5f - 4.0f * 34.0f;
     for (uint32_t s = 0; s < 4; ++s) {
         const uint32_t c = in.seat_colour[s] != 0 ? in.seat_colour[s] : T.seat[s];
@@ -426,7 +417,7 @@ menus_out seat_windows(batch& b, const md::menu_view& v, const hud::hud_snapshot
         out.open |= 1u << s;
         slot sl;
         if (sv.kind > md::WK_SELECTOR || (s == 0 && !p1_ours) || !slot_layout(s, sv, &sl)) {
-            out.dropped |= 1u << s;   // Player 1 on the game's own menu (never drawn here), or a kind we cannot draw
+            out.dropped |= 1u << s;   // Player 1 on the game's own menu (never drawn here), or a kind this cannot draw
             continue;
         }
         const uint32_t before = b.count();

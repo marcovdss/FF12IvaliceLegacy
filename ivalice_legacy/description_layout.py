@@ -1,9 +1,4 @@
-"""Equipment description templates for Dynamic Description: status and element groups join the stats.
-
-Every equipment template (DD keys equipment_0..36, the item's icon) drops its statusEffect and elementalAffinity rows
-and lists Legacy's custom attribute `legacyExtras` at the end of the stats row; scripts/IvaliceLegacy/gear_layout.lua
-fills it at startup with the same groups, packed by width.
-"""
+"""Equipment description templates for Dynamic Description: statusEffect and elementalAffinity rows become `legacyExtras`."""
 import re
 
 TEMPLATE_ICONS = range(0, 37)
@@ -25,9 +20,8 @@ NOTES_LIMIT = 40  # a weapon note shares a stats line, so it must stay short (ge
 
 
 def equipment_template(text, weapon=False):
-    """Return the Legacy template for DD's stock equipment template `text` (each change must apply once).
-    Weapons (icons 0-17) also move the note into the stats row, before the extras. The template's line endings
-    (DD ships CRLF) are kept."""
+    """Return the Legacy template for DD's stock equipment template `text`; weapons (icons 0-17) move the note into the stats row."""
+    # DD ships CRLF; the template's line endings are kept.
     crlf = '\r\n' in text
     text = text.replace('\r\n', '\n')
     if 'legacyExtras' in text:

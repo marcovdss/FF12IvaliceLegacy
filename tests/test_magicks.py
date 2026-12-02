@@ -1,4 +1,3 @@
-"""Magicks: the party's spell power, Expose and Shear. Foes keep theirs, through Forge's own functions."""
 import json
 import os
 import re

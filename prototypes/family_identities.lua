@@ -1,49 +1,8 @@
--- Family identities: every weapon family's own style of play, always on for any wielder.
--- Design: the approved Stage 1 1b table, finished.
--- Proficiency stays separate: it follows the character's job; a family identity follows the weapon.
---
--- One decision per family, each at the smallest Forge stage that expresses it. The original Forge
--- function always runs first (except Counterflow, which must move a roll's input before the roll).
--- Every decision is pcall-guarded: a broken reader never stops Forge or changes a native hit.
---
---   Sunder    Axe          each hit dents the target's Defence for the fight (fam function 68)
---   Pierce    Spear        every hit ignores a part of Defence (combine 113)
---   Unseen    Ninja sword  hits ignore weapon and shield evasion (accuracy setup 22)
---   True aim  Gun          a gunner's shots never miss, Blind or not (accuracy roll 44; replaces Marksman, whose
---                          evadeParry write was read by no function of formula 27)
---   Afflict   Crossbow     on-hit status chance doubled (rate copy 171)
---   Spellbreak Mace        every hit burns the target's MP (post-damage 165)
---   Mend      Rod          healing spells heal more while a rod is held (heal amount 110)
---   Counterflow Pole       the wielder counters without Counter, twice as often with it, and every blow
---                          taken without answering raises the next chance (counter roll 8)
---   Chain     Katana       combos run two hits longer (combo engine 10)
---   Cadence   Fists        consecutive Attacks on the same target hit harder and charge faster (post-damage 165)
---
--- One shared defence rule lives here too, because it needs the same gate and deps:
---   Guard fatigue  any party member: each attack it blocks, parries or dodges in a row leaves it 25% less
---                  evasion against the next; a hit that lands resets it (evade rolls 41, 42, 43). Against a
---                  Blinded attacker an avoid adds no step (0.1.43). Foes tire too (0.1.44): a foe a party member
---                  attacks wears down the same way; a Regen holder's guard is fresh after 5 s, not 10
--- and the shared states other pillars read (0.1.44): Broken (an Armour or Magick Resist cut: Sunder,
--- Expose, Shear, a Brave spear hit, a Faithful staff spell) and Staggered (a foe's push budget is spent; the runtime owns it)
--- 0.6.0 (Marco, 2026-11-16, "downsides, never punishments"): the family costs that fired on the wielder's own success are
--- gone: Braced (a sword parry pushed the wielder's charge back), Open (a katana combo left the wielder without
--- evasion), Reckless (axe swings raised the damage the wielder takes), the rod's Lure (an overflowing heal drew foes)
--- and the Long haft rule (a spear's runtime parry zeroing, an exception to its own grid). Each family keeps a visible
--- downside in its data or matchup instead (see FAMILY_LINES), answered by the player's choices.
---
--- Swords (evade), greatswords (sweep), hammers (Disable), hand-bombs (Slow/Oil), bows (crit),
--- daggers (speed), measures (buffs), staves (element potency) and guns' defence bypass are
--- already live as data or native behaviour; this module adds the ten missing behaviours.
---
--- Forge hands every function three different objects, and the decisions below read each for what it is:
---   caster, target    the battle unit keeps (live stats: type, identifier, weapon, defense, currentMp ...)
---   formula           this hit's work record (power, modifier, evade*, onHitRate, counterChance ...)
---   formula.target    this hit's result for the target (removedHp, addedHp, removedMp, and the stat slots
---                     such as defense that the engine applies after the hit; -1 = no change)
--- Forge's class objects raise on any field they do not define, so a wrong object is a dead identity,
--- never a crash (each decision is pcall-guarded). 0.2.0 is the first version that fires in game: 0.1.x
--- adapters never passed the shared deps, and four decisions read the wrong object.
+-- Family identities: each weapon family's own behaviour for any wielder, plus guard fatigue and the shared Broken state.
+-- The original Forge function runs first (except Counterflow, which moves the roll's input); every decision is pcall-guarded.
+-- Forge objects: caster/target are battle unit keeps; formula is the hit's work record; formula.target the hit's result
+-- (removedHp, addedHp, removedMp, stat slots the engine applies after the hit; -1 = no change).
+-- Forge's class objects raise on undefined fields, so a wrong object is a dead identity, never a crash.
 local M = {}
 M.version = '0.6.0'
 
@@ -53,68 +12,53 @@ M.SUMMON_MIN = 27  -- identifiers 27-39 are the Espers; guests and party wield, 
 M.PIERCE_FACTOR = 0.7        -- Spear: 30% of Defence ignored per hit (Expose's relative weight)
 M.MEND_FACTOR = 1.2          -- Rod: healing spells +20% (about half of Faith, always on)
 M.COUNTERFLOW_FACTOR = 2     -- Pole: twice the counter chance the Counter licence grants
-M.COUNTERFLOW_BASE = 2       -- Pole without Counter: Speed / 2, the chance the Counter augment itself grants
-M.COUNTERFLOW_BOOSTED = 2    -- ...or Speed x 2 with Counter Boost (Forge 7's own pair, so the item keeps its word: 4 times the chance)
-M.COUNTER_BOOST = 'counterBoost'  -- Forge's name for the Counter Boost augment (classes/getAugments.lua bit 7; read in Forge 7)
+M.COUNTERFLOW_BASE = 2  -- Pole without Counter: Speed / 2, the chance the Counter augment itself grants
+M.COUNTERFLOW_BOOSTED = 2  -- ...or Speed x 2 with Counter Boost (Forge 7's own pair)
+M.COUNTER_BOOST = 'counterBoost'  -- Forge's name for the Counter Boost augment (classes/getAugments.lua bit 7)
 M.COUNTERFLOW_STEP = 10      -- every blow taken without countering adds 10 to the next chance (flow)
 M.COUNTERFLOW_CAP = 75       -- without the Counter augment the chance never passes 75; with it, 100
-M.COUNTERFLOW_WINDOW = 20000000  -- flow fades after 20 s without a blow (event clock, microseconds)
-M.CHAIN_EXTRA = 1            -- Katana: one extra hit once a combo rolls (0.5.0; was 2)
-M.CHAIN_MAX = 11             -- the engine's own PC cap (function 10)
+M.COUNTERFLOW_WINDOW = 20000000  -- event clock, microseconds
+M.CHAIN_EXTRA = 1  -- Katana: one extra hit once a combo rolls
+M.CHAIN_MAX = 11  -- the engine's own PC cap (function 10)
 M.AFFLICT_FACTOR = 2         -- Crossbow: double the on-hit status chance
 M.AFFLICT_CAP = 100
 M.SPELLBREAK_SHARE = 0.1     -- Mace: burn 10% of the hit's damage as MP
 M.SPELLBREAK_MIN = 3
 M.SPELLBREAK_CAP = 0.1       -- never more than 10% of the target's max MP in one hit
 M.SUNDER_STEP = 0.05         -- Axe: -5% of the fight's starting Defence per hit
-M.SUNDER_FLOOR = 0.5         -- never below half of it, however long the fight runs; a hit there still Breaks (0.1.46)
+M.SUNDER_FLOOR = 0.5  -- never below half of it; a hit there still Breaks
 M.CADENCE_STEP = 0.06        -- Fists: +6% damage per consecutive Attack on the same target
 M.CADENCE_HASTE = 0.05       -- and the next action charges 5% faster per step
 M.CADENCE_CAP = 5            -- at most five steps (+30% damage, next charge 25% faster)
 M.CADENCE_WINDOW = 10000000  -- 10 s without striking that target breaks the streak
-M.COMBO_WINDOW = 350000      -- hits closer than this are one Attack's combo (Proficiency's own window)
+M.COMBO_WINDOW = 350000  -- hits closer than this are one Attack's combo
 M.FATIGUE_CUT = 0.25         -- Guard fatigue: each avoid in a row cuts shield, weapon and parry evasion by 25%
 M.FATIGUE_MAX = 4            -- four in a row and the next attack meets no evasion at all
 M.FATIGUE_WINDOW = 10000000  -- 10 s without being attacked and the guard is fresh again
 M.BROKEN_WINDOW = 10000000   -- Broken: a party member cut a foe's Defence or Magick Resist in the last 10 s
-M.REGEN_WINDOW = 5000000     -- Guard fatigue: a Regen holder's guard is fresh after 5 s without being attacked (0.1.44)
-M.TIRED_STEPS = 2            -- Unseen: a foe with this many fatigue steps loses its dodge to a ninja sword (0.1.44)
-M.SUNDER_STAGGER = 2         -- Sunder: on a Staggered foe each hit dents twice as deep; the floor is unchanged (0.1.44)
-M.INTERRUPT_PUSH = 0.10      -- True aim: a gun hit on a foe about to act pushes its charge back 10% (0.1.44)
-M.COUNTER_PARRY_EVADE = 30   -- weapon evade a rolled counter gets so the swing can happen (Forge 41: roll < evade); the pole's top band
+M.REGEN_WINDOW = 5000000  -- Guard fatigue: a Regen holder's guard is fresh after 5 s without being attacked
+M.TIRED_STEPS = 2  -- Unseen: a foe with this many fatigue steps loses its dodge to a ninja sword
+M.SUNDER_STAGGER = 2  -- Sunder: on a Staggered foe each hit dents twice as deep; the floor is unchanged
+M.INTERRUPT_PUSH = 0.10  -- True aim: a gun hit on a foe about to act pushes its charge back 10%
+M.COUNTER_PARRY_EVADE = 30  -- weapon evade a rolled counter gets so the swing can happen (Forge 41: roll < evade)
 
--- Per-fight dent memory for Sunder, keyed by target address with a maxHp/level fingerprint, so a
--- recycled address in a later fight re-baselines instead of inheriting a stale dent. Cadence keeps
--- one streak per caster, Counterflow one flow per defender. All clear on save load, new game and map jump.
+-- Sunder dents keyed by target address with a maxHp/level fingerprint; all clear on save load, new game and map jump.
 local dents = {}
 local cadence = {}
 local flows = {}
 local fatigue = {}
--- Keeps Counterflow has lent the Counter augment to (see wrap8). Deliberately NOT cleared by M.reset: party keep
--- addresses outlive a map jump or a load, and the loan must still be taken back when that member stops holding a pole.
+-- Not cleared by M.reset: party keep addresses outlive a map jump or a load, and the loan must still be taken back.
 local lent = {}
 local pendingCharge = {}
--- Broken (0.1.43): foe keep address -> {at, hp, level, by, byAt, renew}: the clock of the last Defence or Magick Resist cut a party member
--- landed on it (a fresh Sunder dent, Expose, Shear; 0.1.44 also a Brave spear hit and a Faithful staff spell; 0.1.46 also an
--- axe hit on a foe already at the Sunder floor, which renews it), the foe's
--- maxHp and level, and who did it (by) and when (byAt; 0.1.48), plus the axe user whose renewal kept an ally's credit
--- (renew). The fingerprint makes a recycled address in a later fight a new foe. Lua state only;
--- Grounding II, Pursuit I, the hybrid 'ailing' stages and Hyper Wrist read it through isBroken.
+-- Broken: foe keep address -> {at, hp, level, by, byAt, renew}; the fingerprint makes a recycled address a new foe.
 local broken = {}
 function M.reset()
   dents = {} cadence = {} flows = {} fatigue = {} pendingCharge = {} broken = {}
   if M.resetProcs then M.resetProcs() end
 end
 
--- A party member just cut this foe's Defence or Magick Resist (or, 0.1.44, a Brave spear hit or a Faithful staff spell Broke
--- it). `target` is the foe's keep; `by` is the party member's keep address (nil when unknown). Without a clock (0) nothing
--- is kept, so a missing clock can never make a foe Broken for the rest of the fight.
--- 0.1.47: `keepLive` (the axe) restarts the 10 s but keeps the breaker of a live entry (the same foe, Broken under
--- BROKEN_WINDOW ago, someone recorded), so an ally's Expose stays the ally's Break for Hyper Wrist; with no live entry,
--- or one that names nobody, `by` is recorded.
--- 0.1.48: the kept breaker's credit runs from its OWN Break (byAt), not from the last renewal: an ally stays the breaker
--- only while now - byAt <= BROKEN_WINDOW. After that the axe user's hits still renew Broken, credited to the axe user
--- (by = wielder, byAt = now). `renew` remembers the axe user who renewed a kept ally, for brokenBy.
+-- `keepLive` (the axe) restarts the window but keeps a live entry's breaker while now - byAt <= BROKEN_WINDOW;
+-- after that the axe user is credited. Without a clock (0) nothing is kept.
 function M.noteBroken(target, now, by, keepLive)
   if type(target) ~= 'table' or type(now) ~= 'number' or now <= 0 then return false end
   local address = target.address
@@ -145,9 +89,7 @@ local function brokenEntry(target, now)
   return entry
 end
 function M.isBroken(target, now) return brokenEntry(target, now) ~= nil end
--- Who Broke the foe (a party member's keep address); nil when nobody is recorded or the foe is not Broken.
--- Who Broke the foe. 0.1.48: an ally kept by an axe renewal is the breaker only within BROKEN_WINDOW of the ally's own
--- Break; past that the entry (still live through the renewal) names the axe user who renewed it.
+-- Who Broke the foe; nil when nobody is recorded or the foe is not Broken.
 function M.brokenBy(target, now)
   local entry = brokenEntry(target, now)
   if not entry then return nil end
@@ -155,8 +97,7 @@ function M.brokenBy(target, now)
   return entry.by
 end
 
--- Staggered (0.1.44): the Proficiency runtime owns the charge push budget. A foe whose budget for its current turn is spent
--- is Staggered until it acts. False when the runtime is not loaded or the foe cannot be read.
+-- Staggered: the Proficiency runtime owns the push budget. False when the runtime is not loaded or the foe is unreadable.
 function M.isStaggered(target, classes, helpers)
   local R = rawget(_G, 'IvaliceLegacyProficiency')
   if type(R) ~= 'table' or type(R.foeStaggered) ~= 'function' then return false end
@@ -172,8 +113,7 @@ function M.holdsRegen(unit)
   return okAuto and auto == true
 end
 
--- Log at most REPORT_LIMIT lines per identity per load, so a frequent one (guns) cannot hide the rest.
--- 24 ran out within two minutes of play (2026-11-10); 150 covers a long session for the rarer effects.
+-- At most REPORT_LIMIT lines per identity per load, so a frequent one (guns) cannot hide the rest.
 local REPORT_LIMIT = 150
 local reported = {}
 -- Identities whose wrap already logged a failure this load: a broken reader prints one line, not one per hit.
@@ -190,14 +130,13 @@ function M.fail(deps, identity, err)
   if report then pcall(report, 'error', identity, (tostring(err):gsub('[%z\r\n]', ' '))) end
 end
 
--- 'weapon=<id> offhand=<id>' for the family lines, so play shows what was actually held (dual wield, shields).
+-- 'weapon=<id> offhand=<id>' for the family lines (dual wield, shields).
 function M.who(unit)
   local ok, text = pcall(function() return 'weapon=' .. tostring(unit.weapon) .. ' offhand=' .. tostring(unit.offhand) end)
   return ok and text or 'weapon=? offhand=?'
 end
 
--- The deps every adapter shares, built once by M.register(). A wrap given no deps uses these, read at
--- call time, so an adapter never has to thread them through.
+-- Deps read at call time, so an adapter never has to thread them through.
 local registered = nil
 
 local function int(v) return type(v) == 'number' and v % 1 == 0 and v >= 0 end
@@ -219,12 +158,8 @@ end
 
 -- ---------- Sunder: the axe grind ----------
 
--- Dent one target's Defence toward half of what it started the fight with (`steps` = 2 on a Staggered foe: twice the
--- step, the same floor). Returns before, after when it dented; nil, nil, true when the foe already sits at the floor
--- (nothing more is dented; 0.1.46: the axe still renews Broken); nil otherwise.
--- `target` is the foe's keep (its live Defence); `result` is formula.target, whose defense slot the
--- engine applies after the hit, exactly as Expose (function 138) lowers Defence. Called after the damage
--- function ran, so this hit still meets full Defence; the next one reads the dented keep.
+-- Dent toward half the fight's starting Defence (`steps` = 2 on a Staggered foe). Returns before, after when it dented;
+-- nil, nil, true at the floor. `result` is formula.target, whose defense slot the engine applies after the hit (as Expose, 138).
 function M.dent(target, result, steps, now)
   if target.type ~= 1 then return nil end
   local before = target.defense
@@ -232,45 +167,36 @@ function M.dent(target, result, steps, now)
   local address = target.address
   if type(address) ~= 'number' or address <= 0 then return nil end
   local entry = dents[address]
-  -- A defence above the recorded baseline means the fight reset the unit (new battle at this address,
-  -- or a native restore): re-baseline. A lower value is our own grind, or Expose, and keeps the entry.
+  -- A defence above the baseline means the fight reset the unit: re-baseline. A lower value is our grind or Expose.
   if not entry or entry.hp ~= target.maxHp or entry.level ~= target.level or entry.baseline < before then
     entry = {baseline = before, hp = target.maxHp, level = target.level}
     dents[address] = entry
   end
   local floor = math.ceil(entry.baseline * M.SUNDER_FLOOR)
-  if before <= floor then return nil, nil, true end   -- at the floor: no deeper dent (0.1.46: the caller renews Broken)
+  if before <= floor then return nil, nil, true end  -- at the floor: no deeper dent; the caller renews Broken
   local after = math.max(math.floor(before - math.max(1, entry.baseline * M.SUNDER_STEP * (steps or 1))), floor)
   -- Another stage of this hit may already have queued a lower Defence (an Expose rider): keep the lower.
   local queued = result.defense
   if type(queued) == 'number' and queued >= 0 and queued <= after then return nil end
   result.defense = after
-  entry.pct = math.floor((1 - after / entry.baseline) * 100 + 0.5)   -- the HUD's "Defense -N%" (hudStates); read nowhere else
+  entry.pct = math.floor((1 - after / entry.baseline) * 100 + 0.5)  -- the HUD's "Defense -N%"; read nowhere else
   entry.at = type(now) == 'number' and now > 0 and now or nil        -- when it was last deepened: the HUD hides a dent that old
   return before, after
 end
 
--- ---------- wraps (each Forge adapter composes one of these around its original) ----------
+-- Wraps: each Forge adapter composes one of these around its original.
 
--- Forge's evade and Safety outcomes (formula.outcomeType, proc work +0x24; 0.1.48): 1-4 weapon parry or shield block
--- (with or without a counter) and 5 the body evade, from the evade roll (Forge 41/42); 10 Safety (Forge 0). An
--- unreadable outcome is not an evade (the swing counts, as before 0.1.48). 0.1.49: Forge's onHitPre middleware 280
--- already stops the hit stage on every one of these (see wrap68), so M.evaded is a defensive guard.
+-- formula.outcomeType (proc work +0x24): 1-4 parry or block, 5 body evade (Forge 41/42), 10 Safety (Forge 0).
+-- Forge's onHitPre middleware 280 already stops the hit stage on all of these, so M.evaded is a defensive guard.
 M.EVADED = {[1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [10] = true}
 function M.evaded(formula)
   local ok, outcome = pcall(function() return formula.outcomeType end)
   return ok and M.EVADED[outcome] == true
 end
 
--- Axe, fam function 68: original sets this hit's power and Defence term, then the dent lands for
--- everything that comes after. Hand-bombs share function 68 and are excluded by the category gate.
--- An evaded, missed or Safety-stopped swing never reaches 68 (0.1.49 note). The cast stage leaves formula.outcomeType at
--- 1-4 (a weapon parry or shield block, with or without a counter), 5 (the body evade) or 6 (the plain miss) from Forge
--- 41/42, or 10 from Forge 0 (Safety). In the hit stage Forge's onHitPre middleware 280 (functions/280.lua) sets
--- skipState = 1 whenever outcomeType is not 0 (it first resets 9 to 0), and the Forge runner then skips the formula's
--- whole onHit list, 68 included. So the dent and the Broken renewal were already per landed swing before 0.1.48; the
--- M.evaded test below is a defensive guard, kept in case a later Forge runs 68 after an evade.
--- A renewal keeps an ally as breaker only within 10 s of the ally's own Break (noteBroken's keepLive).
+-- Axe, fam function 68 (shared with hand-bombs, excluded by the category gate). functions/280.lua sets skipState = 1
+-- whenever outcomeType is not 0, so evaded, missed or Safety-stopped swings never reach 68; the
+-- M.evaded test below is a defensive guard.
 function M.wrap68(original, deps)
   assert(type(original) == 'function', 'original function required')
   return function(formula, caster, target, functions, classes, helpers)
@@ -278,15 +204,12 @@ function M.wrap68(original, deps)
     local result = table.pack(original(formula, caster, target, functions, classes, helpers))
     local ok, before, after, twice, floored = pcall(function()
       if not M.applies(formula, caster, 'axe', deps) then return nil end
-      -- defensive guard (0.1.48; 0.1.49 note): Forge 280 already keeps parried, blocked, dodged, missed and
-      -- Safety-stopped swings out of 68; should one reach it, it neither dents nor renews Broken
+      -- defensive guard in case a later Forge runs 68 after an evade
       if M.evaded(formula) then return nil end
-      -- 0.1.44: a Staggered foe takes the dent twice as deep (the floor stays at half)
+      -- a Staggered foe takes the dent twice as deep (the floor stays at half)
       local twice = M.isStaggered(target, classes, helpers)
       local before, after, floored = M.dent(target, formula.target, twice and M.SUNDER_STAGGER or 1, deps.clock and deps.clock() or 0)
-      -- a fresh dent Breaks the foe; 0.1.46: so does a hit on a foe already at the floor (it renews Broken, no deeper dent).
-      -- 0.1.47: either way a live Broken keeps its breaker; only its 10 s restart. 0.1.48: an ally stays the breaker only
-      -- within 10 s of the ally's own Break.
+      -- a fresh dent, or a hit at the floor, Breaks the foe; a live Broken keeps its breaker
       if before or floored then M.noteBroken(target, deps.clock and deps.clock() or 0, caster.address, true) end
       if before then M.noteProc('SUNDER', caster.address, deps.clock and deps.clock() or 0) end   -- the log tag only
       return before, after, twice, floored
@@ -303,9 +226,7 @@ function M.wrap68(original, deps)
   end
 end
 
--- Spear, combine 113: scale the Defence term before the inner chain reads it, restore afterwards so
--- every later observer sees the native fields. Sits outside the damage-floor wrapper, so the floor
--- judges the pierced Defence (and then almost never binds).
+-- Spear, combine 113: scale the Defence term, restore afterwards; outside the damage-floor wrapper, so the floor judges the pierced Defence.
 function M.pierceWrap(inner, deps)
   assert(type(inner) == 'function', 'inner function required')
   return function(formula, caster, target, functions, classes, helpers)
@@ -320,7 +241,7 @@ function M.pierceWrap(inner, deps)
     formula.modifier = before * M.PIERCE_FACTOR
     local result = table.pack(inner(formula, caster, target, functions, classes, helpers))
     formula.modifier = before
-    -- 0.1.44 Brave: while the wielder holds Bravery each landed hit Breaks the foe (the Broken clock, no extra Defence loss)
+    -- Brave: while the wielder holds Bravery each landed hit Breaks the foe (no extra Defence loss)
     local okB, braveHit = pcall(function()
       if target.type ~= 1 or formula.caster.statusEffects.bravery ~= 1 then return false end
       local removed = formula.target.removedHp
@@ -339,14 +260,11 @@ function M.pierceWrap(inner, deps)
   end
 end
 
--- Ninja sword, accuracy setup 22: the original copies the target's evasion into the formula; Unseen then drops
--- weapon and shield evasion (the foe can't parry or block it). Runs after the Proficiency adapter in the same file,
--- which uses the same fields for the Samurai's Haste aim. Logs only when it actually removed something.
+-- Ninja sword, accuracy setup 22: drops weapon and shield evasion after the original copies them; runs after the Proficiency adapter.
 local ZERO = {'evadeWeapon', 'evadeShield'}
 local ZERO_DODGE = {'evadeWeapon', 'evadeShield', 'evadeParry'}
 local HELD = {'slow', 'immobilize', 'stop'}
--- 0.1.44: why a foe's dodge is gone to a ninja sword, or nil. Held = Slow, Immobilize or Stop; tired = TIRED_STEPS or more
--- guard-fatigue steps (the foe has avoided that many attacks in a row).
+-- Held = Slow, Immobilize or Stop; tired = TIRED_STEPS or more guard-fatigue steps.
 function M.heldOrTired(target, deps)
   local okHeld, held = pcall(function()
     for _, name in ipairs(HELD) do if target.temporaryStatusEffects[name] == 1 then return name end end
@@ -381,10 +299,8 @@ function M.wrap22(original, deps)
   end
 end
 
--- Gun, accuracy roll 44 (formula 27's whole evade stage: Forge 44 is only `accuracyRate <= random(100)`, outcome 6).
--- True aim: a party gunner's Attack never misses, and Blind (Forge 33 halves accuracyRate) does not spoil it. The
--- roll runs unchanged and a miss it produced is taken back, so only a miss is ever undone and the log line means
--- "a miss was prevented". The body's dodge is not touched (a gun has no evade roll at all; see the Guard fatigue note).
+-- Gun, accuracy roll 44 (formula 27's whole evade stage: `accuracyRate <= random(100)`, outcome 6; Blind halves accuracyRate
+-- in Forge 33). The roll runs unchanged and a miss it produced is taken back.
 function M.wrap44(original, deps)
   assert(type(original) == 'function', 'original function required')
   return function(formula, caster, target, functions, classes, helpers)
@@ -413,9 +329,7 @@ function M.wrap44(original, deps)
   end
 end
 
--- Crossbow, rate copy 171: the original loads the formula's on-hit rate from weapon or bolt; Afflict
--- doubles it (cap 100) before function 175 rolls. Any hit delivering the crossbow's status counts,
--- so no action gate: the delivery is the family's nature.
+-- Crossbow, rate copy 171: doubles the on-hit rate (cap 100) before function 175 rolls.
 function M.wrap171(original, deps)
   assert(type(original) == 'function', 'original function required')
   return function(formula, caster, target, functions, classes, helpers)
@@ -437,16 +351,8 @@ function M.wrap171(original, deps)
   end
 end
 
--- Mace and fists, post-damage 165: two decisions that both need the final damage of a landed hit,
--- so they share the outermost wrap of the 165 adapter. Spellbreak burns MP as a share of the hit —
--- on top of whatever MP loss an earlier stage (the Green Mage's leech) already queued, never past
--- the foe's remaining MP, capped by the foe's own pool. Cadence is the fists' ramp: consecutive
--- hits on the same target land harder, and switching targets restarts the count.
--- One landed fists Attack hit on `target`: returns {steps, fresh}. steps is how many earlier Attacks of the
--- streak landed on this same foe (0 on the first, at most CADENCE_CAP); fresh is false for a combo's
--- follow-up hits, which share their Attack's steps and neither add a step nor hasten again. The foe is its
--- keep address with a maxHp fingerprint, so a recycled address is a new foe. Without a clock (0) every
--- hit counts as fresh and the window never closes.
+-- Mace and fists, post-damage 165: Spellbreak stacks on any queued MP loss, capped by the foe's pool.
+-- Cadence returns {steps, fresh}; combo follow-ups are not fresh. Foes are keyed by address with a maxHp fingerprint.
 function M.cadenceStep(caster, target, deps)
   local now = deps.clock and deps.clock() or 0
   if type(now) ~= 'number' then now = 0 end
@@ -492,8 +398,7 @@ function M.wrap165(original, deps)
       elseif category == 'unarmed' then
         return 'cadence', M.cadenceStep(caster, target, deps)
       elseif category == 'gun' then
-        -- True aim interrupt (0.1.44): the foe is about to act when its charge is at least 3/4 full, the test the hybrid
-        -- 'about' condition uses. The push itself runs in the Proficiency runtime, inside the shared push budget.
+        -- About to act: charge at least 3/4 full.
         local w = formula.target.battleUnitWork
         if type(w) ~= 'table' or w.address == 0 then return nil end
         local cur, req = w.currentChargeTime, w.requiredChargeTime
@@ -503,7 +408,6 @@ function M.wrap165(original, deps)
       return nil
     end)
     if ok and kind == 'spellbreak' and (value or 0) > 0 then
-      -- add the burn to any queued MP loss on the target; caster-side gains are not ours to touch
       -- an MP gain queued on the foe by another stage stays (324 nets addedMp - removedMp)
       local queued = (formula.target.mpUpdateState == 1) and (formula.target.removedMp or 0) or 0
       formula.target.mpUpdateState = 1
@@ -516,8 +420,7 @@ function M.wrap165(original, deps)
       -- scale the settled damage of this hit; a fresh Attack also hastens the fighter's next charge
       formula.target.removedHp = math.floor(formula.target.removedHp * (1 + value.steps * M.CADENCE_STEP))
       local haste = value.fresh and value.steps * M.CADENCE_HASTE or 0
-      -- 0.6.0: the Proficiency runtime's own charge route when it is loaded, so a Cadence bonus and a Proficiency "next
-      -- action faster" bonus waiting for the same action never stack: the larger one wins. Without it, the module's own.
+      -- Via the Proficiency runtime when loaded, so a Cadence bonus and a Proficiency bonus for the same action never stack.
       local Rt = rawget(_G, 'IvaliceLegacyProficiency')
       local arm = (type(Rt) == 'table' and type(Rt.armCharge) == 'function') and Rt.armCharge or deps.armCharge
       if haste > 0 and arm then pcall(arm, caster.address, haste, classes, helpers) end
@@ -549,9 +452,7 @@ function M.wrap165(original, deps)
   end
 end
 
--- Channel (0.1.44), staff, damage spells (Forge 170, called by the Proficiency runtime): while the caster holds Faith each
--- damage spell that lands Breaks the foe's Magick Resist (the Broken clock; there is no extra loss). Faith counts when the
--- spell's own status table or the unit's temporary table shows it. Returns true when the foe was marked.
+-- Channel (staff, Forge 170): while the caster holds Faith a landed damage spell Breaks the foe's Magick Resist.
 function M.channel(formula, caster, target, deps)
   deps = deps or registered
   if not deps or not M.applies(formula, caster, 'staff', deps, false) then return false end
@@ -566,11 +467,8 @@ function M.channel(formula, caster, target, deps)
   return M.noteBroken(target, deps.clock and deps.clock() or 0, caster.address)
 end
 
--- Rod, heal amount 110: the wielder's healing spells land for more. Items heal through function 127,
--- not here, so the Chemist's potions stay native. Function 110 sends a heal to addedHp only on its heal
--- branch (target not reversed; the undead the other way round) and a backfire to removedHp; Mend asks the
--- same question of formula.target afterwards, so it never amplifies a backfire. Composes inside the
--- Proficiency adapter, whose overflow logic then sees the boosted heal.
+-- Rod, heal amount 110: items heal through 127, so potions stay native. 110 sends a heal to addedHp and a backfire to
+-- removedHp, so a backfire is never amplified.
 local function healBranch(result)
   local reversed = result.statusEffects.reverse == 1
   if result.classification == 13 then return reversed end
@@ -600,33 +498,17 @@ function M.mendWrap(original, deps)
   end
 end
 
--- Pole, counter roll 8: the original rolls the defender's counter chance, so Counterflow moves the
--- input before the roll. The defender holds the pole, which makes this the one wrap that gates on the
--- target's keep; the attacker may be anyone who was unwise enough to strike a Mystic.
--- A pole counters at the chance the Counter licence grants (Speed / 2); with the licence that chance doubles.
--- Flow: every blow the wielder takes without countering adds COUNTERFLOW_STEP to the next chance, and a
--- counter spends it. Forge 8 rolls only while the defender stands in battle stance, so blows taken
--- mid-action still build flow for the next one. Stop, Sleep and Disable forbid counters and build nothing.
---
--- The loan (0.3.1): a counter roll alone is not a counter. In 0.2.1-0.3.0 the roll succeeded (counterState 1,
--- and Proficiency's counter lines fired: Hell Knight's Immobilize landed) but the game never swung, because the
--- engine performs a counter only for a unit that holds the Counter augment (play feedback, 2026-11-10: "no Counter text").
--- So a pole wielder without the licence is lent the augment's bit in its temporary augments while it holds the
--- pole, and the bit is taken back the first time it is struck holding anything else (that blow's stale chance is
--- zeroed before the roll). The licence itself lives in the permanent augments and is never touched.
--- A licence is the permanent Counter augment, or a temporary one this module did not lend (a hybrid reaction, say).
+-- Pole, counter roll 8: the one wrap that gates on the target's keep.
+-- Flow builds per blow taken without countering; Forge 8 rolls only in battle stance. The engine performs a counter only
+-- for a unit holding the Counter augment, so a pole wielder without it is lent the bit in its temporary augments.
+-- A licence is the permanent Counter augment, or a temporary one this module did not lend.
 local function realCounter(keep)
   if keep.permanentAugments.counter == 1 then return true end
   return keep.temporaryAugments.counter == 1 and not lent[keep.address]
 end
 
--- Counter Boost held by a unit. Forge 7 decides the counter chance from formula.target.augments.counterBoost, the unit's
--- effective augments for this hit, so that view counts; the keep's permanent (an item such as Genji Armor or the Black
--- Belt) and temporary tables count too. Any of them true means held. A view that cannot be read is skipped; when none can
--- be read (a wrong field name in some Forge build) the answer is false, Counterflow falls back to its plain base, and the
--- log says so once per load. The first answer is logged once, with the view that gave it, so the field name is confirmed
--- in play. (The Counter licence test, realCounter, stays on the keep: it must tell a licence from the loan this module
--- makes, and the effective view cannot.)
+-- Forge 7 reads formula.target.augments.counterBoost (effective view); permanent and temporary keep tables count too.
+-- The licence test stays on the keep: only it can tell a licence from the loan.
 local boostLogged = false
 boostLoggedReset = function() boostLogged = false end
 function M.hasCounterBoost(keep, deps, formula)
@@ -682,7 +564,7 @@ function M.wrap8(original, deps)
       if realCounter(defender) then
         base, cap = (chance > 0 and chance or own) * M.COUNTERFLOW_FACTOR, 100
       else
-        -- Counter Boost without the licence: Speed x 2 instead of Speed / 2, as Forge 7 gives a licensed holder (0.6.0)
+        -- Counter Boost without the licence: Speed x 2 instead of Speed / 2, as Forge 7 gives a licensed holder
         base, cap = own, M.COUNTERFLOW_CAP
         if M.hasCounterBoost(defender, deps, formula) then base = defender.speed * M.COUNTERFLOW_BOOSTED end
         if defender.temporaryAugments.counter ~= 1 then
@@ -725,18 +607,8 @@ end
 
 function M.lentCounters() local n = 0 for _ in pairs(lent) do n = n + 1 end return n end
 
--- Guard fatigue, evade rolls 41 (melee, with the counter outcomes), 42 (bows: formula 25, so the three crossbows on 25
--- too) and 43 (crossbows: formula 26). Guns (formula 27) have no evade roll at all, only Forge 44's accuracy check:
--- by now Forge 22/25, 33 and 34 have settled this attack's shield, weapon and parry evasion (Shield Block
--- licences included). Each roll runs one after another, so a shield plus a sword stacked to about two
--- thirds avoided, and a Decoy Knight took almost nothing (Basch, 2026-11-10: 26 of 81 Attacks landed, for
--- about 2% of his HP). Fatigue does not lower the first roll: a wall still turns a streak, but every avoid in
--- a row leaves 25% less of each evasion for the next attack, and four in a row leave none. A hit that lands
--- resets it, as does 10 s without being attacked. A plain accuracy miss (outcome 6) changes nothing.
--- Party members, and (0.1.44) the foes a party member attacks: a foe's evasion wears down the same way, so evasion is a
--- delay and not a wall. Only the fatigue applies to a foe (no counter-parry). A Regen holder's
--- guard is fresh after 5 s without being attacked instead of 10 s. 1-5 are the evade outcomes Forge 41-43 write (2 and 4
--- with a counter).
+-- Guard fatigue, evade rolls 41 (melee), 42 (formula 25) and 43 (formula 26); guns have only Forge 44's accuracy check.
+-- The rolls run one after another, so stacked evasion walls off most attacks. 1-5 are the evade outcomes (2 and 4 counter).
 local EVADED = {[1] = true, [2] = true, [3] = true, [4] = true, [5] = true}
 
 local FIELDS = {'evadeShield', 'evadeWeapon', 'evadeParry'}
@@ -753,10 +625,9 @@ function M.guardWrap(original, deps)
   return function(formula, caster, target, functions, classes, helpers)
     local deps = deps or registered
     local ok, entry, stacks, shown, category, stance, parried, mine = pcall(function()
-      -- 0.1.45: the cheap eligibility checks come first (a party defender, or a party attacker on a foe); the campaign
-      -- test last, so a foe's attack on a foe never reaches it
+      -- cheap eligibility checks first; the campaign test last
       local mine = M.isWielder(target)
-      -- 0.1.44: a foe a party member attacks tires too; its entry carries the foe's fingerprint
+      -- a foe a party member attacks tires too; its entry carries the foe's fingerprint
       if not mine and not (target.type == 1 and M.isWielder(caster)) then return nil end
       if deps.active() ~= true then return nil end
       local now = deps.clock and deps.clock() or 0
@@ -782,15 +653,10 @@ function M.guardWrap(original, deps)
       -- The attack's stance, for the log: Forge 41-43 roll evasion only while the target stands in battle stance.
       local okS, inStance = pcall(function() return formula.target.battleUnitWork.battleFlags.isInBattleStance end)
       local stance = okS and inStance or '?'
-      -- Counter-parry: "never parries, except to counter". Forge 41 rolls the weapon evade for a counter swing
-      -- (outcome 2), so a defender whose weapon evade is 0 (a spear, a bow, a hand-bomb, any weapon
-      -- row with no evade) could never answer a blow it rolled a counter for. When Forge 8 has rolled one, that
-      -- roll gets weapon evade 30 (the pole's top band), never lowered. Fists are left alone (their counters come from the Cadence streak).
+      -- Forge 41 rolls the weapon evade for a counter swing (outcome 2), so an evade-0 weapon could never counter.
       if formula.counterState == 1 and category and category ~= 'unarmed' then
         local evade = formula.evadeWeapon
-        -- Hybrid rework, decision 3 (2026-11-11): every weapon but fists (axe 6, rod 6, hammer 2-5, crossbow 5, staff, measure,
-        -- gun...), not only the evade-0 rows, rolls its counter against 30. Only ever raised: a weapon that already evades
-        -- better keeps its own value. The roll is evadeWeapon against random(100): 30 is a 30% chance, not a certainty.
+        -- The roll is evadeWeapon against random(100): 30 is a 30% chance. Only ever raised.
         if type(evade) == 'number' and evade < M.COUNTER_PARRY_EVADE then
           formula.evadeWeapon = M.COUNTER_PARRY_EVADE
           parts[#parts + 1] = 'counter-parry'
@@ -805,8 +671,7 @@ function M.guardWrap(original, deps)
       local okOut, outcome, skipped = pcall(function() return formula.outcomeType, formula.skipState end)
       if okOut then
         if skipped == 1 and EVADED[outcome] then
-          -- 0.1.43: an avoid against a Blinded attacker wears nothing down (and resets nothing). A status that cannot be
-          -- read counts as not Blinded, so the original rule stands.
+          -- An unreadable status counts as not Blinded.
           local okBl, blind = pcall(function() return formula.caster.statusEffects.blind == 1 end)
           if okBl and blind then
             if deps.report then
@@ -835,11 +700,8 @@ function M.guardWrap(original, deps)
   end
 end
 
--- Katana, combo engine 10: the original rolls the combo and stores its length on the caster's keep;
--- Chain extends a rolled katana combo by one hit, inside the engine's own cap. Function 10 also runs
--- for every follow-up hit of a running combo (battleUnitWork.comboCount > 0 counts the hits so far),
--- and the stored length must be extended once, on the hit that rolled it, or every combo would climb
--- to the cap. Combo rate stays the weapon's own data (already the highest of any family).
+-- Katana, combo engine 10 also runs for every follow-up hit (battleUnitWork.comboCount > 0), so the length is extended
+-- once, on the hit that rolled it.
 function M.wrap10(original, deps)
   assert(type(original) == 'function', 'original function required')
   return function(formula, caster, target, functions, classes, helpers)
@@ -865,7 +727,7 @@ function M.wrap10(original, deps)
   end
 end
 
--- ---------- shared runtime for the game adapters (not exercised by the tests) ----------
+-- Shared runtime for the game adapters.
 
 -- Byte-exact memory signature check (the Pursuit gate): true only while a Legacy campaign is loaded.
 local function expected(address, text, wide)
@@ -888,9 +750,7 @@ local function legacyMode()
     and expected(0xD12200, '%sLEGCY_%03d\0', true)
 end
 
--- Cadence's haste: the same charge write Proficiency's 'next action faster' uses (proven in play, log
--- "next action charge"). When the Attack lands the fighter's timer is at or past its end and is reset
--- afterwards, so the bonus waits for the next charge to start, then moves it forward (at most 10 s wait).
+-- When the Attack lands the timer is at or past its end and is reset afterwards, so the bonus waits for the next charge.
 local CHARGE_POLL_MS, CHARGE_WAIT = 100, 10000000
 local chargePolling = false
 local function chargeTick()
@@ -935,9 +795,7 @@ end
 M.CATEGORY_NAMES = {'unarmed', 'sword', 'greatsword', 'katana', 'ninjaSword', 'spear', 'pole', 'bow',
                     'crossbow', 'gun', 'axe', 'hammer', 'dagger', 'rod', 'staff', 'mace', 'measure', 'handBomb'}
 
--- One line per family in the Clan Primer's Traveler's Tips (patches/families_tip.json, built from this table's
--- wording by ivalice_legacy/clan_primer.py). Identity first, then the cost where a family has one.
--- The game language Legacy supports is English.
+-- Clan Primer tip lines (patches/families_tip.json, built by ivalice_legacy/clan_primer.py). English only.
 M.FAMILY_LINES = {
   unarmed = {'Cadence', "Each Attack in a row on the same foe hits 6% harder, up to 30%, and makes your next action charge 5% faster per step. A full streak counts as a counter for Ki Flow. Switching foes restarts the ramp."},
   sword = {'Guard', "Most swords carry high evade, 17 to 38, so a sword wielder parries often. A sword has no answer to armor or to a foe's evasion."},
@@ -972,7 +830,7 @@ function M.register()
   local jump = type(event.registerEventAsync) == 'function'
     and event.registerEventAsync('onMapJump', function() M.reset() return true end) or false
   if saveLoad ~= true or newGame ~= true or jump ~= true then
-    -- A partially registered reset is harmless (it only clears module state); retry on the next load.
+    -- A partially registered reset only clears module state; retry on the next load.
     return false
   end
   registered = {
@@ -1003,9 +861,7 @@ end
 
 function M.deps() return registered end
 
--- ---------- the HUD's view (the co-op overlay; read only, never consulted by any rule above) ----------
--- Procs as log tags: the last HUD_PROCS identity procs, each {tag, address of the unit whose hit fired it, clock}. A ring
--- the HUD publisher reads; nothing here reads it back.
+-- HUD view: a ring of the last HUD_PROCS procs {tag, unit address, clock}; nothing here reads it back.
 M.HUD_PROCS = 8
 M.HUD_FOES = 8
 M.HUD_WORDS = 4
@@ -1022,10 +878,7 @@ end
 
 local function ceilSeconds(us) return math.max(0, math.ceil(us / 1000000)) end
 
--- The states the HUD shows, at clock `now` (event clock, microseconds), from this module's own tables: foes (Broken
--- with seconds left, Sunder's dent, guard fatigue) and party words (guard fatigue, Cadence, Counterflow) for party
--- records under `root` (the battle state: party record = root + 8 + id * 0x1C8), plus the procs of the last 5 s.
--- Entries past their windows are left out (they are also what every rule above would ignore). Pure: no memory read.
+-- HUD states at `now` (microseconds); party record = root + 8 + id * 0x1C8. Pure: no memory read.
 function M.hudStates(now, root)
   local out = {foes = {}, words = {}, procs = {}}
   if type(now) ~= 'number' or now <= 0 then return out end
@@ -1056,8 +909,7 @@ function M.hudStates(now, root)
     end
   end
   for address, e in pairs(dents) do
-    -- Aged out of the HUD (not out of the rule: dent() still keeps its baseline): a later foe at a reused address with
-    -- the same fingerprint must not show the previous foe's "Defense -N%".
+    -- A later foe at a reused address with the same fingerprint must not show the previous foe's dent.
     if type(e.pct) == 'number' and e.pct > 0 and type(e.at) == 'number' and now >= e.at
        and now - e.at <= M.DENT_HUD_WINDOW then
       foe(address).dent_pct = math.min(50, e.pct)
@@ -1109,23 +961,16 @@ function M.hudStates(now, root)
   return out
 end
 
--- ---------- the HUD's shared block (this Forge state -> the co-op state) ----------
--- The loader gives every scripts/*.lua its own Lua state, so the co-op script cannot read this module through a global:
--- the module lives in the Forge state (the adapters load it there). A timer on THIS state's script thread (never a
--- formula hook) packs hudStates into one small block of memory and registers its address as the global symbol
--- ilc_hud_share; the co-op script (coop/hud_states.lua) resolves the symbol, copies the block and builds the wire
--- record. Read only: nothing here changes a rule, and a failure only stops the publishing.
---
--- Block (little endian; the reader in coop/hud_states.lua carries the same constants, tests/test_coop_hud_states_lua.py
--- checks both against each other):
+-- Each scripts/*.lua has its own Lua state, so a timer here packs hudStates into a block registered as symbol
+-- ilc_hud_share, which coop/hud_states.lua copies. Layout (little endian; tests/test_coop_hud_states_lua.py checks both):
 --   +0  u32 magic 'ILS1'      +4  u32 sequence (even = stable; odd = being written; +2 per publish)
 --   +8  u32 checksum of bytes 16..SIZE-1 (sum of byte * (offset % 251 + 1), mod 2^32)
 --   +12 u32 SIZE              +16 i64 event clock of the publish (microseconds)
 --   +24 u8 foe count, u8 word count, u8 proc count, u8 0
 --   +28 foes x8, 16 bytes each: i64 record, u8 flags, u8 broken_s, u8 dent_pct, u8 tired, 4 zero bytes
---   +156 words x4, 4 bytes each: u8 member, u8 kind, u8 value, u8 0        (unused entries are all zero)
+--   +156 words x4, 4 bytes each: u8 member, u8 kind, u8 value, u8 0
 --   +172 procs x8, 16 bytes each: i64 record, u8 tag code, 3 zero bytes, u32 age_ms
--- Unused entries are all zero, as the wire record requires.
+-- Unused entries are all zero.
 M.HUD_SHARE_SYMBOL = 'ilc_hud_share'
 M.HUD_SHARE_PERIOD_MS = 250
 M.HUD_SHARE_ROOT = 0x02EBF190   -- the battle state pointer: party record = [ROOT] + 8 + id * 0x1C8
@@ -1217,8 +1062,7 @@ local function shareLog(text)
   pcall(print, 'Legacy Family: HUD share ' .. text)
 end
 
--- One publish (the timer's body). Allocates the block and registers its symbol on the first call. Returns true when a
--- block was written. Read only on the game: it reads the battle state pointer and nothing else.
+-- Allocates the block and registers its symbol on the first call. Returns true when a block was written.
 function M.hudSharePublish()
   local S = M.HUD_SHARE
   if not share.base then
@@ -1248,8 +1092,7 @@ function M.hudSharePublish()
   return true
 end
 
--- Arm the publisher timer on this state's own script thread (idempotent; without the timer API: nothing). The timer
--- always re-arms, whatever a tick does.
+-- Idempotent; the timer always re-arms.
 function M.hudShareStart()
   if share.armed or share.failed then return false end
   if type(event) ~= 'table' or type(event.executeAfterMs) ~= 'function' or type(memory) ~= 'table' then return false end

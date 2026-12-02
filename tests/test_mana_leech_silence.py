@@ -1,6 +1,3 @@
-"""Mana Leech Silence fix. These replay the repository prototypes (the installed files still carry the
-old behaviour; see test_installed_replay.KNOWN) through real Forge hook calls.
-"""
 from pathlib import Path
 import unittest
 
@@ -20,8 +17,6 @@ def repo(name):
 
 @unittest.skipIf(LuaRuntime is None, 'requires Lupa Lua5.5')
 class ManaLeechSilenceTest(unittest.TestCase):
-    """Mana Leech I-2: "A foe drained down to 0 MP is Silenced". The per-hit MP cap (2% of the receiver's max MP) can
-    cut a drain short, and then the foe is not drained dry."""
 
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)

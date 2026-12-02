@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the co-op battle menus at run time (see frontend.h).
 #include "frontend/frontend.h"
 
 #include <string.h>
@@ -13,6 +12,7 @@
 #include "menu/live.h"
 #include "menu/menu_facts.h"
 #include "menu/menus.h"
+#include "overlay/hide.h"
 #include "overlay/overlay.h"
 #include "party/party.h"
 #include "patch/patch_engine.h"
@@ -34,13 +34,13 @@ using session::session_record;
 namespace ff = firewall::facts;
 
 constexpr uint32_t ACTIVE = ILC_ACTIVE_SEATS_MAX < SEATS ? ILC_ACTIVE_SEATS_MAX : SEATS;
-constexpr uint32_t ACTOR_ACTION = 0x714;  // u16: the action an actor is performing (0xFFFF none)
+constexpr uint32_t ACTOR_ACTION = 0x714;  // u16, 0xFFFF none
 
 struct seat_rt {
     menu::seat_menu sm;
-    selector sel;               // the seat's character selector (Change Leader, Change Character, KO recovery)
-    uint64_t sel_next;          // its next candidate refresh
-    uint64_t sel_logged;        // the next "stock select won the race" line it may post (rate limit)
+    selector sel;               // Change Leader, Change Character, KO recovery
+    uint64_t sel_next;
+    uint64_t sel_logged;        // rate limit for the "stock select won the race" line
     targets::target_cursor cursor;
     uint64_t next_refresh;
     uint64_t next_pick;
@@ -75,39 +75,46 @@ struct core {
     bool owns_p1;
     bool wait_requested;
     bool presenter_live;
-    bool p1_down;               // P1's own seat character is known down (the party not), whoever leads
-    bool p1_ko;                 // ... and still the native leader (the KO recovery applies)
-    bool ko_live;               // ... and the co-op KO selector has a living character to offer
-    uint64_t p1_out_ms;         // P1's window was left out of a presented frame at this time: P1 has the stock
-                                // frontends until seat 0 is shown again and P1_GIVEBACK_MS has passed (0 = not)
+    bool p1_down;               // the party not, whoever leads
+    bool p1_ko;                 // and still the native leader
+    bool ko_live;               // and the KO selector has a living character to offer
+    uint64_t p1_out_ms;         // P1 keeps the stock frontends until seat 0 shows again and P1_GIVEBACK_MS passes (0 = not)
     uint8_t interaction_mask;
-    uint8_t quickening;         // the quickening bits last reported
+    uint8_t quickening;
     firewall::menu_report report;
-    uint32_t report_epoch;      // the epoch `report` was posted in
-    bool vanilla_prev;          // P1's own vanilla battle frontend was up on the last beat that sampled the screen
-    bool leader_up_prev;        // the stock leader select was up on the last beat (the B4 edge pair)
-    uint64_t leader_up_ms;      // when it rose (the edge pair's "closed after" line)
+    uint32_t report_epoch;
+    bool vanilla_prev;
+    bool leader_up_prev;
+    uint64_t leader_up_ms;
+    uint64_t field_since;       // 0 = closed
+    bool field_now;
+    bool down_only;             // P1 is left to the game only because its character is down
+    uint64_t now;               // post() steps the floor with it
+    block_floor floor;
+    p1_latch latch;             // seat 0's open press made while P1 was not armed
 };
 
 core g = {};
 seat_rt g_seat[SEATS];
 targets::candidate_list g_cands[SEATS];
 targets::picker_input g_picker;                 // one scratch for every seat's scan
-menu::catalog_tables g_tables;                  // the committed tables
-menu::catalog_tables g_tables_next;             // where a read lands before it is committed
+menu::catalog_tables g_tables;
+menu::catalog_tables g_tables_next;             // a read lands here before it is committed
 menu::shared_state g_shared;
 counters g_counters;
 const sources* g_test_sources = nullptr;
 uintptr_t g_test_image_base = 0;
-// Player 1's menu on the overlay (rules.h p1_arm_step): on in the module, off after test_reset() (the host tests then
-// set the P1-native switch themselves).
+// Host tests clear it with test_reset() and set it themselves.
 volatile uint32_t g_arming = 1;
 p1_arm g_arm = {};
 uint64_t g_givebacks_seen = 0;
-uint64_t g_failed_seen = 0;     // the presenter's last refused frame already looked at
+uint64_t g_failed_seen = 0;
 volatile int32_t g_test_live = -1;      // host tests: -1 overlay::live_track; 0 / 1 forced; 2 the presenter's frames
 overlay::live_streak g_test_streak = {};
-uint32_t g_arm_logged = 0;      // bit per p1_arm_event already written to hook.log (once each per launch)
+uint32_t g_arm_logged = 0;      // once per event per launch
+p1_arm_in g_arm_in = {};        // for the 30 s report
+uint64_t g_arm_now = 0;
+volatile int32_t g_test_usable = -1;    // host tests: -1 overlay::usable; 0 / 1 forced
 
 void bump(volatile uint64_t& c) { __atomic_add_fetch(&c, 1, __ATOMIC_RELAXED); }
 
@@ -119,7 +126,7 @@ uintptr_t image_base()
     return g.image_base != 0 ? g.image_base : ff::IMAGE_VA;
 }
 
-// ---- the live readers (co-op thread, fault-safe) ------------------------------------------------------------------
+// Co-op thread, fault-safe.
 int32_t live_tables(menu::catalog_tables* out)
 {
     session::game_reader r(image_base());
@@ -145,9 +152,7 @@ int32_t live_picker(uint32_t seat, const session_record& rec, targets::picker_in
     return targets::read_picker(r, rec, seat, out);
 }
 
-// The pause screen, whether P1's stock command tree is the active menu (its slot holds the tree's callback and the
-// active-menu global names that slot), and whether a native Quickening chain runs (an active party member performs
-// one of the Quickening actions).
+// Stock command tree active: its slot holds the tree's callback and the active-menu global names that slot.
 uint32_t live_screen(const session_record& rec)
 {
     (void)rec;
@@ -174,8 +179,7 @@ uint32_t live_screen(const session_record& rec)
         active == ui + ff::UI_TREE_SLOT) {
         out |= SCREEN_TREE;
     }
-    // Player 1's own battle frontend as the current one (id 0x2092730 masked, open flag 0x2092734): the battle menu,
-    // the leader select or the command-tree variant.
+    // P1's own battle frontend: id 0x2092730 (masked), open flag 0x2092734.
     uint32_t frontend_id = 0;
     uint32_t frontend_open = 0;
     if (r.u32(r.global(session::facts::COMMAND_ACTOR), &frontend_id) &&
@@ -205,7 +209,6 @@ sources live_sources()
     return s;
 }
 
-// ---- helpers ------------------------------------------------------------------------------------------------------
 bool is_open(uint32_t s)
 {
     return g_seat[s].sm.model.mode != menu::MODE_CLOSED;
@@ -216,10 +219,22 @@ bool selecting(uint32_t s)
     return g_seat[s].sel.kind != SEL_NONE;
 }
 
-// The seat's battle menu or its character selector is up: either owns the seat's buttons.
 bool busy(uint32_t s)
 {
     return is_open(s) || selecting(s);
+}
+
+volatile uint32_t g_menus_open = 0;
+
+// 0: none, page closed, or the seat takes no input.
+uint32_t hovered_foe(uint32_t s, bool hidden)
+{
+    const seat_rt& st = g_seat[s];
+    if (hidden || st.sm.model.mode != menu::MODE_TARGET || st.cursor.group != menu::TG_FOES ||
+        st.cursor.handle == st.handle) {
+        return 0;
+    }
+    return st.cursor.handle;
 }
 
 uint8_t open_mask()
@@ -262,8 +277,7 @@ bool has_character(const seat_entry& e)
     return (e.flags & session::SEATF_ACTOR) != 0 && e.member != targets::MEMBER_NONE && e.handle != 0;
 }
 
-// The seat's selector choices from the live party (HUD order) and who holds whom. A failed read keeps what the seat
-// was shown; the transaction re-checks everything on the game thread anyway.
+// A failed read keeps what the seat was shown; the transaction re-checks on the game thread.
 void fill_selector(uint32_t s, const session_record& rec, uint8_t kind, uint64_t now, bool force)
 {
     seat_rt& st = g_seat[s];
@@ -274,7 +288,7 @@ void fill_selector(uint32_t s, const session_record& rec, uint8_t kind, uint64_t
     const sources src = live_sources();
     if (src.picker(s, rec, &g_picker) != targets::PICK_OK) {
         if (force) {
-            selector_build(&st.sel, SEL_NONE, selector_in{});  // nothing to show: not opened
+            selector_build(&st.sel, SEL_NONE, selector_in{});
         }
         return;
     }
@@ -307,13 +321,12 @@ void fill_selector(uint32_t s, const session_record& rec, uint8_t kind, uint64_t
     selector_build(&st.sel, kind, in);
 }
 
-// One beat of an open selector: its refresh and its commands. A choice goes to the seat-change transaction.
 void run_selector(uint32_t s, const session_record& rec, uint32_t cmds, uint64_t now)
 {
     seat_rt& st = g_seat[s];
     fill_selector(s, rec, st.sel.kind, now, false);
     if (st.sel.count == 0) {
-        selector_close(&st.sel);  // nobody left to offer (the KO recovery is tried again while P1 is down)
+        selector_close(&st.sel);  // the KO recovery is retried while P1 is down
     }
     const uint8_t kind = st.sel.kind;
     uint16_t chosen = SEL_NO_MEMBER;
@@ -382,7 +395,7 @@ void pick(uint32_t s, const session_record& rec, uint64_t now, bool force)
     st.next_pick = now + PICK_EVERY_MS;
     const sources src = live_sources();
     if (src.picker(s, rec, &g_picker) != targets::PICK_OK) {
-        return;  // keep what the seat was shown; a submit re-checks everything on the game thread
+        return;  // a submit re-checks everything on the game thread
     }
     targets::build_candidates(g_picker, rules_for(st.sm.model.pending), &g_cands[s]);
     targets::sync(&st.sm.model, &st.cursor, g_cands[s]);
@@ -401,7 +414,7 @@ void refresh_seat(uint32_t s, const session_record& rec, uint64_t now, bool forc
     menu::seat_state ss;
     const sources src = live_sources();
     if (src.seat(s, e, owner, &ss) != menu::SAMPLE_OK) {
-        return;  // the old pages stay
+        return;
     }
     menu::commit_result cr;
     const uint8_t was = st.sm.model.mode;
@@ -414,7 +427,6 @@ void refresh_seat(uint32_t s, const session_record& rec, uint64_t now, bool forc
     }
 }
 
-// A model event: its sound, and the request it asks for.
 void handle(uint32_t s, const menu::menu_event& e, uint64_t now)
 {
     if (e.kind == menu::EV_IGNORED) {
@@ -429,8 +441,6 @@ void handle(uint32_t s, const menu::menu_event& e, uint64_t now)
     }
 }
 
-// ---- why a guest's battle-menu press did not open the menu (verbose log, PLAYTEST-1 M2) ----------------------------
-// One line per refused press (presses are edges, so this is press-rate, never per beat), naming the gate.
 bool menu_pressed(const seat_edges& e)
 {
     return (e.pressed & (1u << ILC_ACTION_BATTLE_MENU)) != 0;
@@ -443,11 +453,10 @@ void note_refused(uint32_t s, const char* gate)
     log::post(log::INFO, l, log::VERBOSE);
 }
 
-// The gates before the seats run (frontend-wide): every guest that pressed is told the same gate.
 void note_refused_all(const seat_edges* edges, const char* gate)
 {
     if (!log::verbose()) {
-        return;  // the line would be dropped anyway
+        return;
     }
     for (uint32_t s = 1; s < ACTIVE; ++s) {
         if (menu_pressed(edges[s])) {
@@ -456,7 +465,6 @@ void note_refused_all(const seat_edges* edges, const char* gate)
     }
 }
 
-// The first seat gate of run_seat that fails, for a guest whose press found the menu closed.
 const char* seat_gate(const seat_entry& e, bool hidden, bool control_ok)
 {
     if ((e.flags & session::SEATF_IN_SESSION) == 0) {
@@ -483,9 +491,7 @@ const char* seat_gate(const seat_entry& e, bool hidden, bool control_ok)
     return nullptr;
 }
 
-// One seat's beat. Returns the seat (1..) when it asks for the native Party screen, else 0.
-// confirm_open: a guest's CONFIRM found nothing to use (interaction::take_menu_opens): it opens the menu like the menu
-// button, only while the menu is closed and no selector is up (never a close).
+// Returns the seat (1..) asking for the native Party screen, else 0. confirm_open opens a closed menu only.
 uint8_t run_seat(uint32_t s, const session_record& rec, const seat_edges& edges, bool hidden, bool control_ok,
                  uint64_t now, bool confirm_open = false)
 {
@@ -496,7 +502,7 @@ uint8_t run_seat(uint32_t s, const session_record& rec, const seat_edges& edges,
                        (e.flags & session::SEATF_ACTOR) != 0 && (e.flags & session::SEATF_BENCHED) == 0 &&
                        e.member != targets::MEMBER_NONE && e.handle != 0;
     if (!bound || (st.bound && (st.member != e.member || st.handle != e.handle))) {
-        hard_close(s);  // another character, or none: the guest starts again from its new character's root
+        hard_close(s);  // another character, or none: restart from the new character's root
     }
     st.bound = bound ? 1 : 0;
     st.member = e.member;
@@ -516,7 +522,7 @@ uint8_t run_seat(uint32_t s, const session_record& rec, const seat_edges& edges,
         if (guest_press && st.eligible != 0) {
             note_refused(s, "its character selector is open");
         }
-        // The selector is a rootless list: up/down, confirm, cancel (not for the KO recovery), the menu button.
+        // Cancel is not offered in the KO recovery.
         const uint32_t cmds = commands(s == 0, menu::MODE_TARGET, false, edges);
         st.last_commands = cmds;
         if (st.eligible != 0 || st.sel.kind == SEL_KO) {
@@ -538,7 +544,7 @@ uint8_t run_seat(uint32_t s, const session_record& rec, const seat_edges& edges,
             note_refused(s, "the reopen delay after a close");
         }
         if ((cmds & CMD_OPEN) != 0 && may_open) {
-            refresh_seat(s, rec, now, true);  // the pages of the character as it is now
+            refresh_seat(s, rec, now, true);
             const menu::menu_event ev = menu::model_open(m);
             if (ev.kind == menu::EV_OPENED) {
                 ++st.opens;
@@ -546,7 +552,6 @@ uint8_t run_seat(uint32_t s, const session_record& rec, const seat_edges& edges,
                 handle(s, ev, now);
             }
         } else if ((cmds & CMD_SELECT) != 0 && may_open && alive_ok(e)) {
-            // Player 1's Change Leader or a guest's Change Character: the live party, starting on its own character.
             fill_selector(s, rec, s == 0 ? SEL_LEADER : SEL_CHARACTER, now, true);
             if (st.sel.kind != SEL_NONE && st.sel.count > 0) {
                 bump(g_counters.selector_opens);
@@ -555,12 +560,12 @@ uint8_t run_seat(uint32_t s, const session_record& rec, const seat_edges& edges,
                 selector_close(&st.sel);
             }
         }
-        // A guest's PARTY opens the native Party menu only while guests may (settings guest_pause); P1's always does.
+        // A guest's PARTY needs settings guest_pause.
         const bool party_allowed = s == 0 || options::guest_pause();
         return (cmds & CMD_PARTY) != 0 && party_allowed ? static_cast<uint8_t>(s + 1) : 0;
     }
     if (st.eligible == 0) {
-        return 0;  // a native screen is opening or control is gone: the menu waits as it is
+        return 0;  // a native screen is opening or control is gone
     }
     refresh_seat(s, rec, now, false);
     pick(s, rec, now, false);
@@ -573,13 +578,13 @@ uint8_t run_seat(uint32_t s, const session_record& rec, const seat_edges& edges,
             } else if ((cmds & CMD_PAGE_DOWN) != 0) {
                 handle(s, menu::model_navigate_page(m, 1, PAGE_SIZE), now);
             } else if ((cmds & CMD_UP) != 0) {
-                handle(s, menu::model_navigate(m, -1, true), now);
+                handle(s, menu::model_navigate(m, -1, (cmds & CMD_REPEAT) == 0), now);
             } else if ((cmds & CMD_DOWN) != 0) {
-                handle(s, menu::model_navigate(m, 1, true), now);
+                handle(s, menu::model_navigate(m, 1, (cmds & CMD_REPEAT) == 0), now);
             }
         } else if (m->mode == menu::MODE_TARGET) {
             if ((cmds & (CMD_UP | CMD_DOWN)) != 0) {
-                handle(s, menu::model_navigate(m, (cmds & CMD_UP) != 0 ? -1 : 1, true), now);
+                handle(s, menu::model_navigate(m, (cmds & CMD_UP) != 0 ? -1 : 1, (cmds & CMD_REPEAT) == 0), now);
                 targets::note_selection(*m, &st.cursor, g_cands[s]);
             }
             if ((cmds & (CMD_GROUP_PREV | CMD_GROUP_NEXT)) != 0) {
@@ -595,7 +600,7 @@ uint8_t run_seat(uint32_t s, const session_record& rec, const seat_edges& edges,
             if (ev.kind == menu::EV_TARGET_OPENED) {
                 targets::cursor_reset(&st.cursor);
                 forget_candidates(s);     // never a list built for another action
-                pick(s, rec, now, true);  // the candidates before the seat sees the page
+                pick(s, rec, now, true);
             }
             handle(s, ev, now);
         }
@@ -621,22 +626,22 @@ bool open_or_guarded(uint32_t s, uint64_t now)
     return busy(s) || now < g_seat[s].guard_until;
 }
 
-// Open (or guarded) and on screen: a menu whose window the overlay left out of the last presented frame takes no
-// input, so it neither owns the directions nor blocks Player 1's PARTY (presenter.h).
+// A menu left out of the last presented frame takes no input and does not block P1's PARTY.
 bool shown_open(uint32_t s, uint64_t now)
 {
     return open_or_guarded(s, now) && (!busy(s) || presenter::seat_shown(s));
 }
 
+// A disarm starts the floor on its own beat.
 void post(const firewall::menu_report& m)
 {
     g.report = m;
     g.report_epoch = g.epoch;
+    floor_step(&g.floor, g.field_now, m.p1_menus != 0 || g.down_only, g.now);
     firewall::post_menus(m);
 }
 
-// Nothing may own the battle UI this beat: every menu closes, the stock menus are P1's, no pause. `base` carries only
-// what needs no drawn menu (a native Quickening chain: passthrough and the guests' chain buttons).
+// `base` keeps only what needs no drawn menu (a Quickening chain passthrough).
 void idle(bool rec_ok, const session_record& rec, uint64_t now, const firewall::menu_report& base = {})
 {
     (void)now;
@@ -647,6 +652,7 @@ void idle(bool rec_ok, const session_record& rec, uint64_t now, const firewall::
     g.recovering = false;
     g.owns_p1 = false;
     g.p1_down = false;
+    g.down_only = false;
     g.p1_ko = false;
     g.ko_live = false;
     g.p1_out_ms = 0;
@@ -663,21 +669,15 @@ void idle(bool rec_ok, const session_record& rec, uint64_t now, const firewall::
     }
 }
 
-// Player 1's menu on the overlay, once per beat (rules.h p1_arm_step): armed, P1's battle menu, leader select and KO
-// selector are co-op menus the overlay draws; disarmed, P1 is on the game's own frontends (the session's P1-native
-// switch on). `layer`: the menu layer runs this beat; `native_up`: a stock frontend or the pause screen is up;
-// `vanilla_up`: P1's own vanilla battle frontend is up (while armed only a race opens it: vanilla wins, held).
 overlay::live_streak live_streak_now(uint64_t now)
 {
     const int32_t forced = __atomic_load_n(&g_test_live, __ATOMIC_ACQUIRE);
     if (forced < 0) {
         return overlay::live_track(now);
     }
-    // Host tests: the same streak rule on a forced value, or on the presenter's frames (mode 2: a presented frame within
-    // overlay::LIVE_MS stands for an overlay frame, as OV-01 stamps both).
+    // Mode 2: a presented frame within LIVE_MS stands for an overlay frame; OV-01 stamps both.
     const presenter::run_view r = presenter::run();
-    // Mode 2: a frame of an unbroken run within LIVE_MS (a frame reached and not presented, as a menu hides the HUD,
-    // breaks the run: overlay_live's field gate is off at once there).
+    // A frame reached but not presented breaks the run, as when a menu hides the HUD.
     const bool on = forced == 1 || (forced == 2 && r.frames != 0 && r.last_ms != 0 && now >= r.last_ms &&
                                     now - r.last_ms <= overlay::LIVE_MS);
     if (on) {
@@ -692,8 +692,49 @@ overlay::live_streak live_streak_now(uint64_t now)
     return g_test_streak;
 }
 
-// race: P1's own vanilla battle frontend came up this beat although the report the firewall applied last beat had the
-// gate refusing it (rules.h). seat0_busy: seat 0 has a co-op window up (a refused frame then is a give-back).
+bool overlay_usable()
+{
+    const int32_t forced = __atomic_load_n(&g_test_usable, __ATOMIC_ACQUIRE);
+    return forced >= 0 ? forced != 0 : overlay::usable();
+}
+
+// Field gate: FG-01's pad handler can open a battle menu now.
+void track_field(bool field, uint64_t now)
+{
+    g.field_now = field;
+    if (!field) {
+        g.field_since = 0;
+    } else if (g.field_since == 0) {
+        g.field_since = now != 0 ? now : 1;
+    }
+}
+
+bool block_now(uint64_t now)
+{
+    block_in b = {};
+    b.forced = overlay::hide::forced() ? 1 : 0;
+    b.arming = __atomic_load_n(&g_arming, __ATOMIC_ACQUIRE) != 0 ? 1 : 0;
+    b.latched = g_arm.latched;
+    b.overlay_ok = overlay_usable() ? 1 : 0;
+    b.tables_ok = g.tables_ready ? 1 : 0;
+    b.lifted = g.floor.lifted;
+    (void)now;
+    return vanilla_blocked(b);
+}
+
+// A on a world prompt belongs to the prompt.
+latch_in latch_inputs(const seat_edges& e, bool native_up)
+{
+    const auto pressed = [&](uint32_t a) { return (e.pressed & (1u << a)) != 0; };
+    latch_in li = {};
+    li.blocked = g.report_epoch == g.epoch && g.report.vanilla_block != 0 ? 1 : 0;
+    li.press = pressed(ILC_ACTION_BATTLE_MENU) || (pressed(ILC_ACTION_CONFIRM) && !firewall::p1_prompt_near()) ? 1 : 0;
+    li.cancel = pressed(ILC_ACTION_CANCEL) ? 1 : 0;
+    li.native_up = native_up ? 1 : 0;
+    return li;
+}
+
+// race: P1's vanilla frontend came up although last beat's report refused it. seat0_busy: a refused frame is a give-back.
 void p1_owner(uint64_t now, bool layer, bool native_up, bool race = false, bool seat0_busy = false)
 {
     if (__atomic_load_n(&g_arming, __ATOMIC_ACQUIRE) == 0) {
@@ -701,7 +742,7 @@ void p1_owner(uint64_t now, bool layer, bool native_up, bool race = false, bool 
     }
     const presenter::run_view r = presenter::run();
     p1_arm_in in = {};
-    in.wanted = 1;   // no settings field yet: Player 1's menu is always wanted on the overlay
+    in.wanted = 1;   // no settings field yet: always wanted
     in.live = presenter::live(now) ? 1 : 0;
     in.layer = layer ? 1 : 0;
     in.native_up = native_up ? 1 : 0;
@@ -709,7 +750,6 @@ void p1_owner(uint64_t now, bool layer, bool native_up, bool race = false, bool 
     const uint64_t givebacks = __atomic_load_n(&g_counters.p1_givebacks, __ATOMIC_RELAXED);
     in.gave_back = givebacks != g_givebacks_seen ? 1 : 0;
     g_givebacks_seen = givebacks;
-    // A refused frame while P1's co-op window is up is an overlay failure: a give-back (escalating), never a race.
     if (r.failed_ms != 0 && r.failed_ms != g_failed_seen) {
         if (g_arm.armed != 0 && seat0_busy) {
             in.gave_back = 1;
@@ -717,14 +757,15 @@ void p1_owner(uint64_t now, bool layer, bool native_up, bool race = false, bool 
         g_failed_seen = r.failed_ms;
     }
     in.drawn_ok = r.gpu_drawn_ms != 0 && r.gpu_drawn_ms > r.failed_ms ? 1 : 0;
-    // overlay_live and its streak (arming follows the blocker's one switch, with its hysteresis).
     const overlay::live_streak ls = live_streak_now(now);
     in.live_since = ls.since;
     in.live_last = ls.last;
     in.failed_ms = r.failed_ms;
     const uint8_t ev = p1_arm_step(&g_arm, in, now);
+    g_arm_in = in;
+    g_arm_now = now;
     if (ev == PA_DISARMED || ev == PA_HELD || ev == PA_LATCHED) {
-        // A re-arm needs a fresh 250 ms of overlay_live, whatever disarmed P1 (the presenter, the layer, a hold).
+        // A re-arm needs a fresh 250 ms of overlay_live.
         overlay::live_restart();
         g_test_streak = overlay::live_streak{};
     }
@@ -759,10 +800,7 @@ void p1_owner(uint64_t now, bool layer, bool native_up, bool race = false, bool 
     }
 }
 
-// The presenter died while the menus are suspended for a native screen (or one is up and may still be adopted): the
-// menus keep their models and the suspension machine keeps running, but nothing is owned this beat: no P1 frontend,
-// no input, no Party request, no Wait. A suspension that resumes (or a screen that closes unadopted) with nothing
-// drawn yet ends like any presenter loss: every menu closes.
+// Presenter lost during a suspension: menus keep their models but own nothing; a resume with nothing drawn closes all.
 void hold(const session_record& rec, uint64_t now, const firewall::menu_report& base, const screen_in& si)
 {
     switch (suspension_step(&g.susp, si, now)) {
@@ -781,6 +819,7 @@ void hold(const session_record& rec, uint64_t now, const firewall::menu_report& 
     g.recovering = false;
     g.owns_p1 = false;
     g.p1_down = false;
+    g.down_only = false;
     g.p1_ko = false;
     g.ko_live = false;
     g.wait_requested = false;
@@ -793,9 +832,7 @@ void hold(const session_record& rec, uint64_t now, const firewall::menu_report& 
     wait::publish(rec.head.epoch, rec.head.generation, false, now);
 }
 
-// A native Quickening chain: P1's buttons pass to the game (P1 presses its own link natively) and each guest whose
-// character sits in party slot 1 or 2 presses QUICKENING for that slot's link (the button follows the native
-// party slot; slot 1 = COMMAND, slot 2 = CONFIRM; P1's own pad then never fires that link). Slot 3 has no button.
+// Party slot 1 links on COMMAND, slot 2 on CONFIRM (P1's pad then never fires that link); slot 3 has no button.
 firewall::menu_report quickening_report(const session_record& rec, bool chain)
 {
     firewall::menu_report m = {};
@@ -820,7 +857,7 @@ firewall::menu_report quickening_report(const session_record& rec, bool chain)
     return m;
 }
 
-}  // namespace
+}
 
 uint32_t roles_of(const session_record& rec)
 {
@@ -839,7 +876,6 @@ uint32_t roles_of(const session_record& rec)
     return h;
 }
 
-// ---- co-op thread -------------------------------------------------------------------------------------------
 void start(uintptr_t image_base, uint64_t now_ms)
 {
     (void)now_ms;
@@ -855,7 +891,7 @@ void start(uintptr_t image_base, uint64_t now_ms)
     g_arm = p1_arm{};
     g_givebacks_seen = __atomic_load_n(&g_counters.p1_givebacks, __ATOMIC_RELAXED);
     if (__atomic_load_n(&g_arming, __ATOMIC_ACQUIRE) != 0) {
-        session::set_p1_native(true);   // P1 starts on the vanilla menu; the overlay earns it (p1_owner)
+        session::set_p1_native(true);   // the overlay earns it in p1_owner
     }
     g.started = true;
 }
@@ -863,25 +899,27 @@ void start(uintptr_t image_base, uint64_t now_ms)
 void step(uint64_t now)
 {
     if (!g.started) {
+        __atomic_store_n(&g_menus_open, 0u, __ATOMIC_RELEASE);
         return;
     }
+    uint32_t open = 0;
+    for (uint32_t s = 0; s < ACTIVE; ++s) {
+        open |= busy(s) ? 1u << s : 0u;
+    }
+    __atomic_store_n(&g_menus_open, open, __ATOMIC_RELEASE);
     bump(g_counters.steps);
+    g.now = now;
     session_record rec;
     const bool rec_ok = session::read(&rec);
     const uint32_t epoch = rec_ok ? rec.head.epoch : 0;
     seat_edges edges[SEATS];
     read_edges(epoch, edges);
-    // Guests' CONFIRM presses that found nothing to use last beat (interaction runs after this layer): taken every beat,
-    // used below only if the layer runs, so a press never opens a menu late.
+    // Taken every beat so a press never opens a menu late.
     const uint32_t menu_opens = interaction::take_menu_opens(epoch);
-    // The firewall applied LAST beat's report while this beat's edges were pressed. Unless that report already gave
-    // P1 to the co-op menus (p1_menus), P1's presses reached the game too (CONFIRM may be opening the vanilla battle
-    // menu right now), so seat 0 takes none of them this beat: on the beat P1 arms, and on any beat after the layer
-    // gave P1 back, P1's buttons are the game's alone. The PARTY path below reads last beat's owns_p1 the same way.
+    // Unless the applied report gave P1 to the co-op menus, P1's presses also reached the game: seat 0 takes none.
     const bool p1_owned_last = epoch != 0 && g.report_epoch == epoch && g.report.p1_menus != 0 &&
                                g.report.presenter_live != 0;
     if (epoch != g.epoch) {
-        // A new world (or the stretch between worlds): nothing prepared before it carries over.
         close_all();
         party_cancel(&g.party, PRR_CANCEL_GATE);
         suspension_clear(&g.susp);
@@ -897,27 +935,24 @@ void step(uint64_t now)
                                 : !live ? "the co-op menus are not live (FIREWALL_MENUS, co-op off, or submit off)"
                                         : "no world");
         p1_owner(now, false, false);
+        track_field(false, now);
+        g.latch.at = 0;
         idle(rec_ok, rec, now);
         return;
     }
     const sources src = live_sources();
     const uint32_t screen = src.screen(rec);
     firewall::menu_report qk = quickening_report(rec, (screen & SCREEN_QUICKENING) != 0);
-    // P1's battle menu, leader select or command tree up is P1's native screen, never one the guests' edges drive (the
-    // firewall's guest pulses), in every report this beat posts. Whether P1 is on the game's own frontends (p1_native)
-    // or not: while the co-op menus own P1 the gate refuses those frontends, so one that is up is P1's own (P1 native,
-    // a give-back, or the stock KO path with nobody free to offer).
+    // While the co-op menus own P1 the gate refuses these, so one that is up is P1's own.
     qk.p1_battle = (screen & SCREEN_P1_BATTLE) != 0 ? 1 : 0;
-    // A race (rules.h): P1's own battle frontend came up on this beat while the report the firewall applied last beat
-    // had the gate refusing it (the co-op menus owned P1; for the leader select, the leader gate too). A stock frontend
-    // that opened while the layer did not own P1 (the KO path with nobody free, a promotion) is not one.
+    // One that opened while the layer did not own P1 (KO path, promotion) is not a race.
     const bool vanilla_now = qk.p1_battle != 0;
     const bool vanilla_race = vanilla_now && !g.vanilla_prev && p1_owned_last &&
                               ((screen & SCREEN_P1_LEADER) == 0 || g.report.leader_gate != 0);
     g.vanilla_prev = vanilla_now;
     const bool paused = (screen & SCREEN_PAUSED) != 0;
     const bool tree = (screen & SCREEN_TREE) != 0;
-    // ... nor an external screen for the guests' menus (it would suspend them every time P1 picks an action).
+    // Otherwise P1 picking an action would suspend the guests' menus every time.
     const bool frontend_up = (rec.facts & session::FACT_MENU) != 0 && qk.p1_battle == 0;
     const bool native_open = frontend_up || paused;
     const bool modal = (rec.facts & session::FACT_MODAL) != 0;
@@ -926,10 +961,13 @@ void step(uint64_t now)
                           rec.phase == session::PHASE_CUTSCENE;
     const bool down = (rec.head.flags & session::GATE_PARTY_DOWN) != 0 || rec.phase == session::PHASE_PARTY_DOWN;
     const uint32_t roles = roles_of(rec);
-    // The co-op menus may own anything only while they are drawn (presenter.h). Without the overlay every menu stays
-    // closed, nothing is requested and P1 keeps every stock frontend; a Quickening chain still passes through. The
-    // one exception (rules.h, presenter_mode_of): menus suspended for a native screen that stopped the HUD keep their
-    // place, owning nothing, until the screen closes and the layer is drawn again.
+    // P1's own vanilla battle frontend keeps the field open.
+    track_field(rec.phase == session::PHASE_FIELD && control_ok && !modal && !paused &&
+                    ((rec.facts & session::FACT_MENU) == 0 || qk.p1_battle != 0),
+                now);
+    qk.vanilla_block = block_now(now) ? 1 : 0;
+    const latch_in li = latch_inputs(edges[0], native_open || modal || (rec.facts & session::FACT_MENU) != 0);
+    // Menus suspended for a native screen keep their place, owning nothing, until it closes.
     g.presenter_live = presenter::live(now);
     if (!g.presenter_live) {
         presenter_in pin = {};
@@ -941,6 +979,7 @@ void step(uint64_t now)
         pin.down = down || g.recovering ? 1 : 0;
         pin.party_busy = g.party.state != PR_IDLE ? 1 : 0;
         note_refused_all(edges, "the co-op HUD layer was not presented in the last 250 ms (presenter not live)");
+        p1_latch_step(&g.latch, li, now);
         p1_owner(now, false, native_open);
         if (presenter_mode_of(pin) == PM_HOLD) {
             screen_in si = {};
@@ -963,19 +1002,17 @@ void step(uint64_t now)
             memcpy(&g_tables, &g_tables_next, sizeof(g_tables));
             g.tables_ready = true;
         } else {
-            bump(g_counters.table_failures);  // the committed tables (if any) stay
+            bump(g_counters.table_failures);  // the committed tables stay
         }
     }
     if (!g.tables_ready) {
         note_refused_all(edges, "the menu tables could not be read");
+        p1_latch_step(&g.latch, li, now);
         p1_owner(now, false, native_open);
-        idle(rec_ok, rec, now, qk);  // no catalog can be built: the stock menus stay P1's
+        idle(rec_ok, rec, now, qk);  // the stock menus stay P1's
         return;
     }
-    // Player 1's menu on the overlay: armed after a run of presented frames, never under an open stock frontend
-    // (FACT_MENU, P1's own battle menu included) or the pause screen; disarmed, P1's co-op menu closes at once and
-    // P1's buttons are the game's from this beat.
-    // P1's own vanilla battle frontend up while armed is a give-back: vanilla wins for seat 0 (the guests keep theirs).
+    // Never armed under an open stock frontend or the pause screen; P1's vanilla frontend up while armed is a give-back.
     p1_owner(now, true, (rec.facts & session::FACT_MENU) != 0 || paused, vanilla_race, busy(0));
     if (p1_native() && busy(0)) {
         hard_close(0);
@@ -992,7 +1029,6 @@ void step(uint64_t now)
     g.roles = roles;
     const uint8_t open_before = open_mask();
 
-    // The party-down recovery: all native.
     const bool recovering = recovery_step(&g.rec, down, native_open, now);
     if (recovering && !g.recovering) {
         bump(g_counters.recoveries);
@@ -1019,7 +1055,7 @@ void step(uint64_t now)
             }
             if (po.result == PRR_OPENED) {
                 bump(g_counters.party_opened);
-                g.susp.observed_open = 1;  // the native Party screen: the suspension follows it from here
+                g.susp.observed_open = 1;
             } else if (po.result != PRR_NONE) {
                 bump(g_counters.party_cancelled);
                 if (g.susp.suspended != 0 && g.susp.source == SRC_PARTY && g.susp.observed_open == 0) {
@@ -1047,18 +1083,14 @@ void step(uint64_t now)
     }
     const bool hidden = recovering || g.susp.suspended != 0;
 
-    // Player 1's character down (the party not): the KO recovery. The co-op selector offers the living characters
-    // nobody holds; while it has one to offer (and can be shown) the stock leader select stays shut, otherwise it runs.
-    // P1's own seat character down while someone else already leads (the game promoted a member): no co-op selector,
-    // and P1's frontends are the game's (owns_p1 below), so P1 is never gated on a fallen character.
+    // P1 down: the co-op selector offers free living characters; the stock leader select runs only if none. Once the game
+    // promoted someone, the stock select and battle menu are P1's (FORCED_OFF: no battle menu while down).
     const seat_entry& p1e = rec.seat[0];
     g.p1_down = !recovering && has_character(p1e) && (p1e.flags & session::SEATF_ALIVE_KNOWN) != 0 &&
                 (p1e.flags & session::SEATF_ALIVE) == 0;
     g.p1_ko = g.p1_down && rec.leader == p1e.member;
     seat_rt& p1s = g_seat[0];
 
-    // 0.1.63 B4 instrumentation: one line on each edge of the stock leader select, with the co-op's state around it
-    // (last beat's report for the owned/gated values). The pair alone decides why a leader select behaved as it did.
     if ((screen & SCREEN_P1_LEADER) != 0 && !g.leader_up_prev) {
         log::line l;
         l.s("stock leader select up: p1_ko ");
@@ -1097,9 +1129,7 @@ void step(uint64_t now)
     }
     g.leader_up_prev = (screen & SCREEN_P1_LEADER) != 0;
 
-    // Player 1's own window (menu, leader or KO selector) left out of a presented frame, or lost: an invisible menu
-    // must not hold P1's buttons, so it closes and the stock battle menu and leader select are P1's from this beat.
-    // That holds until a presented frame shows seat 0 again and P1_GIVEBACK_MS has passed since the last give-back.
+    // An invisible P1 window must not hold P1's buttons.
     if (busy(0) && (!presenter::seat_shown(0) || presenter::seat_lost(0, now))) {
         hard_close(0);
         g.p1_out_ms = now != 0 ? now : 1;
@@ -1108,20 +1138,17 @@ void step(uint64_t now)
     if (g.p1_out_ms != 0 && presenter::seat_shown(0) && now >= g.p1_out_ms && now - g.p1_out_ms >= P1_GIVEBACK_MS) {
         g.p1_out_ms = 0;
     }
-    const bool p1_out = g.p1_out_ms != 0 || p1_native();   // P1 on the game's own frontends: never a co-op menu
+    const bool p1_out = g.p1_out_ms != 0 || p1_native();
     if (g.p1_down && is_open(0)) {
-        menu::model_close(&p1s.sm.model);  // no battle menu for a fallen character
+        menu::model_close(&p1s.sm.model);
         bump(g_counters.hard_closes);
     }
-    // 0.1.63 B4: the stock KO leader select hides the field HUD (heartbeat, hide::field_ui), so the overlay cannot
-    // draw the co-op selector while it is up. The stock select wins the open race (it opens the frame the leader
-    // falls, the co-op needs a session read plus a report lag), so while it is up the co-op selector must not open
-    // - and one that slipped in closes this beat - or the held masks release only after the presenter's 250 ms
-    // expiry, with nothing drawn the whole time.
+    // The stock KO select hides the field HUD and always wins the open race; opening ours then would hold the masks
+    // until the presenter's 250 ms expiry.
     const bool stock_select_up = (screen & SCREEN_P1_LEADER) != 0;
     if (g.p1_ko && !p1_out && !stock_select_up) {
         if (p1s.sel.kind != SEL_KO && now >= p1s.sel_next) {
-            // Opened only with a character to offer; tried again every PICK_EVERY_MS until one is free.
+            // Retried every PICK_EVERY_MS until a character is free.
             fill_selector(0, rec, SEL_KO, now, true);
             if (p1s.sel.kind == SEL_KO && p1s.sel.count > 0) {
                 bump(g_counters.ko_opens);
@@ -1139,34 +1166,41 @@ void step(uint64_t now)
             log::post(log::INFO, l);
         }
         if (p1s.sel.kind == SEL_KO || (g.p1_down && p1s.sel.kind != SEL_NONE)) {
-            selector_close(&p1s.sel);  // a living character leads again, P1's fallen character is not the leader, or
-                                       // the stock select won the race
+            selector_close(&p1s.sel);
         }
     }
 
+    {
+        latch_in l0 = li;
+        l0.owned = !hidden && !p1_out && p1_owned_last ? 1 : 0;
+        l0.closed = !is_open(0) && p1s.sel.kind == SEL_NONE && !g.p1_down && control_ok &&
+                            (p1e.flags & session::SEATF_MENU) != 0 && now >= p1s.reopen_at &&
+                            !firewall::p1_prompt_near()
+                        ? 1
+                        : 0;
+        if (p1_latch_step(&g.latch, l0, now)) {
+            edges[0].pressed |= 1u << ILC_ACTION_BATTLE_MENU;
+        }
+    }
     uint8_t party_seat = 0;
     for (uint32_t s = 0; s < ACTIVE; ++s) {
-        // Per seat (presenter.h): a menu whose window the overlay left out of its frames for over LIVE_MS closes; one
-        // left out of the last frame keeps its place but takes no input (and counts as closed for Wait below).
+        // Left out for over LIVE_MS closes; left out of the last frame only takes no input.
         if (busy(s) && presenter::seat_lost(s, now)) {
             hard_close(s);
         }
         const bool unseen = busy(s) && !presenter::seat_shown(s);
-        // P1's buttons are the stock frontends' meanwhile, or were last beat (see p1_owned_last).
         const bool given_back = s == 0 && (p1_out || !p1_owned_last);
         const uint8_t asked = run_seat(s, rec, edges[s], hidden || unseen || given_back, control_ok, now,
                                        s != 0 && (menu_opens & (1u << s)) != 0);
         if (asked != 0 && party_seat == 0) {
             party_seat = asked;
         }
+        submit::hover(s, hovered_foe(s, hidden || unseen || given_back), g_seat[s].sm.model.pending.action, now);
     }
     for (uint32_t s = ACTIVE; s < SEATS; ++s) {
-        hard_close(s);  // no seat beyond the cap ever has a menu
+        hard_close(s);
     }
-    // A Party request: from a seat with a character and its own menu closed, in plain field play. P1's own PARTY
-    // reaches the game natively unless a co-op menu is open while the co-op menus own P1 (then the firewall withholds
-    // it and it is a request). While P1 is on the stock frontends (owns_p1 clear: the firewall applied last beat's
-    // report, so last beat's value is the one that decided this press) it stays native, never a request.
+    // owns_p1 is last beat's value: the report the firewall applied to this press.
     if (party_seat != 0 && !hidden && g.party.state == PR_IDLE && control_ok && !native_open && !modal && !settling &&
         rec.phase == session::PHASE_FIELD) {
         bool any_open = false;
@@ -1182,16 +1216,16 @@ void step(uint64_t now)
     const bool hidden_now = recovering || g.susp.suspended != 0;
     const seat_entry& p1 = rec.seat[0];
     g.ko_live = g.p1_ko && !hidden_now && p1s.sel.kind == SEL_KO && p1s.sel.count > 0;
-    // P1's own character down: the co-op layer owns P1 only while its KO selector is live (P1's character still
-    // leads and a free living one is offered). Otherwise (nobody free, hidden, or a KO promotion: someone else leads)
-    // the report's P1 part is empty: stock id 3, P1's buttons and the battle menu are the game's.
+    // A downed P1 is owned only while the KO selector is live.
     g.owns_p1 = !recovering && !p1_out && (p1.flags & session::SEATF_ACTOR) != 0 &&
                 p1.member != targets::MEMBER_NONE && (!g.p1_down || g.ko_live);
+    g.down_only = !g.owns_p1 && !recovering && !p1_out && (p1.flags & session::SEATF_ACTOR) != 0 &&
+                  p1.member != targets::MEMBER_NONE && g.p1_down;
     firewall::menu_report m = qk;
     g.quickening = m.quickening;
     m.p1_menus = g.owns_p1 ? 1 : 0;
     m.presenter_live = 1;
-    m.leader_gate = g.owns_p1 ? 1 : 0;   // the co-op leader selector (or the KO recovery) can be shown
+    m.leader_gate = g.owns_p1 ? 1 : 0;
     m.leader_pending = g.ko_live ? 1 : 0;
     if (!hidden_now) {
         m.leader_selector = !p1_out && selecting(0) ? 1 : 0;
@@ -1202,22 +1236,19 @@ void step(uint64_t now)
         }
     }
     m.party_request = g.party.state != PR_IDLE ? 1 : 0;
-    // During a Party request the menus are hidden but P1's battle buttons stay withheld until the native screen is
-    // seen (a held alias must not reach a stock menu during the transfer); after that it is a native screen.
+    // A held alias must not reach a stock menu during a Party transfer.
     m.suppressed = recovering || (g.susp.suspended != 0 && !(g.susp.source == SRC_PARTY && m.party_request != 0)) ? 1
                                                                                                                  : 0;
     m.party_pulse = pulse_seat;
     post(m);
 
-    // A guest's CONFIRM inside its open menu is a menu press, never an interaction.
     g.interaction_mask = static_cast<uint8_t>((open_before | open_mask()) & ~1u);
     interaction::set_menu_seats(epoch, g.interaction_mask);
 
-    // The Wait rule.
     wait::seat_view views[wait::SEATS] = {};
     for (uint32_t s = 0; s < ACTIVE && s < wait::SEATS; ++s) {
         if (s == 0 && p1_native()) {
-            continue;   // P1's own (stock) battle menu pauses as the game does: the rule counts the guests
+            continue;   // P1's stock battle menu pauses as the game does: count the guests
         }
         const seat_entry& e = rec.seat[s];
         const bool in = s == 0 || ((e.flags & session::SEATF_IN_SESSION) != 0 && (e.flags & session::SEATF_MANUAL) != 0);
@@ -1236,8 +1267,14 @@ void step(uint64_t now)
     wait::publish(epoch, rec.head.generation, g.wait_requested, now);
 }
 
+bool menus_open()
+{
+    return __atomic_load_n(&g_menus_open, __ATOMIC_ACQUIRE) != 0;
+}
+
 void stop()
 {
+    __atomic_store_n(&g_menus_open, 0u, __ATOMIC_RELEASE);
     if (!g.started) {
         return;
     }
@@ -1254,7 +1291,6 @@ void stop()
     g.started = false;
 }
 
-// ---- views --------------------------------------------------------------------------------------------------------
 void read_seat(uint32_t seat, seat_view* out)
 {
     memset(out, 0, sizeof(*out));
@@ -1322,7 +1358,7 @@ const menu::seat_menu* seat_menu_of(uint32_t seat)
 
 void set_p1_native(bool on)
 {
-    session::set_p1_native(on);   // one switch, owned by the session (it gates the guests' menus there too)
+    session::set_p1_native(on);   // the session owns it; it gates the guests' menus too
 }
 
 bool p1_native()
@@ -1347,12 +1383,27 @@ void read_p1_arm(p1_arm* out)
     *out = g_arm;
 }
 
+void read_p1_diag(p1_diag* out)
+{
+    memset(out, 0, sizeof(*out));
+    const uint64_t now = g_arm_now;
+    out->why = p1_arm_why(g_arm, g_arm_in, now);
+    out->blocked = g.report.vanilla_block;
+    out->quick = g_arm.quick;
+    out->latch_pending = g.latch.at != 0 ? 1 : 0;
+    out->field_open = g.field_since != 0 ? 1 : 0;
+    out->unowned_ms = g.floor.unowned_ms;
+    out->streak_ms = g_arm_in.live_since != 0 && now >= g_arm_in.live_since ? now - g_arm_in.live_since : 0;
+    out->hold_ms = now < g_arm.hold_until ? g_arm.hold_until - now : 0;
+    out->latch_age_ms = g.latch.at != 0 && now >= g.latch.at ? now - g.latch.at : 0;
+    out->latch = g.latch;
+}
+
 const counters* stats()
 {
     return &g_counters;
 }
 
-// ---- host tests ------------------------------------------------------------------------------------------------
 void test_set_sources(const sources* s)
 {
     g_test_sources = s;
@@ -1379,21 +1430,29 @@ void test_reset()
     memset(const_cast<counters*>(&g_counters), 0, sizeof(g_counters));
     g_test_sources = nullptr;
     g_test_image_base = 0;
-    __atomic_store_n(&g_arming, 0u, __ATOMIC_RELEASE);   // host tests: the switch is the test's unless it arms
+    __atomic_store_n(&g_arming, 0u, __ATOMIC_RELEASE);
     g_arm = p1_arm{};
     g_givebacks_seen = 0;
     g_failed_seen = 0;
     g_test_streak = overlay::live_streak{};
     __atomic_store_n(&g_test_live, -1, __ATOMIC_RELEASE);
     g_arm_logged = 0;
-    session::set_p1_native(false);   // host tests: P1's co-op menu unless a test sets it
+    g_arm_in = p1_arm_in{};
+    g_arm_now = 0;
+    __atomic_store_n(&g_test_usable, -1, __ATOMIC_RELEASE);
+    session::set_p1_native(false);
 }
 
-}  // namespace ilc::frontend
+}
 
 namespace ilc::frontend {
 void test_set_overlay_live(int32_t state)
 {
     __atomic_store_n(&g_test_live, state, __ATOMIC_RELEASE);
 }
-}  // namespace ilc::frontend
+
+void test_set_overlay_usable(int32_t state)
+{
+    __atomic_store_n(&g_test_usable, state < 0 ? -1 : (state != 0 ? 1 : 0), __ATOMIC_RELEASE);
+}
+}

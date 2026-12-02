@@ -1,23 +1,3 @@
-"""Host tests for the guest battle-menu model (native/coop/src/menu). No game run, nothing deployed.
-
-* tables: section files parsed the way the External File Loader would hand them to the game; the live reader on
-  synthetic game memory through the real table globals, rows formed in 32 bits with a zero resource base (a non-zero
-  base, a wrapping table or unreadable rows refused; an optional table's error reported, not fatal), and a catalog
-  built from those live tables equal to the one built from the files;
-* catalogs per licence state on a fixture shaped like Legacy's tables (Legacy's Attack with its area radius, its
-  Technick list): magicks owned and licensed (or needing no licence), technicks by acquired nodes, Quickenings by
-  Mist bits or Quickening licences, Espers, Items in the player's saved order with their available count (held-back
-  stock greyed), the fixed-list story guests (7..0x19, 0x1B..0x27) against party id 6, which uses licences;
-* the restriction table: KO/Stone/Stop/Sleep/Confuse/Disable/X-Zone, Berserk (Attack only), Silence, the area's
-  command seals, Dismiss, and MP greying with the game's effective cost (Offering, Parsimony, Spellspring,
-  Channeling, the Quickening/Esper exemption, kinds paid with charges), restated exhaustively;
-* the model: open, navigation, pages, target mode, submit and toggle events, and selection kept across catalog
-  rebuilds (reorder, a page that disappears, a pending action refreshed, removed or disabled, an invalid tree);
-* Gambits on/off: the identity proof table, requests, results and sounds;
-* with ILC_BATTLE_PACK (the Steam battle_pack.bin) and ILC_BATTLE_PACK_DIR (a folder of loose sections, e.g.
-  Legacy's deployed battle_pack.bin.dir), the same catalog on the real tables, every regular character and several
-  licence states, checked against a restatement of the listing rules.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -201,9 +181,6 @@ TECHNICKS_JSON = ROOT / 'patches' / 'technicks.json'
 
 
 class Fixture:
-    """Small tables with the field layout and flag values of Legacy's own rows: its Attack (area radius 4, Legacy's
-    value; the Steam table has 0), its Technick list (patches/technicks.json: index -> action), revival and esuna-
-    type actions with their target flags, Quickenings and Espers paid with charges, a story guest's fixed actions."""
 
     # magick index -> (action, school, cost, sort key, needs no licence)
     MAGICKS = {0: (0x00, 0, 8, 2, False), 1: (0x01, 0, 6, 1, False), 2: (0x05, 0, 20, 3, False),
@@ -312,8 +289,6 @@ def seat(member=0, licences=(), summary=(), mp=999, status=0, augments=(), side=
     s.side = side
     s.mp = mp
     s.status = status
-    # The magick licence summary (+0x1AA) is bytes 22..44 of the licence bits (+0x194): summary flag f is
-    # licence bit 176 + f. Both views are filled from one array, as the record holds them.
     raw = bytearray(bits(46, *licences))
     for flag in summary:
         raw[22 + flag // 8] |= 1 << (flag % 8)
@@ -491,7 +466,6 @@ _k32.VirtualProtect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, u32, ctypes.PO
 
 
 class LowHeap:
-    """Memory below 2 GiB, where the game keeps the battle pack: its rows are addressed with 32 bits."""
 
     def __init__(self, size=1 << 20):
         self.base = 0
@@ -528,8 +502,6 @@ def augment_section(values=(5, 10, 15), rows=129) -> bytes:
 
 
 def place_tables(img: Image, heap: LowHeap, sections: dict[int, bytes], globals_map=None) -> dict:
-    """Each table as the pack loader leaves it: a header (anywhere) whose +0x0C holds the 32-bit address of its rows
-    (below 2 GiB), its global holding a qword pointer to the header. The resource base stays 0."""
     globals_map = KNOWN_GLOBALS if globals_map is None else globals_map
     placed = {}
     for which, raw in sections.items():
@@ -547,7 +519,6 @@ def place_tables(img: Image, heap: LowHeap, sections: dict[int, bytes], globals_
 
 @native_test
 class LiveTablesTest(NativeCase):
-    """The live reader: through the real globals, row = (u32)(u32 [header+0x0C] + id * u16 [header+0x08]), base 0."""
 
     def setUp(self):
         self.img = Image()
@@ -684,8 +655,6 @@ class LicenceStateTest(FixtureCase):
                 self.assertEqual(enabled(school), bool(expected))
 
     def test_summary_flags_name_their_nodes(self):
-        # Flag f stands for node 176 + f (flag 6 = node 182), except flags 32..42, which name the higher spells'
-        # nodes in their own order: flag 32 (licence bit 208) is node 211.
         c = self.build(shared(magicks=(0, 1, 7)), seat(licences=(182,)))
         self.assertEqual(actions_on(c, PG_WHITE), [0x01, 0x00])
         c = self.build(shared(magicks=(0, 1, 7)), seat(summary=(32,)))
@@ -799,7 +768,6 @@ class LicenceStateTest(FixtureCase):
                 self.assertNotIn(PG_SUMMONS, pages_of(c))
 
     def test_party_id_6_uses_ownership_and_licences_not_its_gift_list(self):
-        # Its row holds 0x3000 and 0x3006 (a gift list): the game checks party ownership and licences instead.
         c = self.build(shared(menu_flags=1), seat(member=6))
         self.assertEqual(actions_on(c, PG_WHITE), [], 'nothing owned: nothing listed, whatever the row says')
         c = self.build(shared(menu_flags=1, magicks=(0, 1)), seat(member=6, summary=(6,)))
@@ -827,7 +795,6 @@ def restriction_inputs(**seat_changes):
 
 @native_test
 class RestrictionTest(FixtureCase):
-    """The restriction table: what each status and seal greys."""
 
     def tree(self, seals=0, **seat_changes) -> Catalog:
         sh, st = restriction_inputs(**seat_changes)
@@ -908,7 +875,6 @@ def f32(x: float) -> float:
 
 
 def effective_cost(base, kind, action, augments, side, channeling, known=True):
-    """The game's effective MP cost, restated (single-precision steps, truncation toward zero)."""
     if action > 0x21E:
         return 0
     if kind in (5, 6):
@@ -1014,8 +980,6 @@ class CostTest(NativeCase):
         self.assertEqual(cure.cost, -1)
 
     def test_every_action_is_greyed_by_the_admissions_mp_check(self):
-        # The game's admission compares MP with the effective cost of any action, not only magicks: a technick with
-        # an MP cost greys like a spell; an item without one stays usable.
         fx = self.tables((5, 10, 15))
         fx.actions[fx.technick_actions[0]] = action_row(cost=50, targeting=0x24, kind=2)
         raw = st2e(fx.actions, 60)
@@ -1055,7 +1019,6 @@ def hand_catalog(pages: dict[int, list[Entry]], member=0) -> Catalog:
 
 @native_test
 class SelectionPreservationTest(NativeCase):
-    """Catalog commits keep the guest where it was (restated from the guest-menu catalog tests)."""
 
     SEAT = 1
 
@@ -1563,7 +1526,6 @@ class LiveSampleTest(NativeCase):
 
 # ---- the real tables ---------------------------------------------------------------------------------------------
 def pack_sections(pack_path: str, loose_dir: str | None) -> dict[int, bytes]:
-    """Sections as the game loads them: the pack's own, replaced by any loose section_NNN.bin."""
     pack = Path(pack_path).read_bytes()
     count = struct.unpack_from('<I', pack)[0]
     offsets = struct.unpack_from(f'<{count + 1}I', pack, 4)
@@ -1583,7 +1545,6 @@ def bit_of(raw: bytes, index: int) -> bool:
 
 
 class Listing:
-    """The listing rules restated over raw sections (independent of the module's parser)."""
 
     def __init__(self, sections):
         self.actions = section_rows(sections[T_ACTIONS])

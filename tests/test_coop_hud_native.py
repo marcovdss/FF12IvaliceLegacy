@@ -1,20 +1,3 @@
-"""Host tests for the native HUD relayout and toggles (native/coop/src/hud/relayout, circles, native). No game run,
-nothing deployed.
-
-* the reduced party list: the stock and reduced fingerprints and the reviewed values of the reduced layout, restated
-  as facts and checked on the stock field layout from the game's own pack (ILC_MRP_PACK names an extracted, unmodified
-  `mrppack_ys.bin`; without it those classes are skipped), live-relocated into low memory as the game holds it;
-* the settle window (no write before the layout has been unchanged for 1.25 s), the reduced layout's guard, apply ->
-  restore byte-identical, restore refused (no write) when the layout was reloaded, replaced or changed by someone else,
-  foreign layouts (a changed record or panel, the reduced layout we did not write) skipped with zero writes, the
-  structure checks (unloaded, invalid records), the busy flag;
-* target circles off: the site classes (stock, ours, Vision's forms, foreign), apply and restore by one byte on a
-  private code page and on the image twin (byte-identical restore, protections back as they were), Vision's patch
-  adopted with zero writes, ownership dropped when someone writes over ours, a failed exchange changes nothing;
-* the owner: the job applies both, the UI tick gives both back when not wanted (kill switch / RENDER off / element
-  off / DRY), the exit path restores, nothing is pushed while not wanted; the wiring in boot and the UI tick; the
-  Target Info window and its Lua scaler's groups are never touched.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -54,7 +37,7 @@ REDUCED_FP = '3c2d721e5fc305d28272ce5b61848d79eadd1a5983c56e68c67812d736641a81'
 PANEL_STOCK, PANEL_REDUCED = (570, 741, 1800, 304), (950, 741, 1800, 304)
 GROUPS = range(40, 52)
 FIELDS_STOCK = 110
-# The reduced layout's reviewed values (the transform restated as its results).
+# The reduced layout's pinned values (the transform restated as its results).
 REDUCED_ROOTS = {40: (122, 242, 900, 44), 49: (317, 245, 900, 60), 50: (78, 244, 408, 48), 51: (470, 236, 1350, 66)}
 REDUCED_GAPS = {40: 42, 49: 42, 50: 39}
 REDUCED_ACTION_ENTRIES = {0: (183, 20, 140, 17), 3: (119, 0, 94, 34), 4: (220, 17, 113, 25)}
@@ -141,7 +124,6 @@ def shared_dll():
 
 
 def alloc_low(size: int, protect: int = PAGE_READWRITE) -> int:
-    """Committed memory below 4 GiB (the live layout holds 32-bit absolute pointers)."""
     for hint in range(0x40000000, 0xF0000000, 0x01000000):
         at = k32.VirtualAlloc(hint, size, MEM_COMMIT_RESERVE, protect)
         if at:
@@ -173,8 +155,6 @@ def query_protect(at: int) -> int:
 # ---- the field layout as the game holds it ------------------------------------------------------------------------------
 
 def live_section(pack: bytes, base: int) -> bytes:
-    """Pack section 1 as it is once loaded at `base`: byte 3 of the magic set, offsets turned into 32-bit absolute
-    pointers (group list from the section start, entries from each group record)."""
     start, end = struct.unpack_from('<II', pack, FIELD_SECTION * 4)
     s = bytearray(pack[start:end])
     s[3] = 1
@@ -187,7 +167,6 @@ def live_section(pack: bytes, base: int) -> bytes:
 
 
 def fields_of(mem: bytes, base: int) -> list[tuple]:
-    """(group, entry, kind, offset, value) in fingerprint order, read from a live section image."""
     glist = struct.unpack_from('<I', mem, 0x20)[0] - base
     out = []
     for g in GROUPS:
@@ -215,7 +194,6 @@ def panel_of(mem: bytes, base: int) -> tuple:
 
 
 class LiveLayout:
-    """A live field layout in low memory and a slot pointing at it."""
 
     def __init__(self, section: bytes | None = None, pack: bytes | None = None, span: int = 0x10000):
         self.span = span
@@ -252,7 +230,6 @@ class LiveLayout:
 
 
 def synthetic_section(base: int) -> bytes:
-    """52 groups, one 0x18-byte text entry each (not the stock layout: a fingerprint nobody reviewed)."""
     glist = 0x30
     entries = glist + 52 * 0x14
     s = bytearray(entries + 52 * 0x18)
@@ -526,7 +503,6 @@ class StockLayoutTest(unittest.TestCase):
 
 @unittest.skipUnless(NATIVE, 'requires the pinned MSYS2 g++ (ILC_REQUIRE_NATIVE=1 makes this a failure)')
 class SyntheticLayoutTest(unittest.TestCase):
-    """Without the pack: a layout that is not the stock one is never written."""
 
     def setUp(self):
         self.d = shared_dll()
@@ -557,7 +533,6 @@ class SyntheticLayoutTest(unittest.TestCase):
 
 # ---- target circles ---------------------------------------------------------------------------------------------------
 class CodePage:
-    """An 8-byte window at a 16-aligned address of a private PAGE_EXECUTE_READ page."""
 
     def __init__(self, window: bytes):
         self.page = alloc_low(0x1000, PAGE_READWRITE)
@@ -684,7 +659,6 @@ class CircleTest(unittest.TestCase):
 
 @unittest.skipUnless(NATIVE and GAME, 'requires the pinned MSYS2 g++ and IVALICE_LEGACY_GAME (the image twin)')
 class CircleTwinTest(unittest.TestCase):
-    """The game's own site on the image twin (the exe mapped at 0x120000)."""
 
     @classmethod
     def setUpClass(cls):
@@ -729,7 +703,6 @@ class CircleTwinTest(unittest.TestCase):
         self.assertEqual(c.writes, 0)
 
 
-# ---- the owner ----------------------------------------------------------------------------------------------------------
 @unittest.skipUnless(NATIVE, 'requires the pinned MSYS2 g++ (ILC_REQUIRE_NATIVE=1 makes this a failure)')
 class OwnerTest(unittest.TestCase):
     def setUp(self):
@@ -737,6 +710,7 @@ class OwnerTest(unittest.TestCase):
         for reset in ('ILCT_RelayoutReset', 'ILCT_CirclesReset', 'ILCT_HudNativeReset'):
             getattr(self.d, reset)()
         self.d.ILCT_HudNativeSetAttached(1)
+        self.d.ILCT_HudDrvSetLayer(1)
         self.code = CodePage(CIRCLE_STOCK)
         self.d.ILCT_CirclesSetSite(self.code.site)
         self.live = LiveLayout(pack=PACK.read_bytes()) if PACK.is_file() else None
@@ -750,6 +724,7 @@ class OwnerTest(unittest.TestCase):
         for reset in ('ILCT_RelayoutReset', 'ILCT_CirclesReset', 'ILCT_HudNativeReset'):
             getattr(self.d, reset)()
         self.d.ILCT_HudNativeSetAttached(0)
+        self.d.ILCT_HudDrvSetLayer(0)
         self.d.ILCT_RelayoutSetSlot(0)
         self.d.ILCT_CirclesSetSite(0)
         self.code.close()
@@ -797,8 +772,6 @@ class OwnerTest(unittest.TestCase):
         self.assertEqual(self.stats().give_backs, 1)
 
     def test_a_stalled_co_op_thread_gives_both_back(self):
-        # UT-01's stale-liveness handler (the co-op thread stopped beating for over 2 s) gives the stock party list
-        # and circles back, as it gives back a Wait pause; the co-op thread applies them again once it beats.
         self.apply()
         self.assertEqual(self.d.ILCT_TickRunStale(1), 0, 'RUN_ORIGINAL: the stock tick runs')
         self.assert_stock()
@@ -840,6 +813,796 @@ class OwnerTest(unittest.TestCase):
         self.d.ILCT_HudNativeSetAttached(1)
         self.d.ILCT_HudNativeTick(1)
         self.assert_stock()
+
+
+
+# ---- the target circle (target_circle.*) --------------------------------------------------------------------------------
+TC_OP = 28
+TC_FNS = {'FN_REQUEST': 0x290370, 'FN_RETIRE': 0x290990, 'FN_CLEAR': 0x2909F0, 'FN_TARGETABLE': 0x273710,
+          'FN_IS_PARTY': 0x273880, 'FN_LOOKUP': 0x3588B0, 'FN_CATEGORY': 0x263C20}
+TC_REQUEST, TC_RETIRE, TC_CLEAR = 1, 2, 3
+JOB_REQUESTED, JOB_SUPERSEDED, JOB_NO_UI, JOB_REFUSED, JOB_SHOWN = 1, 2, 3, 4, 5
+NO_SEAT = 0xFFFFFFFF
+FOE_A, FOE_B, NEUTRAL, MIMIC, HUNT, ALLY = 0x10010040, 0x10010041, 0x10010042, 0x10010043, 0x10010044, 0x10000002
+FAKE_UI = 0x7FFE0000
+EPOCH = 7
+
+
+class SeatPick(ctypes.Structure):
+    _fields_ = [('hovered', u32), ('confirmed', u32), ('hovered_since', u64), ('confirmed_ms', u64),
+                ('hovered_ok', u8), ('confirmed_ok', u8), ('reserved', u8 * 6)]
+
+
+class TcStatus(ctypes.Structure):
+    _fields_ = [('attached', u8), ('enabled', u8), ('site', u8), ('kind', u8), ('wanted', u32), ('applied', u32),
+                ('applied_epoch', u32), ('last_job', i32), ('reserved', u32)]
+
+
+class TcCounters(ctypes.Structure):
+    _fields_ = [(n, u64) for n in ('samples', 'pushed', 'push_refused', 'jobs', 'requested', 'refused', 'retired',
+                                   'cleared')]
+
+
+class TcEntry(ctypes.Structure):
+    _fields_ = [('fn', u32), ('handle', u32), ('route', u32), ('kind', u32)]
+
+
+TC_SIGNATURES = {
+    'ILCT_TcSizes': ([ctypes.POINTER(u32), u32], u32), 'ILCT_TcReset': ([], None), 'ILCT_TcUseDoubles': ([i32], None),
+    'ILCT_TcActor': ([u32, u32, i32, i32, i32], i32), 'ILCT_TcLog': ([ctypes.POINTER(TcEntry), u32], u32),
+    'ILCT_TcClearLog': ([], None), 'ILCT_TcChoose': ([ctypes.POINTER(SeatPick), u32, ctypes.POINTER(u32)], u32),
+    'ILCT_TcKindFor': ([i32, i32], u32), 'ILCT_TcFoeType': ([u32], i32), 'ILCT_TcTrack': ([u32, u32, u64], u64),
+    'ILCT_TcSetAttached': ([i32], None), 'ILCT_TcForceLive': ([i32], None), 'ILCT_TcSetEnabled': ([i32], None),
+    'ILCT_TcSetWanted': ([u32], None), 'ILCT_TcSetUi': ([u64], None), 'ILCT_TcPinned': ([u64], i32),
+    'ILCT_TcRunJob': ([u64, u32, u32], i32), 'ILCT_TcTick': ([i32, u32], None), 'ILCT_TcStop': ([], None),
+    'ILCT_TcStep': ([u64], None), 'ILCT_TcForceP1Owned': ([i32], None), 'ILCT_TcUiBuffer': ([], u64),
+    'ILCT_TcStockRequest': ([u32], None), 'ILCT_TcNodeState': ([u32], None),
+    'ILCT_TcTintDecide': ([ctypes.c_void_p], u32), 'ILCT_TcStockPalette': ([u32], u32),
+    'ILCT_TcTex0': ([u64, u32], u64), 'ILCT_TcSetTintOk': ([i32], None), 'ILCT_TcSetWant': ([u32, u32], None),
+    'ILCT_TcTinted': ([], u64), 'ILCT_TcTint': ([u64], None), 'ILCT_TcStaleTick': ([], None),
+    'ILCT_TcTintPinned': ([u64], i32),
+    'ILCT_TcPins': ([ctypes.POINTER(u64), ctypes.POINTER(u32), u32], u32),
+    'ILCT_McUseDoubles': ([i32], None), 'ILCT_McSetArena': ([u64], None), 'ILCT_McForceReady': ([i32], None),
+    'ILCT_McForceMask': ([i32], None), 'ILCT_McWant': ([u32, u32, u32], None),
+    'ILCT_McSeat': ([u32, ctypes.c_void_p], None), 'ILCT_McTick': ([u32], None), 'ILCT_McDraw': ([u32], i32),
+    'ILCT_McLog': ([ctypes.c_void_p, u32], u32), 'ILCT_McArenaLow': ([u64, u64], i32),
+    'ILCT_McSetRetry': ([i32], None), 'ILCT_McStatus': ([ctypes.c_void_p], None), 'ILCT_McTexClut': ([], u64),
+    'ILCT_McTexEntry': ([], u64), 'ILCT_McSetNoTex': ([i32], None),
+    'ILCT_TcStatus': ([ctypes.POINTER(TcStatus)], None), 'ILCT_TcStats': ([ctypes.POINTER(TcCounters)], None),
+}
+
+
+def tc_dll():
+    d = shared_dll()
+    if 'tc' not in _dll:
+        for name, (args, res) in TC_SIGNATURES.items():
+            fn = getattr(d, name)
+            fn.argtypes, fn.restype = args, res
+        _dll['tc'] = True
+    return d
+
+
+class TargetCircleStaticTest(unittest.TestCase):
+    def test_no_pin_lies_in_a_patch_rows_hook_window(self):
+        # attach runs after the install: a pin over another row's hook window would read MinHook's jump.
+        d = tc_dll()
+        va, ln = (u64 * 32)(), (u32 * 32)()
+        n = d.ILCT_TcPins(va, ln, 32)
+        self.assertGreater(n, 8)
+        windows = [(r['id'], r['rva'] + 0x120000, max(r['hook_len'], r['length'])) for r in pe.site_rows()
+                   if r['policy'] == 'PATCH']
+        for k in range(n):
+            for sid, start, length in windows:
+                self.assertFalse(va[k] < start + length and start < va[k] + ln[k],
+                                 f'pin {va[k]:#x}+{ln[k]} overlaps {sid}')
+
+    def test_facts_and_operation_number(self):
+        h = (HUD_SRC / 'target_circle.h').read_text(encoding='utf-8')
+        for name, va in TC_FNS.items():
+            self.assertIn(f'constexpr uint64_t {name} = 0x{va:X};', h)
+        self.assertIn('constexpr uint64_t UI_PTR = 0x209BE80;', h)
+        self.assertIn(f'constexpr uint16_t OP_HUD_CIRCLE = {TC_OP};', h)
+        numbers = {}
+        for path in (COOP / 'src').rglob('*.h'):
+            for m in re.finditer(r'constexpr uint16_t (OP_[A-Z_]+) = (\d+);', path.read_text(encoding='utf-8')):
+                numbers.setdefault(int(m.group(2)), []).append(m.group(1))
+        self.assertEqual(numbers.get(TC_OP), ['OP_HUD_CIRCLE'])
+        self.assertEqual({n: v for n, v in numbers.items() if len(v) > 1}, {})
+        cpp = (HUD_SRC / 'target_circle.cpp').read_text(encoding='utf-8')
+        self.assertIn('gtq::register_op(OP_HUD_CIRCLE, ILC_SITE_SUBSYS_TARGETS_CARDS, op_circle)', cpp)
+        self.assertLess(cpp.index('if (!pinned(r))'), cpp.index('gtq::register_op(OP_HUD_CIRCLE'),
+                        'no operation without the pinned function bytes')
+
+    def test_address_constants_tagged(self):
+        bad = []
+        for name in ('target_circle.h', 'target_circle.cpp'):
+            for number, line in enumerate((HUD_SRC / name).read_text(encoding='utf-8').splitlines(), 1):
+                bad += [f'{name}:{number}: {c}' for c in untagged_constants(line)]
+        self.assertEqual(bad, [])
+
+    def test_wiring(self):
+        boot = (COOP / 'src' / 'boot' / 'boot.cpp').read_text(encoding='utf-8')
+        tick = (COOP / 'src' / 'runtime' / 'tick.cpp').read_text(encoding='utf-8')
+        for call in ('hud::target_circle::attach(g_host.image_base);', 'hud::target_circle::step(now);',
+                     'hud::target_circle::stop();'):
+            self.assertEqual(boot.count(call), 1, call)
+        self.assertLess(boot.index('hud::target_circle::attach(g_host.image_base);'), boot.index('gtq::seal();'))
+        self.assertLess(boot.index('hud::target_circle::attach('),
+                        boot.index('hud::battle_hud::configure_from_settings('),
+                        'the element mapping asks whether the operation is registered')
+        self.assertLess(boot.index('frontend::step(now);'), boot.index('hud::target_circle::step(now);'))
+        give = tick.index('hud::target_circle::tick(patch::current_mode() == patch::MODE_LIVE, epoch);')
+        self.assertLess(tick.index('gtq::drain()'), give, 'after the drain: a job of this frame is seen')
+        self.assertLess(give, tick.index('__atomic_store_n(&g_in_tick, 0u'))
+        build = (COOP / 'build.py').read_text(encoding='utf-8')
+        self.assertIn("SOURCES += ['src/hud/target_circle.cpp']", build)
+        bh = (HUD_SRC / 'battle_hud.cpp').read_text(encoding='utf-8')
+        self.assertIn('target_circle::set_enabled(circle);', bh)
+        self.assertIn('(circle && !target_circle::active() ? native::PART_CIRCLES : 0u)', bh)
+
+    def test_no_blocking_and_no_logging_on_the_game_thread(self):
+        cpp = (HUD_SRC / 'target_circle.cpp').read_text(encoding='utf-8')
+        for word in ('Sleep(', 'WaitFor', 'malloc', 'new ', 'EnterCriticalSection', 'VirtualProtect'):
+            self.assertNotIn(word, cpp)
+        for start, end in (('int32_t run_job(', 'namespace multi {' + chr(10) + 'void tick_body('), ('void tick(bool live', 'const counters*')):
+            body = cpp[cpp.index(start):cpp.index(end)]
+            self.assertNotIn('log::', body, start)
+
+
+class TargetCircleChoiceTest(unittest.TestCase):
+    def setUp(self):
+        self.d = tc_dll()
+        self.d.ILCT_TcReset()
+
+    def tearDown(self):
+        self.d.ILCT_TcReset()
+
+    def test_sizes(self):
+        out = (u32 * 8)()
+        n = self.d.ILCT_TcSizes(out, 8)
+        self.assertEqual(list(out[:n]), [ctypes.sizeof(SeatPick), ctypes.sizeof(TcStatus), ctypes.sizeof(TcCounters),
+                                         ctypes.sizeof(TcEntry)])
+
+    def choose(self, seats: dict) -> tuple:
+        picks = (SeatPick * 4)()
+        for s, v in seats.items():
+            for k, x in v.items():
+                setattr(picks[s], k, x)
+        seat = u32()
+        return self.d.ILCT_TcChoose(picks, 4, ctypes.byref(seat)), seat.value
+
+    def test_the_newest_hover_wins(self):
+        self.assertEqual(self.choose({0: dict(hovered=FOE_A, hovered_ok=1, hovered_since=100),
+                                      2: dict(hovered=FOE_B, hovered_ok=1, hovered_since=250)}), (FOE_B, 2))
+        self.assertEqual(self.choose({0: dict(hovered=FOE_A, hovered_ok=1, hovered_since=300),
+                                      2: dict(hovered=FOE_B, hovered_ok=1, hovered_since=250)}), (FOE_A, 0))
+
+    def test_a_tie_goes_to_the_lower_seat(self):
+        self.assertEqual(self.choose({1: dict(hovered=FOE_A, hovered_ok=1, hovered_since=100),
+                                      3: dict(hovered=FOE_B, hovered_ok=1, hovered_since=100)}), (FOE_A, 1))
+        self.assertEqual(self.choose({1: dict(confirmed=FOE_A, confirmed_ok=1, confirmed_ms=100),
+                                      3: dict(confirmed=FOE_B, confirmed_ok=1, confirmed_ms=100)}), (FOE_A, 1))
+
+    def test_a_hover_that_is_no_live_foe_is_skipped(self):
+        self.assertEqual(self.choose({0: dict(hovered=FOE_A, hovered_ok=0, hovered_since=900),
+                                      1: dict(hovered=FOE_B, hovered_ok=1, hovered_since=100)}), (FOE_B, 1))
+
+    def test_any_hover_beats_every_confirmed_target(self):
+        self.assertEqual(self.choose({0: dict(confirmed=FOE_A, confirmed_ok=1, confirmed_ms=900),
+                                      1: dict(hovered=FOE_B, hovered_ok=1, hovered_since=100)}), (FOE_B, 1))
+
+    def test_without_a_hover_the_newest_confirmed_target_that_still_holds(self):
+        self.assertEqual(self.choose({0: dict(confirmed=FOE_A, confirmed_ok=1, confirmed_ms=100),
+                                      1: dict(confirmed=FOE_B, confirmed_ok=1, confirmed_ms=200)}), (FOE_B, 1))
+        self.assertEqual(self.choose({0: dict(confirmed=FOE_A, confirmed_ok=1, confirmed_ms=100),
+                                      1: dict(confirmed=FOE_B, confirmed_ok=0, confirmed_ms=200)}), (FOE_A, 0),
+                         'a confirmed target that died or is no longer the seat target is skipped')
+        self.assertEqual(self.choose({0: dict(hovered=FOE_A, hovered_ok=0, hovered_since=5,
+                                              confirmed=FOE_B, confirmed_ok=1, confirmed_ms=1)}), (FOE_B, 0))
+
+    def test_nothing_means_no_circle(self):
+        self.assertEqual(self.choose({}), (0, NO_SEAT))
+        self.assertEqual(self.choose({0: dict(hovered=0, hovered_ok=1, confirmed=0, confirmed_ok=1)}), (0, NO_SEAT))
+
+    def test_the_stock_colour_rule(self):
+        expected = {0: 1, 1: 2, 2: 2, 3: 0, 4: 1, 5: 1, 6: 1, 7: 2, 8: 1, -1: 1}
+        for category, kind in expected.items():
+            self.assertEqual(self.d.ILCT_TcKindFor(0, category), kind, category)
+            self.assertEqual(self.d.ILCT_TcKindFor(1, category), 1, 'a party member is kind 1')
+
+    def test_foe_types_are_the_target_pages_foes(self):
+        self.assertEqual([t for t in range(16) if self.d.ILCT_TcFoeType(t)], [1, 4, 7])
+
+    def test_the_hover_since_tracker(self):
+        d = self.d
+        self.assertEqual(d.ILCT_TcTrack(0, FOE_A, 100), 100)
+        self.assertEqual(d.ILCT_TcTrack(0, FOE_A, 400), 100, 'the same foe keeps its time')
+        self.assertEqual(d.ILCT_TcTrack(0, FOE_B, 500), 500, 'a new foe is a new hover')
+        self.assertEqual(d.ILCT_TcTrack(0, 0, 600), 0)
+        self.assertEqual(d.ILCT_TcTrack(0, FOE_B, 700), 700, 'back on a foe after leaving it is a new hover')
+        self.assertEqual(d.ILCT_TcTrack(1, FOE_B, 0), 1, 'time 0 still reads as hovered')
+        self.assertEqual(d.ILCT_TcTrack(4, FOE_A, 800), 0, 'no fifth seat')
+
+
+class TargetCircleJobTest(unittest.TestCase):
+
+    def setUp(self):
+        d = self.d = tc_dll()
+        d.ILCT_TcReset()
+        d.ILCT_TcUseDoubles(1)
+        d.ILCT_TcSetAttached(1)
+        d.ILCT_TcForceLive(1)
+        d.ILCT_TcForceP1Owned(1)
+        self.ui = d.ILCT_TcUiBuffer()
+        d.ILCT_TcSetUi(self.ui)
+        for slot, (h, cat) in enumerate(((FOE_A, 1), (FOE_B, 2), (NEUTRAL, 3), (MIMIC, 4), (HUNT, 7))):
+            d.ILCT_TcActor(slot, h, 1, 0, cat)
+        d.ILCT_TcActor(8, ALLY, 1, 1, 0)
+
+    def tearDown(self):
+        self.d.ILCT_TcUseDoubles(0)
+        self.d.ILCT_TcSetAttached(0)
+        self.d.ILCT_TcReset()
+
+    def log(self) -> list:
+        out = (TcEntry * 64)()
+        n = self.d.ILCT_TcLog(out, 64)
+        self.d.ILCT_TcClearLog()
+        return [(e.fn, e.handle, e.route, e.kind) for e in out[:n]]
+
+    def status(self) -> TcStatus:
+        s = TcStatus()
+        self.d.ILCT_TcStatus(ctypes.byref(s))
+        return s
+
+    def stats(self) -> TcCounters:
+        c = TcCounters()
+        self.d.ILCT_TcStats(ctypes.byref(c))
+        return c
+
+    def request(self, handle, epoch=EPOCH):
+        self.d.ILCT_TcSetWanted(handle)
+        return self.d.ILCT_TcRunJob(self.ui, handle, epoch)
+
+    def test_a_wanted_foe_gets_one_request_on_the_circle_list(self):
+        self.assertEqual(self.request(FOE_A), JOB_REQUESTED)
+        self.assertEqual(self.log(), [(TC_REQUEST, FOE_A, 0, 2)], 'route 0, the stock foe colour')
+        s = self.status()
+        self.assertEqual((s.attached, s.applied, s.applied_epoch, s.kind, s.wanted), (1, FOE_A, EPOCH, 2, FOE_A))
+
+    def test_re_asserting_the_same_foe_requests_only_when_the_circle_is_not_ours(self):
+        self.request(FOE_A)
+        self.log()
+        for _ in range(3):
+            self.assertEqual(self.d.ILCT_TcRunJob(self.ui, FOE_A, EPOCH), JOB_SHOWN)
+        self.assertEqual(self.log(), [], 'the live circle already shows it: no re-point')
+        self.d.ILCT_TcStockRequest(FOE_B)
+        self.assertEqual(self.d.ILCT_TcRunJob(self.ui, FOE_A, EPOCH), JOB_REQUESTED, 'a stock request took it')
+        self.d.ILCT_TcTick(1, EPOCH)
+        self.d.ILCT_TcSetWanted(FOE_A)
+        self.ui_put(0x10EF0, 0)                  # a stock fade (0x290990) left no current node
+        self.assertEqual(self.d.ILCT_TcRunJob(self.ui, FOE_A, EPOCH), JOB_REQUESTED)
+        self.d.ILCT_TcNodeState(3)               # the node shows the foe but fades out (0x2917E0 rule)
+        self.assertEqual(self.d.ILCT_TcRunJob(self.ui, FOE_A, EPOCH), JOB_REQUESTED, 'a fading node is not shown')
+        self.assertEqual(self.d.ILCT_TcRunJob(self.ui, FOE_A, EPOCH), JOB_SHOWN, 'the new node shows it')
+        self.assertEqual(self.log(), [(TC_REQUEST, FOE_A, 0, 2)] * 3)
+
+    def ui_put(self, offset, value):
+        ctypes.c_uint64.from_address(self.ui + offset).value = value
+
+    def test_a_stale_handle_is_refused(self):
+        self.request(FOE_A)
+        self.d.ILCT_TcActor(0, 0, 0, 0, 0)       # the actor entry is gone: 0x3588B0 gives 0
+        self.assertEqual(self.request(FOE_A), JOB_REFUSED)
+        self.assertEqual(self.log(), [(TC_REQUEST, FOE_A, 0, 2), (TC_RETIRE, 0, 0, 0)])
+
+    def test_a_stock_circle_is_never_faded_by_us(self):
+        self.request(FOE_A)
+        self.log()
+        self.d.ILCT_TcStockRequest(FOE_B)        # P1's stock target list moved the shared circle
+        self.d.ILCT_TcSetWanted(0)
+        self.d.ILCT_TcTick(1, EPOCH)
+        self.assertEqual(self.log(), [], '0x290990 would fade the stock circle too')
+        self.assertEqual(self.status().applied, 0)
+
+    def test_step_wants_nothing_while_p1_is_on_the_stock_menus(self):
+        self.d.ILCT_TcForceP1Owned(0)
+        self.d.ILCT_TcSetWanted(FOE_A)
+        self.d.ILCT_TcStep(1_000)
+        self.assertEqual(self.status().wanted, 0)
+
+    def test_a_new_foe_retargets_without_a_fade(self):
+        self.request(FOE_A)
+        self.request(FOE_B)
+        self.assertEqual(self.log(), [(TC_REQUEST, FOE_A, 0, 2), (TC_REQUEST, FOE_B, 0, 2)])
+
+    def test_colours_follow_the_stock_category_rule(self):
+        for handle, kind in ((NEUTRAL, 0), (MIMIC, 1), (HUNT, 2), (FOE_B, 2)):
+            with self.subTest(handle=hex(handle)):
+                self.assertEqual(self.request(handle), JOB_REQUESTED)
+                self.assertEqual(self.log(), [(TC_REQUEST, handle, 0, kind)])
+
+    def test_a_superseded_job_calls_nothing(self):
+        self.d.ILCT_TcSetWanted(FOE_B)
+        self.assertEqual(self.d.ILCT_TcRunJob(self.ui, FOE_A, EPOCH), JOB_SUPERSEDED)
+        self.assertEqual(self.d.ILCT_TcRunJob(self.ui, 0, EPOCH), JOB_SUPERSEDED)
+        self.d.ILCT_TcSetWanted(FOE_A)
+        self.d.ILCT_TcForceLive(0)
+        self.assertEqual(self.d.ILCT_TcRunJob(self.ui, FOE_A, EPOCH), JOB_SUPERSEDED, 'TARGETS_CARDS off')
+        self.d.ILCT_TcForceLive(1)
+        self.d.ILCT_TcSetEnabled(0)
+        self.assertEqual(self.d.ILCT_TcRunJob(self.ui, FOE_A, EPOCH), JOB_SUPERSEDED, 'the element is off')
+        self.assertEqual(self.log(), [])
+
+    def test_no_ui_manager_calls_nothing(self):
+        self.d.ILCT_TcSetWanted(FOE_A)
+        self.assertEqual(self.d.ILCT_TcRunJob(0, FOE_A, EPOCH), JOB_NO_UI)
+        self.assertEqual(self.log(), [])
+        self.assertEqual(self.status().applied, 0)
+
+    def test_untargetable_or_party_is_refused_and_ours_fades(self):
+        self.request(FOE_A)
+        self.d.ILCT_TcActor(0, FOE_A, 0, 0, 1)
+        self.assertEqual(self.request(FOE_A), JOB_REFUSED)
+        self.assertEqual(self.request(ALLY), JOB_REFUSED)
+        self.assertEqual(self.log(), [(TC_REQUEST, FOE_A, 0, 2), (TC_RETIRE, 0, 0, 0)], 'one fade, then nothing')
+        c = self.stats()
+        self.assertEqual((c.refused, c.retired, c.requested), (2, 1, 1))
+        self.assertEqual(self.status().applied, 0)
+
+    def test_a_new_epoch_clears_the_list_before_the_request(self):
+        self.request(FOE_A)
+        self.assertEqual(self.request(FOE_B, epoch=EPOCH + 1), JOB_REQUESTED)
+        self.assertEqual(self.log(), [(TC_REQUEST, FOE_A, 0, 2), (TC_CLEAR, 0, 0, 0), (TC_REQUEST, FOE_B, 0, 2)])
+        self.assertEqual(self.status().applied_epoch, EPOCH + 1)
+
+    def test_the_tick_keeps_a_wanted_circle(self):
+        self.request(FOE_A)
+        self.log()
+        for _ in range(3):
+            self.d.ILCT_TcTick(1, EPOCH)
+        self.assertEqual(self.log(), [])
+        self.assertEqual(self.status().applied, FOE_A)
+
+    def test_the_tick_fades_ours_once_unwanted(self):
+        for unwant in ('none', 'off', 'targets', 'dry'):
+            with self.subTest(unwant=unwant):
+                self.d.ILCT_TcSetEnabled(1)
+                self.d.ILCT_TcForceLive(1)
+                self.request(FOE_A)
+                self.log()
+                live = 1
+                if unwant == 'none':
+                    self.d.ILCT_TcSetWanted(0)
+                elif unwant == 'off':
+                    self.d.ILCT_TcSetEnabled(0)
+                elif unwant == 'targets':
+                    self.d.ILCT_TcForceLive(0)
+                else:
+                    live = 0
+                self.d.ILCT_TcTick(live, EPOCH)
+                self.d.ILCT_TcTick(live, EPOCH)
+                self.assertEqual(self.log(), [(TC_RETIRE, 0, 0, 0)], 'one fade, the second tick has nothing')
+                self.assertEqual(self.status().applied, 0)
+
+    def test_the_tick_clears_after_an_epoch_change(self):
+        self.request(FOE_A)
+        self.log()
+        self.d.ILCT_TcTick(1, EPOCH + 1)
+        self.d.ILCT_TcTick(1, EPOCH + 1)
+        self.assertEqual(self.log(), [(TC_CLEAR, 0, 0, 0)])
+
+    def test_the_tick_never_fades_without_a_ui_manager(self):
+        self.request(FOE_A)
+        self.log()
+        self.d.ILCT_TcSetUi(0)        # the host process has no game image: the pointer reads as none
+        self.d.ILCT_TcSetWanted(0)
+        self.d.ILCT_TcTick(1, EPOCH)
+        self.assertEqual(self.log(), [], '0x290990 has no null check')
+        self.assertEqual(self.status().applied, 0)
+
+    def test_nothing_applied_or_not_attached_never_calls_the_game(self):
+        self.d.ILCT_TcSetWanted(0)
+        self.d.ILCT_TcTick(1, EPOCH)
+        self.d.ILCT_TcTick(0, EPOCH + 3)
+        self.request(FOE_A)
+        self.log()
+        self.d.ILCT_TcSetAttached(0)
+        self.d.ILCT_TcSetWanted(0)
+        self.d.ILCT_TcTick(0, EPOCH)
+        self.assertEqual(self.log(), [])
+
+    def test_stop_unwants_and_the_next_tick_fades(self):
+        self.request(FOE_A)
+        self.log()
+        self.d.ILCT_TcStop()
+        self.assertEqual(self.status().wanted, 0)
+        self.d.ILCT_TcTick(1, EPOCH)
+        self.assertEqual(self.log(), [(TC_RETIRE, 0, 0, 0)])
+
+    def test_step_without_a_world_wants_nothing_and_pushes_nothing(self):
+        self.d.ILCT_TcSetWanted(FOE_A)
+        for now in (1_000, 1_500, 2_000):
+            self.d.ILCT_TcStep(now)
+        c = self.stats()
+        self.assertEqual((c.samples, c.pushed, c.push_refused), (0, 0, 0))
+        self.assertEqual(self.status().wanted, 0, 'no session record: nothing is wanted')
+        self.d.ILCT_TcSetAttached(0)
+        self.d.ILCT_TcSetWanted(FOE_A)
+        self.d.ILCT_TcStep(3_000)
+        self.assertEqual(self.status().wanted, FOE_A, 'not attached: step returns at once')
+
+
+class TintIn(ctypes.Structure):
+    _fields_ = [('node', u64), ('tinted', u64), ('texture', u64), ('target', u32), ('applied', u32),
+                ('variant', u32), ('state', ctypes.c_uint16), ('palette', ctypes.c_uint8), ('reserved', ctypes.c_uint8)]
+
+
+TINT_NONE, TINT_SEAT, TINT_STOCK, PALETTE_NONE = 0, 1, 2, 0xFF
+
+
+class TargetCircleTintTest(unittest.TestCase):
+
+    log = TargetCircleJobTest.log
+    request = TargetCircleJobTest.request
+    ui_put = TargetCircleJobTest.ui_put
+    status = TargetCircleJobTest.status
+
+    def setUp(self):
+        TargetCircleJobTest.setUp(self)
+        d = self.d
+        d.ILCT_TcSetTintOk(1)
+        self.node = ctypes.create_string_buffer(0xD80)
+        self.tex = ctypes.create_string_buffer(0x40)
+        struct.pack_into('<Q', self.tex, 0x30, 0xABC000)
+        a = ctypes.addressof
+        struct.pack_into('<Q', self.node, 0xD00, a(self.tex))
+        struct.pack_into('<IIH', self.node, 0xD50, 0, 0, 2)    # variant 0, state 2
+
+    def tearDown(self):
+        self.d.ILCT_TcSetTintOk(-1)
+        TargetCircleJobTest.tearDown(self)
+
+    def live(self, handle):
+        struct.pack_into('<I', self.node, 0xD2C, handle)
+        self.ui_put(0x10EF0, ctypes.addressof(self.node))
+
+    def colour(self):
+        pal, row = struct.unpack_from('<I', self.node, 0xD7C)[0], struct.unpack_from('<I', self.node, 0xD78)[0]
+        return pal, row, struct.unpack_from('<Q', self.node, 0xBD0)[0]
+
+    def test_the_rule(self):
+        d = self.d
+        def decide(**kw):
+            t = TintIn(node=0x5000, tinted=0, texture=0x6000, target=7, applied=7, variant=0, state=2, palette=4)
+            for k, v in kw.items():
+                setattr(t, k, v)
+            return d.ILCT_TcTintDecide(ctypes.byref(t))
+        self.assertEqual(decide(), TINT_SEAT)
+        self.assertEqual(decide(state=3), TINT_NONE, 'a fading node keeps its colour')
+        self.assertEqual(decide(variant=1), TINT_NONE)
+        self.assertEqual(decide(texture=0), TINT_NONE)
+        self.assertEqual(decide(node=0), TINT_NONE)
+        self.assertEqual(decide(palette=PALETTE_NONE), TINT_NONE, 'no seat palette: stock')
+        self.assertEqual(decide(target=9, tinted=0x5000), TINT_STOCK, 'a stock retarget took our node')
+        self.assertEqual(decide(applied=0, tinted=0x5000), TINT_STOCK)
+        self.assertEqual(decide(target=9), TINT_NONE, 'never tinted: left alone')
+        self.assertEqual([d.ILCT_TcStockPalette(k) for k in (0, 1, 2, 3, 9)], [4, 0, 1, 0, 0])
+        self.assertEqual(d.ILCT_TcTex0(0x1000, 6), 0x1000 + (6 << 38))
+
+    def test_the_seat_palette_and_a_seat_change_on_the_same_foe(self):
+        self.request(FOE_A)
+        self.live(FOE_A)
+        self.d.ILCT_TcSetWant(FOE_A, 4)
+        self.d.ILCT_TcTint(self.ui)
+        self.assertEqual(self.colour(), (4, 0, 0xABC000 + (4 << 38)), 'palette and TEX0 together')
+        self.assertEqual(self.d.ILCT_TcTinted(), ctypes.addressof(self.node))
+        self.d.ILCT_TcSetWant(FOE_A, 3)
+        self.d.ILCT_TcTint(self.ui)
+        self.assertEqual(self.colour()[0], 3, 'another seat on the same foe: recoloured')
+        self.assertEqual(self.log(), [(TC_REQUEST, FOE_A, 0, 2)], 'with no new request')
+
+    def test_the_stock_palette_goes_back_when_the_node_is_not_ours(self):
+        self.request(FOE_A)
+        self.live(FOE_A)
+        self.d.ILCT_TcSetWant(FOE_A, 5)
+        self.d.ILCT_TcTint(self.ui)
+        struct.pack_into('<I', self.node, 0xD2C, FOE_B)        # a stock retarget of the same node
+        ctypes.c_uint16.from_address(self.ui + 0x10F72).value = 2
+        self.d.ILCT_TcTint(self.ui)
+        self.assertEqual(self.colour(), (1, 0, 0xABC000 + (1 << 38)), 'kind 2: the stock red palette')
+        self.assertEqual(self.d.ILCT_TcTinted(), 0)
+
+    def test_a_fading_node_and_the_switch_off_are_left_alone(self):
+        self.request(FOE_A)
+        self.live(FOE_A)
+        self.d.ILCT_TcSetWant(FOE_A, 0)
+        self.d.ILCT_TcTint(self.ui)
+        struct.pack_into('<H', self.node, 0xD54, 4)
+        self.d.ILCT_TcSetWant(0, PALETTE_NONE)
+        self.d.ILCT_TcTick(1, EPOCH)
+        self.assertEqual(self.colour()[0], 0, 'fades out in the seat colour')
+        self.d.ILCT_TcSetTintOk(0)
+        struct.pack_into('<H', self.node, 0xD54, 2)
+        struct.pack_into('<I', self.node, 0xD7C, 9)
+        self.d.ILCT_TcTint(self.ui)
+        self.assertEqual(self.colour()[0], 9, 'pins off: nothing written')
+
+    def test_the_stale_tick_fades_our_circle_but_never_a_stock_one(self):
+        self.request(FOE_A)
+        self.log()
+        self.d.ILCT_TcStaleTick()
+        self.assertEqual(self.log(), [(TC_RETIRE, 0, 0, 0)])
+        self.assertEqual(self.status().applied, 0)
+        self.request(FOE_A)
+        self.d.ILCT_TcStockRequest(FOE_B)
+        self.log()
+        self.d.ILCT_TcStaleTick()
+        self.assertEqual(self.log(), [], 'the last request was P1 stock list: left alone')
+
+    def test_the_stale_tick_gives_the_stock_palette_back(self):
+        self.request(FOE_A)
+        self.live(FOE_A)
+        self.d.ILCT_TcSetWant(FOE_A, 4)
+        self.d.ILCT_TcTint(self.ui)
+        ctypes.c_uint32.from_address(self.ui + 0x10F6C).value = FOE_B   # a stock request since: not ours to fade
+        ctypes.c_uint16.from_address(self.ui + 0x10F72).value = 1
+        self.d.ILCT_TcStaleTick()
+        self.assertEqual(self.colour()[0], 0, 'kind 1: stock blue')
+
+
+class McSeat(ctypes.Structure):
+    _fields_ = [('cur', u64), ('list', u64), ('retry', ctypes.c_uint8), ('reserved', ctypes.c_uint8 * 7)]
+
+
+class McEntry(ctypes.Structure):
+    _fields_ = [('fn', u32), ('handle', u32), ('head', u64), ('arena', u64)]
+
+
+class McView(ctypes.Structure):
+    _fields_ = [('arena', u64), ('draws', u64), ('hook_calls', u64), ('resets', u64), ('requests', u64),
+                ('ready', ctypes.c_uint8), ('nodes', ctypes.c_uint8 * 4), ('circles_off', ctypes.c_uint8),
+                ('reserved', ctypes.c_uint8 * 2)]
+
+
+MC_REQUEST, MC_UPDATE, MC_REAP, MC_RETIRE, MC_DRAW, MC_FORMAT = 1, 2, 3, 4, 5, 6
+ARENA = 0x30000000
+SENTINELS = {0x10EF0: ('<Q', 0x1111), 0x10F00: ('<Q', 0x2222), 0x10FC0: ('<Q', 0x3333), 0x10F68: ('<I', 0x41)}
+
+
+class TargetCircleMultiTest(unittest.TestCase):
+
+    def setUp(self):
+        TargetCircleJobTest.setUp(self)
+        d = self.d
+        d.ILCT_McUseDoubles(1)
+        d.ILCT_McSetArena(ARENA)
+        d.ILCT_McForceReady(1)
+        d.ILCT_McForceMask(4)
+        d.ILCT_TcSetTintOk(1)
+        for off, (fmt, v) in SENTINELS.items():
+            struct.pack_into(fmt, self.ui_bytes(), off, v)
+
+    def tearDown(self):
+        d = self.d
+        d.ILCT_McUseDoubles(0)
+        d.ILCT_McForceReady(-1)
+        d.ILCT_McForceMask(-1)
+        d.ILCT_McSetArena(0)
+        d.ILCT_TcSetTintOk(-1)
+        TargetCircleJobTest.tearDown(self)
+
+    def test_a_differing_palette_route_leaves_the_stock_colour(self):
+        d = self.d
+        d.ILCT_TcSetTintOk(0)
+        d.ILCT_McWant(0, FOE_A, 4)
+        d.ILCT_McTick(EPOCH)
+        self.assertEqual(self.node(self.seat(0).cur, '<I', 0xD7C), 0, 'nothing written')
+
+    def ui_bytes(self):
+        return (ctypes.c_char * 0x11000).from_address(self.ui)
+
+    def calls(self):
+        out = (McEntry * 64)()
+        n = self.d.ILCT_McLog(out, 64)
+        return [(e.fn, e.handle, e.head, e.arena) for e in out[:min(n, 64)]]
+
+    def seat(self, k) -> McSeat:
+        v = McSeat()
+        self.d.ILCT_McSeat(k, ctypes.byref(v))
+        return v
+
+    def view(self) -> McView:
+        v = McView()
+        self.d.ILCT_McStatus(ctypes.byref(v))
+        return v
+
+    def ui_fields(self):
+        b = self.ui_bytes()
+        return {off: struct.unpack_from(fmt, b, off)[0] for off, (fmt, _) in SENTINELS.items()}
+
+    @staticmethod
+    def node(addr, fmt, off):
+        return struct.unpack_from(fmt, (ctypes.c_char * 0xE00).from_address(addr), off)[0]
+
+    @staticmethod
+    def set_node(addr, fmt, off, v):
+        struct.pack_into(fmt, (ctypes.c_char * 0xE00).from_address(addr), off, v)
+
+    def test_the_4_gib_check(self):
+        low = self.d.ILCT_McArenaLow
+        self.assertEqual(low(0x30000000, 0x10000), 1)
+        self.assertEqual(low(0xFFFE0000, 0x10000), 1)
+        self.assertEqual(low(0xFFFF0000, 0x10000), 0, 'its end would need a 33rd bit')
+        self.assertEqual(low(0x100000000, 0x10000), 0)
+        self.assertEqual(low(0, 0x10000), 0)
+
+    def test_two_seats_get_two_lists_and_every_ui_field_is_put_back(self):
+        d = self.d
+        d.ILCT_McWant(0, FOE_A, 4)
+        d.ILCT_McWant(1, FOE_B, 3)
+        d.ILCT_McTick(EPOCH)
+        calls = self.calls()
+        self.assertEqual(calls[0], (MC_FORMAT, 0x8000, 0, ARENA), 'the first tick formats our arena')
+        reqs = [c for c in calls if c[0] == MC_REQUEST]
+        self.assertEqual([(c[1], c[2], c[3]) for c in reqs], [(FOE_A, 0, ARENA), (FOE_B, 0, ARENA)],
+                         'each call sees the seat list and our arena')
+        self.assertTrue(all(c[3] == ARENA for c in calls if c[0] == MC_REAP), 'the reap frees from our arena')
+        self.assertEqual(self.ui_fields(), {k: v for k, (_, v) in SENTINELS.items()}, 'all four restored')
+        s0, s1 = self.seat(0), self.seat(1)
+        self.assertNotEqual(s0.list, 0)
+        self.assertNotEqual(s0.list, s1.list)
+        self.assertEqual((s0.cur, s1.cur), (s0.list, s1.list))
+        self.assertEqual(self.node(s0.cur, '<I', 0xD2C), FOE_A)
+        clut = d.ILCT_McTexClut()
+        self.assertEqual((self.node(s0.cur, '<I', 0xD7C), self.node(s0.cur, '<Q', 0xBD0)), (4, clut + (4 << 38)))
+        self.assertEqual(self.node(s1.cur, '<I', 0xD7C), 3)
+        self.assertEqual(list(self.view().nodes), [1, 1, 0, 0])
+        d.ILCT_McTick(EPOCH)
+        self.assertEqual([c for c in self.calls() if c[0] == MC_REQUEST], [], 'live on the same foe: no request')
+
+    def test_a_new_foe_retargets_and_an_unwanted_seat_fades_and_is_reaped(self):
+        d = self.d
+        d.ILCT_McWant(0, FOE_A, 4)
+        d.ILCT_McTick(EPOCH)
+        node = self.seat(0).cur
+        d.ILCT_McWant(0, FOE_B, 4)
+        d.ILCT_McTick(EPOCH)
+        self.assertEqual((self.seat(0).cur, self.node(node, '<I', 0xD2C)), (node, FOE_B), 'retargeted in place')
+        self.calls()
+        d.ILCT_McWant(0, 0, 0xFF)
+        d.ILCT_McTick(EPOCH)
+        self.assertIn(MC_RETIRE, [c[0] for c in self.calls()])
+        self.assertEqual(self.seat(0).cur, 0)
+        self.assertEqual(self.seat(0).list, node, 'still on the list while it fades')
+        self.set_node(node, '<H', 0xD54, 5)
+        d.ILCT_McTick(EPOCH)
+        self.assertEqual(self.seat(0).list, 0, 'reaped')
+
+    def test_a_reaped_cur_is_dropped_never_retargeted(self):
+        d = self.d
+        d.ILCT_McWant(0, FOE_A, 4)
+        d.ILCT_McTick(EPOCH)
+        node = self.seat(0).cur
+        self.set_node(node, '<H', 0xD54, 5)        # the target died: the node dies with it
+        d.ILCT_McSetRetry(1)                        # and the new request is deferred this tick
+        d.ILCT_McTick(EPOCH)
+        self.assertEqual(self.seat(0).cur, 0, 'freed (its state zeroed): dropped')
+        self.assertEqual(self.node(node, '<H', 0xD54), 0)
+        self.calls()
+        d.ILCT_McSetRetry(0)
+        d.ILCT_McTick(EPOCH)
+        reqs = [c for c in self.calls() if c[0] == MC_REQUEST]
+        self.assertEqual(len(reqs), 1)
+        self.assertNotEqual(self.seat(0).cur, node, 'a new node, the freed one untouched')
+
+    def test_a_deferred_request_is_retried_and_the_request_bits_restored(self):
+        d = self.d
+        d.ILCT_McSetRetry(1)
+        d.ILCT_McWant(2, FOE_A, 5)
+        d.ILCT_McTick(EPOCH)
+        self.assertEqual(self.seat(2).retry, 1)
+        self.assertEqual(self.ui_fields()[0x10F68], 0x41, 'the stock request bits put back')
+        d.ILCT_McSetRetry(0)
+        d.ILCT_McTick(EPOCH)
+        self.assertEqual((self.seat(2).retry, self.node(self.seat(2).cur, '<I', 0xD2C)), (0, FOE_A))
+
+    def test_untargetable_or_party_handles_and_a_closed_tick_gate_request_nothing(self):
+        d = self.d
+        d.ILCT_McWant(0, ALLY, 4)
+        d.ILCT_McWant(1, 0x12345, 4)
+        d.ILCT_McTick(EPOCH)
+        self.assertEqual([c for c in self.calls() if c[0] == MC_REQUEST], [])
+        d.ILCT_McForceMask(0)
+        d.ILCT_McWant(0, FOE_A, 4)
+        d.ILCT_McTick(EPOCH)
+        self.assertEqual([c for c in self.calls() if c[0] != MC_FORMAT], [], '[0x1E0C464] bit 2 clear: nothing')
+
+    def test_lists_built_before_the_texture_entry_existed_are_reset_once_it_does(self):
+        d = self.d
+        struct.pack_into('<Q', self.ui_bytes(), 0x10F50, 0)
+        d.ILCT_McSetNoTex(1)
+        d.ILCT_McWant(0, FOE_A, 4)
+        d.ILCT_McTick(EPOCH)
+        self.assertNotEqual(self.seat(0).list, 0)
+        self.assertEqual(self.view().resets, 1)
+        self.calls()
+        struct.pack_into('<Q', self.ui_bytes(), 0x10F50, d.ILCT_McTexEntry())
+        d.ILCT_McTick(EPOCH)
+        self.assertEqual(self.calls()[0], (MC_FORMAT, 0x8000, 0, ARENA), 'reset on the 0 -> entry change')
+        self.assertEqual(self.view().resets, 2)
+        d.ILCT_McTick(EPOCH)
+        self.assertEqual(self.view().resets, 2, 'once')
+
+    def test_an_epoch_change_is_a_hard_reset(self):
+        d = self.d
+        d.ILCT_McWant(0, FOE_A, 4)
+        d.ILCT_McTick(EPOCH)
+        self.calls()
+        d.ILCT_McWant(0, 0, 0xFF)
+        d.ILCT_McTick(EPOCH + 1)
+        self.assertEqual(self.calls()[0], (MC_FORMAT, 0x8000, 0, ARENA))
+        self.assertEqual((self.seat(0).cur, self.seat(0).list), (0, 0))
+        self.assertEqual(self.view().resets, 2)
+
+    def test_the_draw_hook_draws_nothing_for_another_epoch_or_texture(self):
+        d = self.d
+        d.ILCT_McWant(0, FOE_A, 4)
+        d.ILCT_McWant(3, FOE_B, 5)
+        d.ILCT_McTick(EPOCH)
+        self.calls()
+        d.ILCT_McDraw(EPOCH + 1)
+        self.assertEqual(self.calls(), [], 'another epoch: nothing drawn')
+        struct.pack_into('<Q', self.ui_bytes(), 0x10F50, 0x9999)
+        d.ILCT_McDraw(EPOCH)
+        self.assertEqual(self.calls(), [], 'another texture entry: nothing drawn')
+        self.assertEqual(self.view().hook_calls, 2)
+
+@unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
+class TargetCircleTwinTest(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.twin = pe.Twin.get()
+        cls.d = tc_dll()
+
+    def setUp(self):
+        self.twin.reset()
+
+    def tearDown(self):
+        self.twin.reset()
+
+    def test_the_pins_match_the_game(self):
+        self.assertEqual(self.d.ILCT_TcPinned(TWIN_BASE), 1)
+
+    def test_one_changed_byte_in_any_function_turns_it_off(self):
+        for name, va in TC_FNS.items():
+            for offset in (0, 3):
+                with self.subTest(fn=name, offset=offset):
+                    self.twin.reset()
+                    byte = ctypes.string_at(va + offset, 1)
+                    self.twin.poke(va + offset, bytes([byte[0] ^ 0xFF]))
+                    self.assertEqual(self.d.ILCT_TcPinned(TWIN_BASE), 0)
+        self.twin.reset()
+        self.assertEqual(self.d.ILCT_TcPinned(TWIN_BASE), 1)
+
+    def test_the_palette_pins_match_and_any_change_turns_the_tint_off(self):
+        self.assertEqual(self.d.ILCT_TcTintPinned(TWIN_BASE), 1)
+        for va in (0x28DA09, 0x271691, 0x916010):
+            with self.subTest(va=hex(va)):
+                self.twin.reset()
+                byte = ctypes.string_at(va + 1, 1)
+                self.twin.poke(va + 1, bytes([byte[0] ^ 0xFF]))
+                self.assertEqual(self.d.ILCT_TcTintPinned(TWIN_BASE), 0)
+        self.twin.reset()
+
+    def test_the_request_writes_the_fields_the_ui_tick_reads(self):
+        body = ctypes.string_at(0x29038D, 0x3C)
+        for disp in (0x10F6C, 0x10F70, 0x10F72, 0x10F68):
+            self.assertIn(struct.pack('<I', disp), body, hex(disp))
+        self.assertEqual(ctypes.string_at(0x2903C8, 1), b'\xc3')
+        retire = ctypes.string_at(0x290990, 0x53)
+        self.assertIn(struct.pack('<I', 0x10EF0), retire, 'the retire forgets the live node')
 
 
 if __name__ == '__main__':

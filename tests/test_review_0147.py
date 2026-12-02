@@ -1,10 +1,3 @@
-"""Review fixes and Montblanc dialogue of Ivalice Legacy 0.1.47: an axe renewal of Broken (at the Sunder floor or on a fresh
-dent) keeps a live breaker, so an ally's Break still counts for Hyper Wrist; hook 240 reuses an action's Staggered reading only
-while the foe's charge is unchanged (a quick counter is read afresh), and a push record made mid-action keeps the action's
-reading; Montblanc's topic: the greeting by state, where the party stands and what the next rank needs (the game's rank
-table), the Writs and their stamps, six topic pages, the polished rank-up lines, five choices with the claim first. Every
-change carries a control. Static: the shipped prototypes in a synthetic battle and in mocked dialogue windows; nothing here
-touches a game or a save."""
 import re
 import sys
 import unittest
@@ -125,7 +118,7 @@ class Review0147Tests(unittest.TestCase):
 
 
 
-        # ---- A1 (sandbox): a renewal keeps a live breaker; a fresh dent on an ally's Broken keeps it too; controls
+        # ---- sandbox: a renewal keeps a live breaker; a fresh dent on an ally's Broken keeps it too; controls
         got = sandbox().execute(STUB + r"""
           local M = newFamily()
           CAT = 'axe'
@@ -187,7 +180,7 @@ class Review0147Tests(unittest.TestCase):
         check('A1 control: the other writers (no keepLive) still record their own caster over a live entry', got[10] is True)
         check('A1 control: a clock earlier than the entry is not a live entry (the new breaker is recorded)', got[11] is True)
 
-        # ---- A1 (synthetic battle): R.alliedHold is true for the axe user after an ally's Expose, at the floor and on a fresh dent
+        # ---- synthetic battle: R.alliedHold is true for the axe user after an ally's Expose, at the floor and on a fresh dent
         got = world().execute(r"""
           PARTY_IDS = {1, 2}
           installFamily()
@@ -232,7 +225,7 @@ class Review0147Tests(unittest.TestCase):
         check('A1 world: after a fresh dent on a foe the ally Broke, R.alliedHold is true for the axe user', got[4] == 95 and got[5] is True)
         check('A1 world control: the axe user\'s own fresh dent is not an ally\'s Break', got[6] == 95 and got[7] is False)
 
-        # ---- A2/A3 (synthetic battle): the charge snapshot gate and the record-change rule
+        # ---- synthetic battle: the charge snapshot gate and the record-change rule
         got = world().execute(r"""
           installFamily()
           PARTY_IDS = {1, 2, 3}
@@ -304,7 +297,7 @@ class Review0147Tests(unittest.TestCase):
             att(foe, heroes[1])
             out.pushThenCounter = list()
           end
-          -- A3 control kept (0.1.46): not Staggered at the start, a push spends the budget mid-action: the next hit hears it
+          -- control: not Staggered at the start, a push spends the budget mid-action: the next hit hears it
           do
             local foe = foeAt(1985, {charge = 20000, required = 30000, maxHp = 9000, level = 30}); local w = works[1985]
             w.currentChargeTime = 30000; seen = {}
@@ -329,7 +322,7 @@ class Review0147Tests(unittest.TestCase):
         check('A3 control: a new record and a charge past where its push left it (a counter) is read afresh ' + got[7], got[7] == 'true,false')
         check('A3 control (0.1.46 kept): a push that spends the budget mid-action is heard by the next hit ' + got[8], got[8] == 'false,true')
 
-        # ---- A4: documented, per swing
+        # ---- documented, per swing
         check('A4 (0.1.49): wrap68 cites Forge 280 (no evaded, missed or Safety-stopped swing reaches 68) and calls the evade '
               'gate a defensive guard', 'functions/280.lua' in FAM and 'M.evaded test below is a defensive guard' in FAM
               and '0.1.48: an evaded swing neither dents nor Breaks' not in FAM)
@@ -398,7 +391,7 @@ class Review0147Tests(unittest.TestCase):
               '0x315390' not in CLAN.split('So 0x315390/0x316670 are never called here.')[1] and 'memory.' not in CLAN and 'execute' not in CLAN
               and not re.search(r'mem\.\w+\([^)]*\)\s*=', CLAN))
 
-        # D2 greeting
+        # greeting
         got = pl.execute(r'''
           return P.greeting({rank = 5, claimed = 4}), P.greeting({rank = 4, claimed = 4}), P.greeting({rank = 12, claimed = 12}),
                  P.greeting({claimed = 2}), P.greeting(nil), P.greeting({rank = 12, claimed = 11})
@@ -410,7 +403,7 @@ class Review0147Tests(unittest.TestCase):
         check('D2: rank 12 claimed -> "My finest hunter! What can Clan Centurio / do for you today?"',
               got[2] == 'My finest hunter! What can Clan Centurio\ndo for you today?')
 
-        # D3 standing and the "nothing new" answer
+        # standing and the "nothing new" answer
         got = pl.execute(r'''
           local s0 = P.standing(state(1, 0, {0, 0, 0}))
           local s2 = P.standing(state(2, 2, {1500, 3, 0}))
@@ -447,7 +440,7 @@ class Review0147Tests(unittest.TestCase):
               got[8].endswith("...and a full Sky Pirate's Den. You have 12\nof 30 entries.") and got[9] == 'You hold everything the clan teaches. A\nmaster hunter, kupo!'
               and got[10] == 'Nothing new yet, kupo! Raise your Clan\nrank and come see me again.')
 
-        # D4 the Writs
+        # the Writs
         got = pl.execute(r'''
           return joined(P.writStatus({claimed = 0, writs = {}})), joined(P.writStatus({claimed = 3, writs = {true}})),
                  joined(P.writStatus({claimed = 6, writs = {true, true}})), joined(P.writStatus({claimed = 12, writs = {true, true, true}})),
@@ -467,7 +460,7 @@ class Review0147Tests(unittest.TestCase):
         check('D4: a missing Writ (rank 6 with only the first) -> the carried one, then "Lost a Writ? ..."; no Writ at rank 2 -> only the lost line',
               got[4].endswith("Apprentice's Writ{color:none}, with\n4 of 4 stamps.\n|\n" + LOST) and got[5] == HEAD + '\n|\n' + LOST)
 
-        # D5 pages and D6 speech
+        # pages and speech
         got = pl.execute(r'''
           return #P.TOPIC_PAGES, joined(P.TOPIC_PAGES), joined(P.speech(11, 12)), joined(P.speech(0, 1)), joined(P.speech(1, 2)),
                  joined(P.speech(4, 5)), joined(P.speech(8, 9)), joined(P.speech(0, 6)), joined(P.writSpeech(2)), #P.speech(3, 3),
@@ -518,8 +511,7 @@ class Review0147Tests(unittest.TestCase):
         check('D1-D6 text budget: every box (speech for every rank pair, the pages, the greetings, the standing, "nothing new" and the Writ '
               'status for every rank, rewarded rank and the largest counts) fits 3 lines of 48 characters ' + got, got == '')
 
-        # ---- D1-D4 in the repo's topic runtime: the menu order, the greeting by state, and the answers, read through the real
-        # clan_rank.lua (the rank table rows, points, marks and den bits are memory the mock serves; nothing is written)
+        # ---- in the repo's topic runtime: the menu order, the greeting by state, and the answers, read through the real
         tl = LuaRuntime(unpack_returned_tuples=True)
         srcs = {f'scripts/IvaliceLegacy/{n}.lua': rd(f'prototypes/{n}.lua')
                 for n in ('proficiency', 'proficiency_runtime', 'hybrid_proficiency', 'clan_rank')}

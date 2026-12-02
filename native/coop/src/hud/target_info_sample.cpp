@@ -1,20 +1,19 @@
-// Ivalice Legacy co-op module: the Target Info's view, composed on the co-op thread (see target_info.h).
-//
-// Once per beat, after the snapshot sampler: the latest HudSnapshot says which seat targeted last and what that
-// target's HP, statuses, level and weakness are; a few reads of the game add what the snapshot does not carry, for
-// that one target only: its name, the status block mask, the loot record, the steal state, the bestiary index, the
-// Hunter's Insight knowledge for it and the names of its items. Every read goes through the fault-safe reader; a
-// read that fails leaves its part out (never a guess). Nothing here writes game memory or calls a game function.
+// Co-op thread. Reads are fault-safe and only for the shown target; no game writes or calls.
 #include "bridge/bridge_internal.h"
 #include "control/control.h"
+#include "frontend/frontend.h"
 #include "hud/hud_internal.h"
 #include "hud/target_info.h"
 #include "hud/target_info_facts.h"
 #include "hud/target_info_internal.h"
 #include "hud/target_info_native.h"
 #include "ilc/bridge_abi.h"
+#include "input/edge_history.h"
+#include "menu/model.h"
 #include "patch/patch_engine.h"
 #include "session/reader.h"
+#include "submit/submit.h"
+#include "submit/submit_facts.h"
 #include "targets/live.h"
 
 namespace ilc::hud::target_info {
@@ -28,13 +27,15 @@ namespace {
 
 namespace tf = tifacts;
 
+static_assert(ACTION_ATTACK == submit::facts::ACTION_ATTACK, "Attack's action id");
+
 constexpr uint64_t HI_RESCAN_MS = 5000;
 constexpr uint64_t ANTI_LIBRA_RECHECK_MS = 1000;
-constexpr uint32_t SETTINGS_EVERY = 25;     // beats between two looks at the seat colours
+constexpr uint32_t SETTINGS_EVERY = 25;     // beats between seat colour checks
 constexpr uint32_t NAME_CACHE = 64;
-constexpr uint32_t NAME_READ = 48;          // bytes of a name read at most
+constexpr uint32_t NAME_READ = 48;
 
-// Seat colours (ilc_colour order), 0x80 = full: the canvas's own palette (canvas.cpp), restated here.
+// ilc_colour order; restates canvas.cpp's palette.
 constexpr rgba scaled(uint8_t r, uint8_t g, uint8_t b)
 {
     return {static_cast<uint8_t>((r + 1) / 2), static_cast<uint8_t>((g + 1) / 2), static_cast<uint8_t>((b + 1) / 2),
@@ -50,25 +51,28 @@ const rgba SEAT_RGB[ILC_ENUM_COUNT(ILC_COLOURS)] = {
     scaled(205, 127, 50),   // bronze
 };
 
-// ---- co-op thread state --------------------------------------------------------------------------------------------
 uintptr_t g_base = 0;                       // 0 = the pinned base
 uint32_t g_published = 0;
 uint64_t g_generation = 0;
 uint32_t g_beat = 0;
 uint8_t g_seat_colour[ILC_SEATS] = {ILC_COLOUR_GOLD, ILC_COLOUR_SAPPHIRE, ILC_COLOUR_EMERALD, ILC_COLOUR_AMETHYST};
-hud_snapshot g_snap;                        // the snapshot copy this beat composes from
-view g_next;                                // built here, then published
-view g_last;                                // the last view that showed a target (held while it is gone)
+hud_snapshot g_snap;
+view g_next;
+view g_last;                                // held while the target is gone
 uint64_t g_gone_since = 0;
-uint64_t g_engaged_ms = 0;        // the last beat the party was engaged, 0 none in this world
-volatile int32_t g_force_engaged = -1;
 uint32_t g_epoch = 0;
+edges::edge_cursor g_cursor = {};
+want_state g_want_state[SNAP_SEATS];
+want g_wants[SNAP_SEATS];
+uint32_t g_want_epoch = 0;
+hud_snapshot g_pick;                        // seats' targets replaced by their wants
+volatile int32_t g_force_seats = -1;
 ghost_state g_ghost = {};
 uint32_t g_ko_handle = 0;
 uint64_t g_ko_since = 0;
 
 struct hi_link {
-    uint8_t state;           // hi_state
+    uint8_t state;
     uint8_t has_settings;
     uint8_t reserved[6];
     uint64_t save;
@@ -96,7 +100,6 @@ uintptr_t image_base() { return g_base != 0 ? g_base : static_cast<uintptr_t>(tf
 
 uint64_t since(uint64_t now, uint64_t then) { return now >= then ? now - then : 0; }
 
-// ---- settings: the seat colours ------------------------------------------------------------------------------------
 void refresh_colours()
 {
     if (g_beat++ % SETTINGS_EVERY != 0) {
@@ -110,13 +113,12 @@ void refresh_colours()
     }
 }
 
-// ---- Anti-Libra test: stock or patched out -------------------------------------------------------------------------
 bool anti_libra_stock(game_reader& r, uint64_t now)
 {
     if (g_anti_read_ms != 0 && since(now, g_anti_read_ms) < ANTI_LIBRA_RECHECK_MS) {
         return g_anti_stock != 0;
     }
-    // Unreadable counts as stock: the native rule applies unless the test is seen patched.
+    // Unreadable counts as stock.
     uint8_t bytes[sizeof(tf::ANTI_LIBRA_STOCK)];
     bool stock = true;
     if (r.read(r.global(tf::ANTI_LIBRA_TEST), bytes, sizeof(bytes))) {
@@ -129,7 +131,6 @@ bool anti_libra_stock(game_reader& r, uint64_t now)
     return stock;
 }
 
-// ---- Hunter's Insight ------------------------------------------------------------------------------------------------
 uint64_t le(const uint8_t* p, uint32_t n)
 {
     uint64_t v = 0;
@@ -156,10 +157,8 @@ uint32_t read_cave(game_reader& r, uintptr_t cave)
     return n;
 }
 
-// HI's bounds check of a bestiary index against its save block's count, then the address of that index's 4 bytes
-// (9 bytes from b; b[3] is a branch distance). Right before it HI loads the block's address into rax: a 64-bit
-// immediate 10 bytes back, a sign-extended 32-bit one 7 bytes back, or a 32-bit one into eax 5 bytes back. Returns
-// the form found (1..3, 0 none); b must have 10 readable bytes before it.
+// HI's bestiary bounds check (9 bytes from b; b[3] is a branch distance), preceded by the block address load into rax:
+// imm64 10 bytes back, simm32 7 back, or imm32 into eax 5 back. Returns the form (1..3, 0 none); needs b-10.
 uint32_t save_check_at(const uint8_t* b, uint64_t* address)
 {
     const bool check = b[0] == 0x3B && b[1] == 0x10 && b[2] == 0x73 && b[4] == 0x48 && b[5] == 0x8D &&
@@ -182,9 +181,8 @@ uint32_t save_check_at(const uint8_t* b, uint64_t* address)
     return 0;
 }
 
-// The opening of HI's page-flag reader: it saves rbx, reserves its shadow space, keeps the page index in ebx and
-// compares its alwaysShowItems word with zero, then branches. The word is RIP-relative (disp32 at +9, the next
-// instruction at +14) or absolute (abs32 at +10). Returns the word's address (`here` = b's address), or 0.
+// HI's page-flag reader prologue: push rbx, shadow space, page index in ebx, cmp alwaysShowItems with 0. The word is
+// RIP-relative (disp32 at +9, next instruction at +14) or abs32 at +10. Returns its address, or 0.
 uint64_t flag_reader_at(const uint8_t* b, uintptr_t here)
 {
     const bool opening = b[0] == 0x53 && b[1] == 0x48 && b[2] == 0x83 && b[3] == 0xEC && b[4] == 0x20 &&
@@ -252,7 +250,7 @@ void find_hi(game_reader& r, uint64_t now)
     g_hi.state = HI_FOUND;
 }
 
-// The knowledge bytes (pages 0..3) for a bestiary index; false = no knowledge source.
+// Pages 0..3; false without a knowledge source.
 bool hi_knowledge(game_reader& r, uint16_t bestiary, uint64_t now, uint8_t known[4])
 {
     if (g_hi.state == HI_UNKNOWN || (g_hi.state != HI_FOUND && since(now, g_hi.scanned_ms) >= HI_RESCAN_MS)) {
@@ -263,7 +261,7 @@ bool hi_knowledge(game_reader& r, uint16_t bestiary, uint64_t now, uint8_t known
     }
     uint32_t count = 0;
     if (!r.u32(static_cast<uintptr_t>(g_hi.save), &count) || count != tf::HI_SAVE_COUNT) {
-        find_hi(r, now);   // reloaded or gone: look again now
+        find_hi(r, now);   // reloaded or gone: look again
         if (g_hi.state != HI_FOUND) {
             return false;
         }
@@ -278,7 +276,6 @@ bool hi_knowledge(game_reader& r, uint16_t bestiary, uint64_t now, uint8_t known
     return r.read(static_cast<uintptr_t>(g_hi.save + 4 + 4ull * bestiary), known, 4);
 }
 
-// ---- item names from the game's name text --------------------------------------------------------------------------
 uint64_t text_signature(game_reader& r)
 {
     uint64_t base = 1;
@@ -293,10 +290,10 @@ uint64_t text_signature(game_reader& r)
         r.ptr(r.global(t.global), &table);
         sig = (sig ^ table) * 0x100000001B3ull;     // NOTADDR
     }
-    return base == 0 ? sig : 0;   // a non-zero resource base: addresses are not absolute, no names
+    return base == 0 ? sig : 0;   // a non-zero resource base means addresses are not absolute
 }
 
-// Why the last item name lookup missed (name_miss); diagnostics only. Every lookup runs on the co-op thread.
+// Diagnostics only.
 uint8_t t_name_miss = NM_OK;
 
 bool name_missed(uint8_t why)
@@ -305,11 +302,8 @@ bool name_missed(uint8_t why)
     return false;
 }
 
-// One string of section 61, validated by its own group and entry only. Until 0.1.64 a string had to lie inside its
-// group's span measured against the NEXT group's address and the NEXT string's address. Legacy replaces groups 1, 3,
-// 6, 10 and 12 through the file loader; when one of those sits in a block of its own, the neighbour's address says
-// nothing about this group, and the consumable (group 0) and loot (group 11) names next to them failed: the "?" in
-// steal and chest lines. The menus' reader (menus_draw_view.cpp name_by_ref) never had those checks and never missed.
+// Validated by its own group and entry only: Legacy replaces groups 1, 3, 6, 10 and 12 via the file loader, so a span
+// check against a neighbour would fail the consumable (0) and loot (11) names.
 bool lookup_text(game_reader& r, uint32_t link, char* out, uint32_t cap)
 {
     const uint32_t group = link >> 11;
@@ -329,8 +323,7 @@ bool lookup_text(game_reader& r, uint32_t link, char* out, uint32_t cap)
     if (entry >= strings || !r.u32(blob + 4 + 4 * entry, &at) || at == 0) {
         return name_missed(NM_ENTRY);
     }
-    // The text: two zero prefix bytes, then the name up to its zero (the plural and article follow, unread). Read
-    // what is readable: a name close to the end of a region reads shorter.
+    // Two zero prefix bytes, then the name up to its zero.
     uint8_t raw[NAME_READ];
     uint32_t got = 0;
     if (r.read(at, raw, sizeof(raw))) {
@@ -408,7 +401,6 @@ bool item_name(void* ctx, uint16_t item, char* out, uint32_t cap)
     return true;
 }
 
-// ---- one target --------------------------------------------------------------------------------------------------
 uint8_t party_level(const hud_snapshot& snap)
 {
     uint8_t best = 0;
@@ -430,7 +422,7 @@ void read_name(game_reader& r, uintptr_t actor, view* v)
     uint8_t raw[NAME_READ];
     uint32_t len = NAME_READ;
     while (len >= 8 && !r.read(name, raw, len)) {
-        len /= 2;   // the text may end close to an unreadable page
+        len /= 2;   // may end close to an unreadable page
     }
     if (len >= 8 && decode_text(raw, len, v->name, NAME_MAX) != 0) {
         v->head.flags |= VIEW_NAME;
@@ -449,7 +441,7 @@ void read_drops(game_reader& r, uintptr_t actor, uint64_t now, view* v)
     if (r.ptr(actor + tf::ACTOR_CLASS, &cls) && cls != 0) {
         r.u16(cls + tf::CLASS_BESTIARY, &bestiary);
     }
-    uint16_t steal_left = 0x07;   // no extended block: every steal still available (HI's own default)
+    uint16_t steal_left = 0x07;   // no extended block: every steal available (HI's default)
     uintptr_t ext = 0;
     if (r.ptr(actor + tf::ACTOR_EXT, &ext) && ext != 0) {
         r.u16(ext + tf::EXT_STEAL_LEFT, &steal_left);
@@ -496,7 +488,7 @@ void fill(game_reader& r, const hud_snapshot& snap, uint32_t seat, const hud_uni
         v->head.flags |= VIEW_KO;
         v->fade_from_ms = g_ko_since;
     } else if (g_ko_handle == u.handle) {
-        g_ko_handle = 0;   // revived
+        g_ko_handle = 0;
     }
     if ((snap.head.flags & SNAP_TICKS) != 0 && snap.tick_scale != 0) {
         v->head.flags |= VIEW_TIMERS;
@@ -529,37 +521,18 @@ void fill(game_reader& r, const hud_snapshot& snap, uint32_t seat, const hud_uni
                                                           v->status_flags, v->status_secs));
 }
 
-// The party's fighting stance (actor +0x02 bit 7, as world_marks reads it), bit per members[] index.
-uint32_t stance_mask(const hud_snapshot& snap)
+bool cut_by(const want* wants, uint32_t handle)
 {
-    constexpr uint32_t ACTOR_STANCE = 0x02;
-    constexpr uint8_t STANCE_FIGHTING = 0x80;
-    game_reader r(image_base());
-    uint32_t mask = 0;
-    for (uint32_t m = 0; m < snap.member_count && m < SNAP_MEMBERS && m < 32; ++m) {
-        const hud_unit& u = snap.members[m];
-        if (u.handle == 0 || (u.flags & UNIT_ACTOR) == 0) {
-            continue;
-        }
-        const uintptr_t actor = targets::live_actor(r, u.handle, false);
-        uint8_t stance = 0;
-        if (actor != 0 && r.u8(actor + ACTOR_STANCE, &stance) && (stance & STANCE_FIGHTING) != 0) {
-            mask |= 1u << m;
+    for (uint32_t k = 0; wants != nullptr && k < SNAP_SEATS; ++k) {
+        if (handle != 0 && wants[k].cut == handle) {
+            return true;
         }
     }
-    return mask;
+    return false;
 }
 
-bool engaged_now(const hud_snapshot& snap)
-{
-    const int32_t forced = __atomic_load_n(&g_force_engaged, __ATOMIC_ACQUIRE);
-    if (forced >= 0) {
-        return forced != 0;
-    }
-    return engaged(snap, stance_mask(snap));
-}
-
-bool build(const hud_snapshot& snap, uint64_t now, view* v)
+// wants null: the snapshot's seats select (host tests).
+bool build(const hud_snapshot& snap, uint64_t now, const want* wants, view* v)
 {
     zero_bytes(v, sizeof(*v));
     v->head.epoch = snap.head.epoch;
@@ -571,20 +544,16 @@ bool build(const hud_snapshot& snap, uint64_t now, view* v)
         zero_bytes(&g_ghost, sizeof(g_ghost));
         g_gone_since = 0;
         g_ko_handle = 0;
-        g_engaged_ms = 0;
     }
     refresh_colours();
-    // Engagement: only while engaged, and ENGAGE_HOLD_MS after; otherwise nothing, and no sticky target.
-    if (engaged_now(snap)) {
-        g_engaged_ms = now != 0 ? now : 1;
-    }
-    if (g_engaged_ms == 0 || since(now, g_engaged_ms) > ENGAGE_HOLD_MS) {
-        zero_bytes(&g_last, sizeof(g_last));
-        g_gone_since = 0;
-        return true;   // an empty view: the pass is live, nothing shown
+    const hud_snapshot* pick = &snap;
+    if (wants != nullptr) {
+        copy_bytes(&g_pick, &snap, sizeof(g_pick));
+        apply_wants(&g_pick, wants);
+        pick = &g_pick;
     }
     int32_t index = -1;
-    const int32_t seat = select_seat(snap, &index);
+    const int32_t seat = select_seat(*pick, &index);
     if (seat >= 0 && index >= 0) {
         game_reader r(image_base());
         fill(r, snap, static_cast<uint32_t>(seat), snap.targets[index], now, v);
@@ -592,7 +561,11 @@ bool build(const hud_snapshot& snap, uint64_t now, view* v)
         g_gone_since = 0;
         return true;
     }
-    // Nothing to select now: the last target stays GONE_HOLD_MS, then fades.
+    // The last target stays GONE_HOLD_MS, then fades, unless its seat let it go.
+    if (cut_by(wants, g_last.handle)) {
+        zero_bytes(&g_last, sizeof(g_last));
+        g_gone_since = 0;
+    }
     if ((g_last.head.flags & VIEW_SHOWN) != 0) {
         if (g_gone_since == 0) {
             g_gone_since = now != 0 ? now : 1;
@@ -613,17 +586,97 @@ bool build(const hud_snapshot& snap, uint64_t now, view* v)
     return true;   // an empty view: the pass is live, nothing shown
 }
 
+void reset_wants()
+{
+    zero_bytes(g_want_state, sizeof(g_want_state));
+    zero_bytes(g_wants, sizeof(g_wants));
+    const uint32_t none[SNAP_SEATS] = {};
+    snapshot::pin_targets(none);
+}
+
 void reset_state()
 {
     zero_bytes(&g_last, sizeof(g_last));
     zero_bytes(&g_ghost, sizeof(g_ghost));
     g_gone_since = 0;
-    g_engaged_ms = 0;
     g_ko_handle = 0;
     g_epoch = 0;
+    reset_wants();
+    g_want_epoch = 0;
 }
 
-}  // namespace
+// 1 open, 0 none, -1 unreadable.
+int32_t stock_frontend(game_reader& r)
+{
+    uint32_t active = 0;
+    if (!r.u32(r.global(giveback::facts::FRONTEND_ACTIVE), &active)) {
+        return -1;
+    }
+    return active == 1 ? 1 : 0;
+}
+
+// Every beat, so a press made while nothing is composed is dropped, not replayed.
+void read_presses(uint8_t press[SNAP_SEATS])
+{
+    for (uint32_t k = 0; k < SNAP_SEATS; ++k) {
+        press[k] = 0;
+        edges::edge_delta d;
+        if (!edges::since(g_cursor, k + 1, &d) || d.overrun != 0 || d.reseeded != 0) {
+            continue;
+        }
+        const uint32_t left = k == 0 ? d.pad_pressed & ilc_pad_bit(ILC_PAD_DPAD_LEFT)
+                                     : d.act_pressed & (1u << ILC_ACTION_MENU_LEFT);
+        if (left == 0) {
+            continue;
+        }
+        frontend::seat_view sv;
+        frontend::read_seat(k, &sv);
+        const bool closed = sv.mode == menu::MODE_CLOSED && sv.selector_kind == frontend::SEL_NONE;
+        bool stock = false;
+        if (k == 0) {
+            game_reader r(image_base());
+            stock = stock_frontend(r) != 0;   // unreadable: no toggle
+        }
+        press[k] = left_press(k, d.act_pressed, d.pad_pressed, closed, stock) ? 1 : 0;
+    }
+}
+
+void step_wants(const hud_snapshot& snap, const uint8_t press[SNAP_SEATS], uint64_t now)
+{
+    if (snap.head.epoch != g_want_epoch) {
+        g_want_epoch = snap.head.epoch;
+        reset_wants();
+    }
+    uint32_t pins[SNAP_SEATS];
+    for (uint32_t k = 0; k < SNAP_SEATS; ++k) {
+        want_in in = {};
+        in.press = press[k];
+        if (k == 0 && snap.seats[0].native_aim != 0) {
+            in.native = 1;
+            in.native_aim = snap.seats[0].handle;
+        }
+        for (uint32_t m = 0; m < snap.member_count && m < SNAP_MEMBERS; ++m) {
+            const hud_unit& u = snap.members[m];
+            if (u.seat == k + 1 && (u.flags & UNIT_ACTOR) != 0) {
+                in.current = u.target;
+            }
+        }
+        submit::aim_view a;
+        submit::read_aim(k, now, &a);
+        in.hovered = a.hovered_action == ACTION_ATTACK ? a.hovered : 0;
+        in.confirmed_action = a.confirmed_action;
+        in.confirmed_target = a.confirmed_target;
+        in.confirmed_ms = a.confirmed_ms;
+        submit::slot_view sl;
+        submit::read_slot(k, &sl);
+        in.pending_attack = sl.state == submit::SLOT_QUEUED && sl.action == ACTION_ATTACK ? 1 : 0;
+        g_wants[k] = want_step(&g_want_state[k], in, snap, now);
+        pins[k] = g_wants[k].handle;
+    }
+    snapshot::pin_targets(pins);
+}
+
+}
 
 void sample_attach(uintptr_t image_base_)
 {
@@ -632,12 +685,15 @@ void sample_attach(uintptr_t image_base_)
 
 void step(uint64_t now_ms)
 {
-    giveback::sample(now_ms);   // the TI-V rows, whatever the element and co-op state (the give-back needs them then)
+    giveback::sample(now_ms);   // the give-back needs the TI-V rows whatever the element and co-op state
     const bool wanted = enabled() && patch::subsystem_live(ILC_SUBSYS_RENDER) &&
                         control::current_state() == control::STATE_ON;
+    uint8_t press[SNAP_SEATS];
+    read_presses(press);
     if (wanted && (snapshot::read(g_snap) || snapshot::read(g_snap)) && (g_snap.head.flags & SNAP_WORLD) != 0 &&
         g_snap.head.epoch != 0) {
-        build(g_snap, now_ms, &g_next);
+        step_wants(g_snap, press, now_ms);
+        build(g_snap, now_ms, g_wants, &g_next);
         publish(g_next);
         bump((g_next.head.flags & VIEW_SHOWN) != 0 ? g_counters.built : g_counters.empty);
         g_published = 1;
@@ -656,6 +712,7 @@ void stop()
     withdraw();
     g_published = 0;
     reset_state();
+    g_cursor = edges::edge_cursor{};
 }
 
 status_view status()
@@ -669,7 +726,6 @@ status_view status()
     return s;
 }
 
-// ---- host tests ---------------------------------------------------------------------------------------------------
 void test_reset()
 {
     withdraw();
@@ -684,20 +740,26 @@ void test_reset()
     g_anti_stock = 1;
     g_anti_read_ms = 0;
     g_base = 0;
-    g_beat = 1;   // the seat colours keep their defaults until a test asks
+    g_beat = 1;   // seat colours keep their defaults until a test asks
     g_generation = 0;
     __atomic_store_n(&g_enabled, 1u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_last_drawn, uint64_t{0}, __ATOMIC_RELEASE);
     __atomic_store_n(&g_test_stamp, uint64_t{0}, __ATOMIC_RELEASE);
     test_set_p1_owned(-1);
-    // The older host tests build views from snapshots without any engagement: they keep their meaning with the rule
-    // forced on; the engagement tests set -1 (the rule) themselves.
-    __atomic_store_n(&g_force_engaged, 1, __ATOMIC_RELEASE);
+    g_cursor = edges::edge_cursor{};
+    // The visibility tests pass wants themselves.
+    __atomic_store_n(&g_force_seats, 1, __ATOMIC_RELEASE);
 }
 
-void test_force_engaged(int32_t state)
+void test_force_seats(int32_t on)
 {
-    __atomic_store_n(&g_force_engaged, state, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_force_seats, on, __ATOMIC_RELEASE);
+}
+
+int32_t test_stock_frontend()
+{
+    game_reader r(image_base());
+    return stock_frontend(r);
 }
 
 void test_set_image_base(uintptr_t image_base_)
@@ -707,7 +769,13 @@ void test_set_image_base(uintptr_t image_base_)
 
 bool test_build(const hud_snapshot& snap, uint64_t now_ms, view* out)
 {
-    return build(snap, now_ms, out);
+    const bool seats = __atomic_load_n(&g_force_seats, __ATOMIC_ACQUIRE) > 0;
+    return build(snap, now_ms, seats ? nullptr : g_wants, out);
+}
+
+bool test_build_wants(const hud_snapshot& snap, uint64_t now_ms, const want wants[SNAP_SEATS], view* out)
+{
+    return build(snap, now_ms, wants, out);
 }
 
 bool item_name_now(uint16_t item, char* out, uint32_t cap, uint8_t* why)
@@ -740,9 +808,7 @@ uint32_t test_find_hi(uint64_t* save_out, uint64_t* settings_out)
 }
 
 
-// A block of code with the two shapes find_hi reads (each written byte for byte as the readers above test it):
-// the save-block load and check at TEST_HI_SAVE_AT (the load 10 bytes earlier), the flag reader at TEST_HI_FLAGS_AT
-// with its RIP-relative operand `flag_disp` (relative to TEST_HI_FLAGS_AT + 14). The rest is int3.
+// Save-block load and check at TEST_HI_SAVE_AT, flag reader at TEST_HI_FLAGS_AT (`flag_disp` from +14). The rest is int3.
 uint32_t test_hi_code(uint8_t* out, uint32_t cap, uint64_t save, int32_t flag_disp)
 {
     if (cap < TEST_HI_FLAGS_AT + 16) {
@@ -789,4 +855,4 @@ uint32_t test_hi_code(uint8_t* out, uint32_t cap, uint64_t save, int32_t flag_di
                : 0;
 }
 
-}  // namespace ilc::hud::target_info
+}

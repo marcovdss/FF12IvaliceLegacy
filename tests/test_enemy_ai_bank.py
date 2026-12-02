@@ -1,4 +1,3 @@
-"""Preservation, guarded edits and whole-game source round trips."""
 import copy
 import hashlib
 import json
@@ -165,7 +164,7 @@ class GameBankTest(unittest.TestCase):
         path = self.game / 'mods/deploy/ff12data' / (old['file'] + '.dir/section_003.bin')
         if not path.is_file():self.skipTest('Rampager pilot is not deployed')
         source = path.read_bytes()
-        # Since MAIN 0.0.11 the area file is owned by patches/area_ai.json (it carries the pilot's edits).
+        # The area file is owned by patches/area_ai.json (it carries the pilot's edits).
         owners = {old['resultSectionSha256']} | {a['resultSectionSha256'] for a in json.loads(
             (ROOT / 'patches/area_ai.json').read_text())['areas'] if a['file'] == old['file'] and a['section'] == 3}
         if digest(source) not in owners:

@@ -1,17 +1,3 @@
-"""Balance follow-up of 2026-11-17 (the recommended options), proposal balance-followup-20261117.
-
-No game is needed for the rule tests: they load prototypes/proficiency.lua and prototypes/hybrid_proficiency.lua under
-Lupa. The tip tests read patches/proficiency_tip.json and patches/families_tip.json, and rebuild them from the clean
-archive when IVALICE_LEGACY_GAME is set.
-
-Covered:
-  1. Hell Knight (Hellfire) stage I hears counters only again (after play, 2026-11-18: the 2026-11-17
-     hit-taken heal was unbounded sustain); a foe's multi-hit attack is one blow for struck and counter stages.
-  2. Arithmetician (Entropy): stages I and II swapped (Slow at ranks 1-4, the Stop chance from rank 5).
-  3. Engineer (Field Kit) stage I: any ailment you land, no Staggered gate, heal 10/10/10/15, push from level 2, cure from 3.
-  4. Leech: a drain against a foe known to have 0 MP heals the drainer's HP (weapon hit capped at 2 percent of max HP).
-  5. Text: "leech" wording, the counter drain sized by your own max MP, and the Clan Primer paragraph that defines Leech.
-"""
 import json
 import os
 from pathlib import Path
@@ -93,7 +79,7 @@ class BalanceFollowupRulesTest(unittest.TestCase):
           assert(other(d, 'hp', 100).amount == 80, '8% of 1000')
           assert(others(d, 'add', 901, P.STATUS.immobilize) == 1)
           assert(others(d, 'remove', 901, P.STATUS.bravery) == 1 and others(d, 'remove', 901, P.STATUS.faith) == 1)
-          -- the play revert (2026-11-18): a physical hit you take pays nothing, at any level
+          -- a physical hit you take pays nothing, at any level
           P.reset()
           assert(P.decide('struck', S(hk, {attacker=901, attackerStatus={protect=true, haste=true}, attackerMp=50}), 4) == nil)
           -- controls: a plain parry and a dodge are not a counter
@@ -106,10 +92,6 @@ class BalanceFollowupRulesTest(unittest.TestCase):
         ''')
 
     def test_no_struck_stage_heals_a_share_of_max_hp(self):
-        # 2026-11-18, after play: Hellfire I healed 5-8% of max HP on every blow taken - sustain with no answer.
-        # The revert put it back on counters. This bans the DIRECT max-HP ops (hp, allyHp) from the struck stages;
-        # it is not a blanket ban on max-HP sustain there: the approved Leech fallback (drainFoe against a foe the
-        # party has dried out, Umbra I and Last Stand I) still pays a share of max HP, and stays - it is earned.
         self.lua.execute(r'''
           local bad = {}
           for _, line in ipairs(H.LINES) do
@@ -385,7 +367,7 @@ class BalanceFollowupRulesTest(unittest.TestCase):
           assert(other(a, 'mp', 100).amount == 5 and others(a, 'hp', 100) == 0)
         ''')
 
-    # ---------- review fixes: per-stage paid flags, drainFoe per action, action identity, counters, dry needs a pool ----------
+    # ---------- per-stage paid flags, drainFoe per action, action identity, counters, dry needs a pool ----------
 
     def test_a_hit_that_does_not_fire_a_stage_holds_nothing_back_for_the_next_hit_of_the_action(self):
         self.lua.execute(r'''
@@ -615,7 +597,7 @@ class BalanceFollowupRulesTest(unittest.TestCase):
         self.assertEqual(dupes, 0, 'two stages share a trigger and a first effect')
 
     def test_the_proficiency_version_moved(self):
-        self.assertEqual(self.lua.eval('P.version'), '0.5.11')
+        self.assertEqual(self.lua.eval('P.version'), '0.5.12')
 
 
 class ClanPrimerLeechTest(unittest.TestCase):

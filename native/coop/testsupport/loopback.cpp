@@ -1,9 +1,5 @@
-// Ivalice Legacy co-op module, host tests only: the loopback codec (see src/runtime/loopback.h). Never linked into
-// the shipped DLL.
-//
-// Wire format of one record: a 16-byte header (magic, family, object size, value byte count) and the object's
-// value bytes in order. The decoder checks the header, poisons every padding byte of the object and copies the
-// value bytes back. A second encode of the decoded object must give the same wire bytes (counted otherwise).
+// Host tests only. Wire record: 16-byte header (magic, family, object size, value byte count), then the value bytes.
+// The decoder poisons every padding byte; a second encode must give the same wire bytes.
 #include <stdlib.h>
 #include <string.h>
 
@@ -68,7 +64,7 @@ bool decode(const uint8_t* wire, uint32_t length, uint32_t fam, uint8_t* object,
     return n == header[3];
 }
 
-}  // namespace
+}
 
 bool on()
 {
@@ -103,8 +99,7 @@ void roundtrip_bytes(uint32_t fam, void* object, const uint8_t* mask, uint32_t s
     free(wire);
     const uint64_t record = __atomic_add_fetch(&g_lossy_count, 1, __ATOMIC_RELAXED);
     if (__atomic_load_n(&g_on, __ATOMIC_ACQUIRE) == 2 && record % 997 == 0) {
-        // The instrument's falsifier: a deliberately lossy codec (the first value byte of every 997th record
-        // flipped) must change the replay's digests.
+        // Falsifier: flipping the first value byte of every 997th record must change the replay's digests.
         for (uint32_t i = 0; i < size; ++i) {
             if (mask[i] != 0) {
                 o[i] ^= 1;
@@ -117,12 +112,11 @@ void roundtrip_bytes(uint32_t fam, void* object, const uint8_t* mask, uint32_t s
     bump(g_stats[fam].padding_bytes, size - (length - 16));
 }
 
-}  // namespace ilc::loopback
+}
 
 extern "C" {
 
-// The codec's switch (0 = off, the default; 1 = on; 2 = lossy, to test the replay itself) and its counters: per
-// family records, value bytes, poisoned padding bytes, wire errors (FAM_COUNT * 4 values).
+// 0 off (default), 1 on, 2 lossy. Counters per family: records, value bytes, poisoned padding, wire errors.
 void ILCT_LoopbackSet(int32_t on)
 {
     __atomic_store_n(&ilc::loopback::g_on, on == 2 ? 2u : (on != 0 ? 1u : 0u), __ATOMIC_RELEASE);

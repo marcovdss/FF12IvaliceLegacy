@@ -1,10 +1,7 @@
--- Diagnostic 0.1.4 candidate for config/functions/261.lua. Installed Forge's
--- default onCastEnd includes 261; onHitEnd does not. Preserve the original and
--- observe cast resolution only. No middleware replacement or native hook.
+-- Diagnostic for config/functions/261.lua: Forge's default onCastEnd includes 261, onHitEnd does not.
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/261.lua', 't', _ENV))()
 
--- Legacy MP economy (mp_economy.lua 0.3.0): spells cost what the game charges. The Magick surcharge this adapter used to
--- charge after a party Magick is gone (Marco, 2026-11-16); only the per-cast cap on MP returns remains, in Proficiency.
+-- Spells cost what the game charges; only the per-cast cap on MP returns remains, in Proficiency.
 local okEconomy, Economy = pcall(function() return assert(loadfile('scripts/IvaliceLegacy/mp_economy.lua', 't', _ENV))() end)
 if not okEconomy then Economy = nil end
 local Diagnostic = assert(loadfile('scripts/IvaliceLegacy/foe_profile_diagnostic.lua', 't', _ENV))()

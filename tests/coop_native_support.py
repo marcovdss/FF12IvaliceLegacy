@@ -1,13 +1,6 @@
-"""Shared helpers for the co-op module host tests (no game run, nothing deployed).
-
-* the pinned build, once per test run, into a private temporary folder;
-* ILC_REQUIRE_NATIVE=1 turns "no g++" skips into failures;
-* fresh copies of the DLL, so each test class starts from the module's initial state;
-* a ctypes wrapper for ILC_Bridge that checks canary bytes after every call;
-* guard-page buffers (VirtualAlloc + PAGE_NOACCESS neighbours) for out-of-bounds detection.
-"""
 from __future__ import annotations
 
+import atexit
 import contextlib
 import ctypes
 import faulthandler
@@ -17,6 +10,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import unittest
 from ctypes import wintypes
 from pathlib import Path
@@ -37,10 +31,24 @@ PAGE = 4096
 
 _built: dict = {}
 _copies = itertools.count()
+SCRATCH_MAX_AGE = 3600
+
+
+def scratch_dir(prefix: str) -> Path:
+    # Loaded DLLs stay locked until exit, so leftovers are swept by a later run.
+    cutoff = time.time() - SCRATCH_MAX_AGE
+    for old in Path(tempfile.gettempdir()).glob(prefix + '*'):
+        try:
+            if old.is_dir() and old.stat().st_mtime < cutoff:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
+    temp = Path(tempfile.mkdtemp(prefix=prefix))
+    atexit.register(shutil.rmtree, temp, ignore_errors=True)
+    return temp
 
 
 def native_test(cls):
-    """Skip without the toolchain, unless ILC_REQUIRE_NATIVE=1, in which case the tests run and fail."""
     if CAN_BUILD or REQUIRE_NATIVE:
         return cls
     return unittest.skip('requires 64-bit Windows Python and the pinned MSYS2 g++ (set ILC_REQUIRE_NATIVE=1 to '
@@ -51,7 +59,7 @@ def built_dll() -> Path:
     if not CAN_BUILD:
         raise AssertionError(f'native toolchain unavailable: {COMPILER} (ILC_REQUIRE_NATIVE=1)')
     if 'dll' not in _built:
-        temp = Path(tempfile.mkdtemp(prefix='ilc-bridge-test-'))
+        temp = scratch_dir('ilc-bridge-test-')
         _built['manifest'] = coop_build.build(COMPILER.resolve(), temp)
         _built['dll'] = temp / coop_build.DLL_NAME
     return _built['dll']
@@ -63,7 +71,6 @@ def manifest() -> dict:
 
 
 def fresh_dll() -> ctypes.WinDLL:
-    """Load a private copy: a new module instance with its initial (default) state."""
     source = built_dll()
     copy = source.parent / f'ilc-copy-{next(_copies)}.dll'
     shutil.copyfile(source, copy)
@@ -72,8 +79,6 @@ def fresh_dll() -> ctypes.WinDLL:
 
 @contextlib.contextmanager
 def quiet_faulthandler():
-    """faulthandler reports first-chance access violations that are handled (by unicorn, or by the module's
-    own probe). Mute it while those are expected."""
     enabled = faulthandler.is_enabled()
     if enabled:
         faulthandler.disable()
@@ -85,7 +90,6 @@ def quiet_faulthandler():
 
 
 class Bridge:
-    """ILC_Bridge through ctypes, declared exactly as the module exports it."""
 
     def __init__(self, dll):
         self.dll = dll
@@ -99,8 +103,6 @@ class Bridge:
 
     def call(self, op: int, data: bytes | None = None, out_cap: int = 4096, in_len: int | None = None,
              tail: int = 32) -> tuple[int, bytes]:
-        """Call with canaries after outCap. Returns (status, bytes written). Fails on any write it should not
-        have made: past the returned length, past outCap, or anything at all on an error."""
         out = (ctypes.c_ubyte * (out_cap + tail))()
         ctypes.memset(out, CANARY, len(out))
         in_buf = ctypes.create_string_buffer(bytes(data), len(data)) if data else None
@@ -116,7 +118,6 @@ class Bridge:
 
 
 class GuardedBuffer:
-    """size bytes placed flush against a PAGE_NOACCESS page (and, with lead=True, starting right after one)."""
 
     _k32 = None
 

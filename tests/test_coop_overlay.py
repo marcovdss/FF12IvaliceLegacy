@@ -1,42 +1,3 @@
-"""Host tests for our own co-op overlay (native/coop/src/overlay/) and Player 1 on the game's own battle frontends
-(frontend::set_p1_native). No game run, nothing deployed; the exe is only read (IVALICE_LEGACY_GAME, a copy) for the
-image twin the OV-01 handler tests run on.
-
-* static: the overlay adds no import (no d3d11/dxgi/d3dcompiler import: every D3D call is a COM call on the game's
-  device); only gpu.cpp includes d3d11.h; the render-thread code never posts a log line; the generated inputs
-  (shaders.inc, the built-in themes' font.inc / theme.json) belong to the committed HLSL and the themes lock; the boot wires attach, settings, the beat
-  and the stop; HD-01 feeds the heartbeat; the old canvas layer and its test draw stay off;
-* the font (the default theme, legacy-bold): the atlas decodes to the digest the converter recorded, every ASCII glyph
-  of the body and title faces and every icon sits inside the atlas, measure() and fit() (with "...") agree with the
-  glyph advances and the kerning;
-* the batch: every primitive, the fade multiplier, the capacity (refused, never overwritten), the authoring space
-  at 16:9, 16:10, 21:9 and 4:3 (uniform scale, centred), vertex expansion (clip space, glass in pixels, snapping);
-* the scene: the test card stays inside the authoring space; the seats' windows from a menu view, one uniform window
-  per seat in a fixed slot along the bottom (P1 leftmost): Player 1's window is drawn only when P1's menu is ours and
-  reported left out otherwise, every window lies in its own slot whatever the party list does, a window fades in and
-  rises 12 units into its slot over 150 ms; a full batch drops whole windows and reports them;
-* the slots (SlotTest): four identical windows in seat order, on screen with their tabs and gloves, clear of the stock
-  and the reduced party list for 1..4 rows, of Target Info (with the boss gauge) and of the log zone; the rows fit
-  Player 1's root page; long lists scroll with the cursor in view;
-* Player 1's arming (P1ArmRuleTest, P1ArmLayerTest, real stamps): P1's menu moves onto the overlay only after a run of
-  presented frames, never under an open stock frontend, never taking the arming beat's presses; it goes back to the
-  vanilla menu at once when the run breaks twice or goes stale (any screen hiding the HUD), the presenter dies, a frame
-  is refused, P1's window is left out or P1's vanilla battle menu comes up (holds of 5, 10, 20 s, then vanilla for the
-  rest of the launch);
-* the GPU side on a WARP device (Windows' software D3D11): the test card's pixels land in the corners and the screen's
-  middle stays untouched; every pipeline state the draw binds is put back; the fault drill (a fault right after the
-  bind) restores it through the guarded restore; a swap chain whose device is not the renderer's, a null renderer
-  field, a back buffer below 640x360 or in an odd format draw nothing; an empty batch never touches the back buffer;
-* OV-01 (the handler on the image twin, with the WARP renderer): nothing without a fresh HUD heartbeat; the test card
-  only with the switch; the presenter stamped on every frame where the guests' menus are presentable (an empty view
-  included) and never with a stale or foreign view or snapshot, co-op off, FIREWALL_MENUS off; Player 1's window
-  reported left out while P1 is native and drawn otherwise; every stamp extends the presenter's run, every other frame
-  breaks it and a refused frame is reported; a fault latches RENDER, withdraws the stamp and logs once; the heartbeat
-  from HD-01's arguments;
-* the frontend with Player 1 on the game's own frontends: P1's A and UP/DOWN open nothing, the gate never arms, a
-  guest's menu leaves P1's directions alone, P1's own battle menu does not suspend the guests' menus (a shop still
-  does), the Wait rule counts only the guests, a fallen P1 gets no co-op KO selector.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -60,6 +21,7 @@ from test_coop_patch_engine import GAME
 ROOT = Path(__file__).resolve().parents[1]
 COOP = ROOT / 'native' / 'coop'
 OV_SRC = COOP / 'src' / 'overlay'
+D3D_FILES = ('gpu.cpp', 'backdrop_scene.cpp')   # the only files that talk to the game's D3D11 device
 PREVIEW = os.environ.get('ILC_OVERLAY_PREVIEW')   # a folder: the WARP tests also write their frames there as PNG
 
 u8, u16, u32, u64, i16, i32, f32 = (ctypes.c_uint8, ctypes.c_uint16, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_int16,
@@ -91,7 +53,8 @@ GpuStatus = S('GpuStatus', [('device', u64), ('ready', u32), ('failed_object', u
 COUNTERS = ('reached', 'declined', 'hidden', 'idle', 'drawn', 'ready', 'failures', 'busy', 'faults', 'stamps', 'windows',
             'dropped_frames', 'no_view', 'no_snapshot', 'quads_last', 'cost_us_last', 'cost_us_max', 'cost_us_total',
             'frame_us', 'hud_ms', 'hud_alpha', 'last_result', 'heartbeats', 'bb_w', 'bb_h', 'bb_format', 'events',
-            'tick_heartbeats', 'hud_frames', 'hud_refused', 'hud_quads_party', 'hud_quads_target', 'hud_quads_log')
+            'tick_heartbeats', 'hud_frames', 'hud_refused', 'hud_quads_party', 'hud_quads_target', 'hud_quads_log',
+            'picker_beats')
 Counters = S('Counters', [(n, u64) for n in COUNTERS])
 OvStatus = S('OvStatus', [('attached', u8), ('row_hooked', u8), ('test_card', u8), ('dead', u8)])
 
@@ -134,7 +97,9 @@ SIG = {
     'ILCT_OvReset': ([], None), 'ILCT_OvAttach': ([u64], i32), 'ILCT_OvSetTestCard': ([i32], None),
     'ILCT_OvSetHeartbeat': ([u64, u32], None), 'ILCT_OvInjectFault': ([u32], None),
     'ILCT_OvCall': ([ctypes.c_void_p, u32], i32), 'ILCT_OvNoteHud': ([u64, u64], None),
-    'ILCT_OvUiTick': ([], None), 'ILCT_TiGbForcePins': ([i32], None),
+    'ILCT_OvUiTick': ([], None), 'ILCT_TiGbForcePins': ([i32], None), 'ILCT_OvPickerTick': ([], None),
+    'ILCT_OvPickerGate': ([ctypes.c_void_p], i32), 'ILCT_OvPickerHandle': ([u64], u32),
+    'ILCT_OvPickerShown': ([u64], None),
     'ILCT_OvStats': ([P(Counters)], None), 'ILCT_OvStatus': ([P(OvStatus)], None),
     'ILCT_OvConfigure': ([ctypes.c_char_p], None), 'ILCT_OvLastDropped': ([], u32),
     'ILCT_OvLastBatch': ([P(Quad), u32], u32), 'ILCT_OvLogCapture': ([i32], None), 'ILCT_OvStep': ([u64], None),
@@ -152,6 +117,11 @@ SIG = {
     'ILCT_OvFieldOpen': ([], i32), 'ILCT_OvLogReplaces': ([u64], i32),
     'ILCT_IxTakeMenuOpens': ([u32], u32), 'ILCT_IxNoteMenuOpen': ([u32, u32], None), 'ILCT_IxMenuOpensCount': ([], u64),
     'ILCT_IxPromptStatus': ([ctypes.c_void_p], None), 'ILCT_IxPromptAttach': ([u64], i32),
+    'ILCT_FeP1ArmWhy': ([ctypes.c_void_p, ctypes.c_void_p, u64], u32),
+    'ILCT_FeVanillaBlocked': ([ctypes.c_void_p], i32), 'ILCT_FeFloorStep': ([ctypes.c_void_p, i32, i32, u64], i32),
+    'ILCT_FeLatchStep': ([ctypes.c_void_p, ctypes.c_void_p, u64], i32), 'ILCT_FeP1Diag': ([ctypes.c_void_p], None),
+    'ILCT_FeSetOverlayUsable': ([i32], None), 'ILCT_FeBlockSizes': ([P(u32), u32], u32),
+    'ILCT_HideSetForced': ([i32], None),
 }
 PromptStatus = S('PromptStatus', [('attached', u8), ('marker_pins', u8), ('label_pins', u8), ('gate_open', u8),
                                   ('row', u32), ('first_mismatch', u64), ('first_bytes', u64)])
@@ -161,11 +131,24 @@ Slot = S('Slot', [('frame', Rect), ('tab', Rect), ('header', Rect), ('rows', Rec
 P1ArmIn = S('P1ArmIn', [('wanted', u8), ('live', u8), ('layer', u8), ('native_up', u8), ('gave_back', u8),
                         ('vanilla_race', u8), ('drawn_ok', u8), ('reserved0', u8), ('live_since', u64),
                         ('live_last', u64), ('failed_ms', u64), ('reserved1', u64)])
-P1Arm = S('P1Arm', [('armed', u8), ('last_event', u8), ('latched', u8), ('reserved', u8 * 5), ('armed_ms', u64), ('hold_until', u64),
-                    ('arms', u32), ('disarms', u32), ('holds', u32), ('decay_base_s', u32)])
+P1Arm = S('P1Arm', [('armed', u8), ('last_event', u8), ('latched', u8), ('quick', u8), ('native_prev', u8),
+                    ('reserved', u8 * 3), ('armed_ms', u64), ('hold_until', u64),
+                    ('arms', u32), ('disarms', u32), ('holds', u32), ('decay_base_s', u32), ('quick_until', u64)])
 RunView = S('RunView', [('frames', u32), ('missed', u32), ('since_ms', u64), ('last_ms', u64), ('failed_ms', u64),
                         ('gpu_drawn_ms', u64)])
 PA_NONE, PA_ARMED, PA_DISARMED, PA_HELD, PA_LATCHED = range(5)
+BlockIn = S('BlockIn', [('forced', u8), ('arming', u8), ('latched', u8), ('overlay_ok', u8), ('tables_ok', u8),
+                        ('lifted', u8), ('reserved', u8 * 2)])
+BlockFloor = S('BlockFloor', [('unowned_ms', u64), ('last_ms', u64), ('lifted', u8), ('reserved', u8 * 7)])
+LatchIn = S('LatchIn', [(n, u8) for n in ('blocked', 'owned', 'press', 'cancel', 'closed', 'native_up')] +
+            [('reserved', u8 * 2)])
+P1Latch = S('P1Latch', [('at', u64), ('latched', u32), ('fired', u32), ('expired', u32), ('reserved', u32)])
+P1Diag = S('P1Diag', [('why', u32), ('blocked', u8), ('quick', u8), ('latch_pending', u8), ('field_open', u8),
+                      ('streak_ms', u64), ('hold_ms', u64), ('latch_age_ms', u64), ('unowned_ms', u64),
+                      ('latch', P1Latch)])
+PW = dict(NATIVE_UP=0x1, HOLD=0x2, LATCHED=0x4, NOT_DRAWN=0x8, STREAK=0x10, PRESENTER=0x20, LAYER=0x40,
+          OVERLAY=0x80, FAILED=0x100, UNWANTED=0x200)
+BLOCK_FLOOR_MS = LATCH_MS = 2000   # overlay/hide.h PRESENT_FLOOR_MS
 P1_ARM_FRAMES, P1_ARM_MS, P1_HOLD_MS, RUN_GAP_MS, P1_HOLDS_MAX, P1_RUN_FRESH_MS = 15, 250, 5000, 100, 4, 100
 P1_RACE_HOLD_MS, P1_DECAY_MS, LIVE_MS = 2000, 600000, 250
 SCENE_P1 = 4   # ILCT_OvScene kind bit: Player 1's window is ours
@@ -202,7 +185,6 @@ def card(w=1920, h=1080) -> CardInfo:
 
 
 def party_snapshot(seats_by_row=(1, 2, 3, 0), epoch=EPOCH, sampled=NOW) -> thd.Snapshot:
-    """Four party rows; row k is held by seat seats_by_row[k] (1-based, 0 = a gambit ally)."""
     s = thd.snapshot(epoch=epoch, sampled=sampled)
     s.member_count = len(seats_by_row)
     for k, seat in enumerate(seats_by_row):
@@ -233,7 +215,6 @@ GLYPH_PAD = 14.0   # an SDF cell's transparent margin (spread + 1 atlas pixels) 
 
 
 def visible_bounds(qs):
-    """Bounds with each SDF quad's transparent cell margin taken off (what can show on screen)."""
     out = []
     for q in qs:
         pad = min(GLYPH_PAD, (q.x1 - q.x0) * 0.2) if q.mode == QM_SDF else 0.0
@@ -242,14 +223,12 @@ def visible_bounds(qs):
 
 
 class Win:
-    """A themed window body: the whole-window rectangle its glass bands share, and the top band's colours."""
     def __init__(self, r, c):
         self.x0, self.y0, self.x1, self.y1 = r
         self.c = c
 
 
 def glass_rects(qs, w=None, h=None):
-    """Distinct whole-window rectangles of the glass quads (a band, a keyline or a plain glass), optionally of a size."""
     out = {}
     for q in qs:
         if q.mode not in (QM_GLASS, QM_GLASS_CHAMFER):
@@ -280,16 +259,18 @@ class StaticTest(unittest.TestCase):
     def test_only_gpu_cpp_talks_to_d3d(self):
         for path in OV_SRC.glob('*.[ch]*'):
             text = path.read_text(encoding='utf-8')
-            if path.name == 'gpu.cpp':
+            if path.name in D3D_FILES:
                 self.assertIn('#include <d3d11.h>', text)
                 continue
             if path.suffix in ('.cpp', '.h'):
                 self.assertNotIn('d3d11.h', text, path.name)
 
     def test_no_new_import_and_no_runtime_compiler(self):
-        text = (OV_SRC / 'gpu.cpp').read_text(encoding='utf-8')
-        for name in ('D3D11CreateDevice', 'D3DCompile', 'CreateDXGIFactory', 'LoadLibrary', 'GetProcAddress'):
-            self.assertNotIn(name, text, f'{name}: the overlay uses the game\'s device, nothing else')
+        for file in D3D_FILES:
+            text = (OV_SRC / file).read_text(encoding='utf-8')
+            for name in ('D3D11CreateDevice', 'D3DCompile', 'CreateDXGIFactory', 'LoadLibrary', 'GetProcAddress',
+                         'log::'):
+                self.assertNotIn(name, text, f'{file}: {name}: the overlay uses the game\'s device, nothing else')
         allow = (COOP / 'pe-allowlist.json').read_text(encoding='utf-8').lower()
         for dll in ('d3d11.dll', 'dxgi.dll', 'd3dcompiler'):
             self.assertNotIn(f'"{dll}', allow)
@@ -552,8 +533,6 @@ class BatchTest(PureCase):
         self.assertGreaterEqual(round(x1 - x0), 1, 'never thinner than a pixel')
 
     def test_every_mode_survives_its_packed_fraction(self):
-        """The pixel shader selects by floor(mode); every mode with every packed sheen and rim bias (the glass
-        modes carry (shine * 32 + bias) / 1024 in the fraction, up to 1023/1024) floors back to that mode."""
         s = Space()
         self.d.ILCT_OvSpace(1920, 1080, ctypes.byref(s))
         v = (Vertex * 6)()
@@ -576,7 +555,6 @@ class BatchTest(PureCase):
         self.assertEqual(math.floor(v[0].mode), QM_GLASS_CHAMFER)
 
     def test_the_shader_selects_modes_by_floor(self):
-        """The source: no threshold on m.x itself selects a mode; HATCH only when floor(mode) == 4."""
         hlsl = (OV_SRC / 'overlay.hlsl').read_text(encoding='utf-8')
         body = hlsl[hlsl.index('float4 ps_main('):]
         code = '\n'.join(line.split('//')[0] for line in body.splitlines())
@@ -609,7 +587,6 @@ class SceneTest(PureCase):
 
     @staticmethod
     def windows(qs):
-        """The window bodies: the slot-sized glass (its bands share the window's rectangle; the keyline is bigger)."""
         return glass_rects(qs, 275.0, 230.0)
 
     def test_player_1s_window_only_when_ours(self):
@@ -631,7 +608,6 @@ class SceneTest(PureCase):
         self.assertEqual(min(g.x0 for g in bodies), self.slot(0).frame.x, 'P1 leftmost, in slot 0')
 
     def test_every_window_sits_in_its_own_slot(self):
-        """Fixed slots: the same place and size whoever is open, whatever the party list (reduced or stock, any row)."""
         for open_seats in ((0,), (3,), (1, 3), (0, 1, 2, 3)):
             for reduced in (True, False):
                 for rows in ((1, 2, 3, 0), (0, 3, 2, 1)):
@@ -662,8 +638,6 @@ class SceneTest(PureCase):
                         self.assertTrue(disjoint((a.x0, a.y0, a.x1, a.y1), (b.x0, b.y0, b.x1, b.y1)))
 
     def test_the_seat_shows_in_the_tab_the_focused_row_and_the_glove(self):
-        """The default theme (Bold Modern): the tab's numbered block, the focused row's bar (theme focus_row) and the
-        glove's seat-colour layer carry the seat; nothing else is in the seat colour."""
         v = view_with({1: thm.seat_view(member=1, rows=5, cursor=2)})
         qs, _ = quads(self.d, 2 | SCENE_P1, view=v, snap=party_snapshot())
         seat = self.d.ILCT_OvFromPs2(v.seats[1].colour) & 0xFFFFFF
@@ -698,8 +672,6 @@ class SceneTest(PureCase):
         self.assertEqual((g2.x0, g2.y0), (self.slot(1).frame.x, self.slot(1).frame.y))
 
     def test_the_windows_claim_the_batch_before_the_test_card(self):
-        """As the module's frame job: the seat windows are composed first (a full batch cuts the card, never a window,
-        P1's least of all), then the card is moved underneath them."""
         v = view_with({s: thm.seat_view(member=s, rows=8, values=True) for s in (0, 1, 2, 3)})
         snap, ci = party_snapshot(), card()
         both, mo = quads(self.d, 3 | SCENE_P1, view=v, snap=snap, ci=ci)
@@ -751,8 +723,6 @@ class SceneTest(PureCase):
 
 
 class ConfigureTest(PureCase):
-    """The Diagnostics test switch (hud_test_draw) shows the card only with Developer options, and never from the native
-    defaults record (generation 0)."""
 
     def status(self) -> OvStatus:
         s = OvStatus()
@@ -776,10 +746,6 @@ class ConfigureTest(PureCase):
 
 # ---- the seats' fixed slots -----------------------------------------------------------------------------------------------
 class SlotTest(PureCase):
-    """scene::slot_layout against the rest of the screen, in authoring units. Each slot's footprint runs from its tab's
-    top to its window's bottom and from the glove (12 units out of the left edge, plus a 3-unit bob) to its right edge.
-    The other corners come from the same DLL (menus_draw's party list and couch zones); Target Info grows by the boss
-    gauge's 54 units (hud/layout.h BOSS_SHIFT)."""
     BOSS_SHIFT = 54
     GLOVE_OUT = 12
 
@@ -927,9 +893,6 @@ class P1ArmRuleTest(PureCase):
                 self.assertEqual((s.armed, s.disarms, s.armed_ms), (0, 1, 0))
 
     def test_a_gap_within_the_hysteresis_keeps_p1_armed(self):
-        """A native focus panel or Target Info request silenced HD-01 for a moment, two frames went
-        unpresented and P1 disarmed, bringing the vanilla HUD back. Now only overlay_live counts, with 250 ms of
-        hysteresis: missed frames and a stale run alone change nothing."""
         T = self.T
         s = self.armed()
         for dt in (16, 100, 250):
@@ -1041,7 +1004,6 @@ class WarpTest(unittest.TestCase):
         return r, info, mo
 
     def alpha_at(self, px: bytes, x0, y0, x1, y1) -> int:
-        """Pixels with any alpha written in the box (authoring units mapped to this back buffer)."""
         s = self.W / 1920
         n = 0
         for y in range(int(y0 * s), int(y1 * s)):
@@ -1079,10 +1041,6 @@ class WarpTest(unittest.TestCase):
             write_png(Path(PREVIEW) / 'overlay-seat-windows-1280x720.png', self.W, self.H, px)
 
     def test_chamfered_window_with_full_sheen_keeps_its_cut_corners(self):
-        """On the GPU: a chamfer window (mode 3) with the diagonal sheen at 31 (mode 3 + 0.97..) once fell
-        into the shader's `m.x >= 3.5` HATCH branch and drew as a hatched rectangle, corners filled. Selected by floor,
-        its top-left and bottom-right cuts stay empty at every sheen; a rounded-off (radius 0) GLASS window is the
-        control: its corners are filled."""
         x, y, w, h, cut = 600.0, 300.0, 420.0, 300.0, 72.0
         corners = ((x + 4, y + 4, x + 24, y + 24), (x + w - 24, y + h - 24, x + w - 4, y + h - 4))
         centre = (x + w / 2 - 30, y + h / 2 - 30, x + w / 2 + 30, y + h / 2 + 30)
@@ -1385,9 +1343,6 @@ class HookTest(unittest.TestCase):
     HUD, TI_OWNER_WINDOW = 0x8FA0, 0x8FA0 + 0xAC0 + 0x570
 
     def target_info_up(self, ti=True, hud_flags=0x82F, frontend=0, pause=0, hud_alpha=0x80, ti_flags=0):
-        """The UI manager with the HUD window (handler 0x2be490, drawn) and, with `ti`, a TARGET INFO window in its
-        owner (handler 0x2c0870); the UI ready and drawn; the TI-V pins forced ok. The twin sits at the pinned base, so
-        a VA is its own address."""
         a = ctypes.addressof
         self.mgr = ctypes.create_string_buffer(0xA200)
         self.ti = ctypes.create_string_buffer(0x300)
@@ -1408,9 +1363,6 @@ class HookTest(unittest.TestCase):
         self.d.ILCT_TiGbForcePins(1)
 
     def test_heartbeat_v2_keeps_the_hud_shown_without_hd01(self):
-        """The UI tick is the primary heartbeat (the HUD window drawn, alpha > 0, the field gate open, no
-        pause). It needs neither a TARGET INFO window nor HD-01 ever having run (the blocker hides the first log window,
-        which silences HD-01), and the frames keep stamping with an advancing clock."""
         d = self.d
         d.ILCT_SetFixedClock.argtypes = [u64]
         try:
@@ -1455,10 +1407,122 @@ class HookTest(unittest.TestCase):
         d.ILCT_OvUiTick()
         self.assertEqual(self.stats().tick_heartbeats, 1, 'P1\'s own battle menu keeps the HUD shown')
 
+    # ---- the stock leader picker: its Target Info faded the log out, its party panel is the heartbeat ----
+    PANEL, PARTY_HUD = 0x10F78, 0x22C8060
+
+    def picker_up(self, frontend=0x3, flag=1, panel_flags=0x83F, alpha=0x80, handler=0x29BE50, row=2, pause=0,
+                  render=True, panel=True):
+        a = ctypes.addressof
+        self.mgr = ctypes.create_string_buffer(0x11000)
+        self.panel = ctypes.create_string_buffer(0xB68)
+        struct.pack_into('<Q', self.panel, 0, handler)
+        struct.pack_into('<I', self.panel, 0x40, panel_flags)
+        struct.pack_into('<B', self.panel, 0xA0, alpha)
+        struct.pack_into('<b', self.panel, 0xB48, row)
+        struct.pack_into('<Q', self.mgr, self.PANEL, a(self.panel) if panel else 0)
+        struct.pack_into('<Q', self.mgr, self.HUD, 0x2BE490)
+        struct.pack_into('<I', self.mgr, self.HUD + 0x40, 0x4A2C)
+        tw = self.hw.twin
+        tw.poke(self.UI_MANAGER, struct.pack('<Q', a(self.mgr)))
+        tw.poke(th.UI_READY, struct.pack('<I', 0))
+        tw.poke(thd.RENDER_FLAGS, struct.pack('<I', thd.RENDER_UI if render else 0))
+        tw.poke(self.PAUSE_A, struct.pack('<Q', pause))
+        tw.poke(self.PAUSE_B, struct.pack('<Q', 0))
+        tw.poke(self.COMMAND_ACTOR, struct.pack('<I', frontend))
+        tw.poke(self.COMMAND_FLAG, struct.pack('<I', flag))
+        for k in range(4):
+            tw.poke(self.PARTY_HUD + 0x24 + k * 0xC0, struct.pack('<I', 0x100001 + k))
+
+    def test_the_picker_panel_keeps_the_hud_alive_and_names_its_cursor(self):
+        d = self.d
+        d.ILCT_OvSetHeartbeat(NOW - 300, 0x80)
+        self.picker_up(alpha=0x60, row=2)
+        d.ILCT_OvUiTick()
+        self.assertEqual(self.stats().tick_heartbeats, 0, 'control: the UI-tick source does not fire here')
+        d.ILCT_OvPickerTick()
+        c = self.stats()
+        self.assertEqual((c.picker_beats, c.hud_alpha, c.hud_ms), (1, 0x60, NOW))
+        self.assertEqual(d.ILCT_OvPickerHandle(NOW), 0x100003, 'row 2 of the party-HUD array')
+        self.assertEqual(d.ILCT_OvPickerHandle(NOW + 251), 0, 'stale after LIVE_MS')
+
+    def test_no_picker_beat_outside_the_drawn_picker(self):
+        d = self.d
+        cases = {
+            'another frontend (the main menu)': dict(frontend=0x2),
+            'no frontend': dict(flag=0),
+            'P1\'s battle menu': dict(frontend=0x1),
+            'the pause screen': dict(pause=0x1234),
+            'the UI not drawn (RENDER_FLAGS bit 3)': dict(render=False),
+            'no party panel': dict(panel=False),
+            'another handler': dict(handler=0x2BE490),
+            'the panel not drawn': dict(panel_flags=0x83E),
+            'the panel being destroyed': dict(panel_flags=0x43F),
+            'the panel faded out': dict(alpha=0),
+        }
+        for name, kw in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                d.ILCT_OvSetHeartbeat(NOW - 300, 0x80)
+                self.picker_up(**kw)
+                d.ILCT_OvPickerTick()
+                self.assertEqual((self.stats().picker_beats, d.ILCT_OvPickerHandle(NOW)), (0, 0), name)
+                self.tearDown()
+        self.setUp()
+
+    def test_the_band_leaves_the_frame_the_picker_closes(self):
+        d = self.d
+        self.picker_up(row=1)
+        d.ILCT_OvPickerTick()
+        self.assertEqual(d.ILCT_OvPickerHandle(NOW), 0x100002)
+        self.hw.twin.poke(self.COMMAND_FLAG, struct.pack('<I', 0))
+        d.ILCT_OvPickerTick()
+        self.assertEqual(d.ILCT_OvPickerHandle(NOW), 0, 'cleared on the first tick without the picker, not 250 ms later')
+
+    def test_the_picker_gate_as_a_pure_rule(self):
+        class PickerIn(ctypes.Structure):
+            _fields_ = [('command_flag', u32), ('command_actor', u32), ('pause_a', u64), ('pause_b', u64),
+                        ('render_flags', u32), ('panel_flags', u32), ('panel', u64), ('panel_handler', u64),
+                        ('expected', u64), ('panel_alpha', ctypes.c_uint8), ('reserved', ctypes.c_uint8 * 7)]
+        g = self.d.ILCT_OvPickerGate
+
+        def gate(**kw):
+            i = PickerIn(command_flag=1, command_actor=0x8003, render_flags=thd.RENDER_UI, panel_flags=0x83F,
+                         panel=0x1000, panel_handler=0x29BE50, expected=0x29BE50, panel_alpha=0x80)
+            for k, v in kw.items():
+                setattr(i, k, v)
+            return g(ctypes.byref(i))
+
+        self.assertEqual(gate(), 1, 'frontend 3 (masked 0x7FFF), the panel drawn')
+        for kw in ({'command_actor': 2}, {'command_flag': 0}, {'pause_a': 1}, {'pause_b': 1}, {'render_flags': 0},
+                   {'panel': 0}, {'panel_handler': 0x2BE490}, {'panel_flags': 0x83E}, {'panel_flags': 0x43F},
+                   {'panel_alpha': 0}):
+            with self.subTest(kw=kw):
+                self.assertEqual(gate(**kw), 0)
+
+    def test_the_picker_wiring(self):
+        coop_src = Path(__file__).resolve().parents[1] / 'native' / 'coop' / 'src'
+        src = (coop_src / 'overlay' / 'overlay.cpp').read_text(encoding='utf-8')
+        hook = src[src.index('int32_t frame_hook('):]
+        party = hook[hook.index('(drawn & (1u << hud_scene::EL_PARTY)) != 0'):]
+        party = party[:party.index('(drawn & (1u << hud_scene::EL_TARGET)) != 0')]
+        self.assertIn('hud_scene::picker_row(&g_snap, j.picker_handle) >= 0', party)
+        self.assertIn('note_picker_shown(now);', party)
+        self.assertIn('j.picker_handle = picker_handle(now);', hook)
+        tick = (coop_src / 'runtime' / 'tick.cpp').read_text(encoding='utf-8')
+        self.assertLess(tick.index('overlay::note_picker_tick();'), tick.index('overlay::hide::tick('))
+        live = tick[tick.index('if (patch::current_mode() == patch::MODE_LIVE) {\n        overlay::note_ui_tick();'):]
+        self.assertLess(live.index('overlay::note_picker_tick();'), live.index('}'), 'inside the LIVE-mode block')
+
+    def test_a_cursor_off_the_rows_names_no_member(self):
+        d = self.d
+        for row in (-1, 4, 0x7F):
+            with self.subTest(row=row):
+                self.picker_up(row=row)
+                d.ILCT_OvPickerTick()
+                self.assertEqual(d.ILCT_OvPickerHandle(NOW), 0, 'the beat counts, the cursor names nobody')
+        self.assertEqual(self.stats().picker_beats, 3)
+
     def test_a_menu_hides_the_overlay_the_frame_it_opens(self):
-        """The game's HUD keeps drawing while it fades under the Y menu, and HD-01 kept the heartbeat fresh, so
-        the overlay drew over the menu for about a second. The frame hook reads the field gate itself, and HD-01 no
-        longer counts while a menu or the pause screen is up."""
         d = self.d
         self.call()
         self.assertEqual(self.stats().stamps, 1, 'control: drawn with the field open')
@@ -1534,9 +1598,6 @@ class HookTest(unittest.TestCase):
 @native_test
 @unittest.skipUnless(GAME, 'requires IVALICE_LEGACY_GAME (the image twin)')
 class PromptGateTest(unittest.TestCase):
-    """0.1.57 drew no guest "!": IX-21's island stayed on the callee (gate closed) in the live game. The pins are now
-    two groups: the marker's decide whether IX-21 arms, the label's (the button glyph setter another mod may rewrite)
-    only switch the label off. On the installed twin the gate must actually open."""
 
     LABEL_PIN, MARKER_PIN, MESSAGE_PIN = 0x2C67C1, 0x2C7F90, 0x2F9860
 
@@ -1568,8 +1629,6 @@ class PromptGateTest(unittest.TestCase):
         self.assertEqual((s.attached, s.label_pins, s.gate_open, s.first_mismatch), (1, 0, 1, self.LABEL_PIN))
 
     def test_a_detour_at_the_message_lookup_keeps_the_label(self):
-        """0.1.64: 0x2F9860 is only called (the game's label setter calls it too), so another mod's jump at its entry
-        must not cost the labels; any other change still does, and the log gets the bytes found."""
         for entry in (b'\xe9\x10\x20\x30\x40', b'\xff\x25\x00\x00\x00\x00'):
             with self.subTest(entry.hex()):
                 self.hw.setup(attach=False)
@@ -1646,7 +1705,7 @@ class P1NativeTest(tfe.LayerCase):
         self.publish(facts=tfe.FACT['CONTROL'] | tfe.FACT['MENU'])
         for _ in range(3):
             self.beat()
-        self.assertEqual(self.state().report.reserved[0], 1, 'menu_report.p1_battle')
+        self.assertEqual(self.state().report.p1_battle, 1, 'menu_report.p1_battle')
         self.press(2, tfe.A_DOWN)
         self.assertEqual(self.fw().pulse, 0, 'no guest pulse on P1\'s battle menu')
         self.assertEqual(self.seat(1).cursor, 1, 'the guest\'s own window took the press')
@@ -1665,8 +1724,6 @@ class P1NativeTest(tfe.LayerCase):
         self.d.ILCT_FeSetP1Native(1)
 
     def test_a_confirm_that_found_nothing_opens_the_guests_menu(self):
-        """Interaction's signal (a guest CONFIRM with nothing to use) opens that guest's menu on the
-        next beat, through the usual gates; it never closes an open menu, never opens P1's, and never arrives late."""
         self.d.ILCT_IxNoteMenuOpen(tfe.EPOCH, 1 << 1)
         self.beat()
         self.assertEqual(self.seat(1).mode, tfe.LIST, 'P2 opened its menu with A')
@@ -1706,12 +1763,250 @@ class P1NativeTest(tfe.LayerCase):
                          (tfe.SEL_NONE, 0, 0, 0), 'the game\'s own KO path runs')
 
 
-class P1ArmLayerTest(tfe.LayerCase):
-    """Player 1's menu on the overlay through the frontend layer: the shipped arming rule on and the presenter driven
-    by real stamps only (simulate mode -1). While `self.presenting` is 'on', the overlay presents a frame every 16 ms
-    up to each beat, as OV-01 does: note_dropped, note_drawn and note_run with the frame's time. 'hidden' reaches the
-    frames without presenting them (a screen hides the HUD: break_run per frame); 'off' reaches none (the hook not
-    called, the swap chain gone)."""
+class QuickRearmRuleTest(PureCase):
+    T = 100000
+
+    def step(self, s: P1Arm, now=None, **kw) -> int:
+        now = self.T if now is None else now
+        i = P1ArmIn(wanted=1, live=1, layer=1, drawn_ok=1, live_since=now - P1_ARM_MS, live_last=now)
+        for k, v in kw.items():
+            setattr(i, k, v)
+        return self.d.ILCT_FeP1ArmStep(ctypes.addressof(s), ctypes.addressof(i), now)
+
+    def why(self, s: P1Arm, now=None, **kw) -> int:
+        now = self.T if now is None else now
+        i = P1ArmIn(wanted=1, live=1, layer=1, drawn_ok=1, live_since=now - P1_ARM_MS, live_last=now)
+        for k, v in kw.items():
+            setattr(i, k, v)
+        return self.d.ILCT_FeP1ArmWhy(ctypes.addressof(s), ctypes.addressof(i), now)
+
+    def armed(self) -> P1Arm:
+        s = P1Arm()
+        self.assertEqual(self.step(s), PA_ARMED)
+        return s
+
+    def menu_open_and_closed(self, s: P1Arm, **close):
+        T = self.T
+        self.assertEqual(self.step(s, now=T + 20, native_up=1), PA_NONE, 'armed under a screen with the HUD up')
+        self.assertEqual(self.step(s, now=T + 300, native_up=1, live=0, live_since=0, live_last=T), PA_DISARMED)
+        self.assertEqual(self.step(s, now=T + 60000, native_up=1, live=0, live_since=0, live_last=T), PA_NONE)
+        kw = dict(native_up=0, live=0, live_since=0, live_last=T)
+        kw.update(close)
+        return self.step(s, now=T + 60020, **kw)
+
+    def test_the_first_live_frame_after_the_main_menu_arms(self):
+        s = self.armed()
+        self.assertEqual(self.menu_open_and_closed(s), PA_NONE, 'the HUD fades in: nothing presented yet')
+        self.assertEqual(s.quick, 1)
+        now = self.T + 60040
+        self.assertEqual(self.step(s, now=now, live_since=now, live_last=now), PA_ARMED, 'no streak needed')
+        self.assertEqual((s.armed, s.quick), (1, 0))
+
+    def test_without_a_native_screen_the_streak_is_still_needed(self):
+        s = self.armed()
+        T = self.T
+        self.assertEqual(self.step(s, now=T + 300, live=0, live_since=0, live_last=T), PA_DISARMED)
+        now = T + 400
+        self.assertEqual(self.step(s, now=now, live_since=now, live_last=now), PA_NONE)
+        self.assertEqual(self.step(s, now=now + P1_ARM_MS, live_since=now, live_last=now + P1_ARM_MS), PA_ARMED)
+
+    def test_a_refused_frame_in_the_gap_needs_the_streak(self):
+        s = self.armed()
+        T = self.T
+        self.assertEqual(self.menu_open_and_closed(s, failed_ms=T + 60010), PA_NONE)
+        self.assertEqual(s.quick, 0, 'a refused frame cancels the quick re-arm')
+        now = T + 60400
+        self.assertEqual(self.step(s, now=now, live_since=now, live_last=now, failed_ms=T + 60010), PA_NONE)
+        self.assertEqual(self.step(s, now=now + P1_ARM_MS, live_since=now, live_last=now + P1_ARM_MS,
+                                   failed_ms=T + 60010), PA_ARMED)
+
+    def test_a_give_back_or_a_race_cancels_the_quick_re_arm(self):
+        for name, kw in (('give-back', dict(gave_back=1)), ('race', dict(vanilla_race=1))):
+            with self.subTest(name):
+                s = self.armed()
+                self.step(s, now=self.T + 20, native_up=1)
+                self.assertEqual(s.quick, 1)
+                self.assertEqual(self.step(s, now=self.T + 40, native_up=1, **kw), PA_HELD)
+                self.assertEqual(s.quick, 0)
+                now = s.hold_until
+                self.assertEqual(self.step(s, now=now, live_since=now, live_last=now), PA_NONE, 'the streak again')
+
+    def test_a_screen_that_closes_over_an_armed_p1_leaves_nothing_to_re_arm(self):
+        s = self.armed()
+        T = self.T
+        self.step(s, now=T + 20, native_up=1)
+        self.assertEqual(self.step(s, now=T + 40), PA_NONE)
+        self.assertEqual((s.armed, s.quick), (1, 0), 'a dialog over a presented HUD')
+        self.assertEqual(self.step(s, now=T + 400, live=0, live_since=0, live_last=T + 40), PA_DISARMED)
+        now = T + 500
+        self.assertEqual(self.step(s, now=now, live_since=now, live_last=now), PA_NONE, 'a later disarm streaks')
+
+    def test_a_screen_over_an_unarmed_p1_earns_no_quick_re_arm(self):
+        s = P1Arm()
+        T = self.T
+        self.assertEqual(self.step(s, now=T, native_up=1, live=0, live_since=0, live_last=0), PA_NONE)
+        self.assertEqual(s.quick, 0, 'P1 was never armed')
+        now = T + 1000
+        self.assertEqual(self.step(s, now=now, live_since=now, live_last=now), PA_NONE, 'the streak')
+        self.assertEqual(self.step(s, now=now + P1_ARM_MS, live_since=now, live_last=now + P1_ARM_MS), PA_ARMED)
+
+    def test_a_screen_during_a_hold_earns_no_quick_re_arm(self):
+        s = self.armed()
+        T = self.T
+        self.assertEqual(self.step(s, now=T + 20, gave_back=1), PA_HELD)
+        self.step(s, now=T + 40, native_up=1, live=0, live_since=0, live_last=T + 20)
+        self.assertEqual(s.quick, 0)
+        s.quick = 1   # even a stale bit does not survive the hold
+        self.step(s, now=T + 60, native_up=1, live=0, live_since=0, live_last=T + 20)
+        self.assertEqual(s.quick, 0, 'cleared while the hold runs')
+        now = s.hold_until
+        self.assertEqual(self.step(s, now=now, live_since=now, live_last=now), PA_NONE, 'the streak after a hold')
+
+    def test_the_quick_re_arm_lapses_2_s_after_the_close(self):
+        s = self.armed()
+        T = self.T
+        self.menu_open_and_closed(s)
+        self.assertEqual(s.quick_until, T + 60020 + 2000)
+        now = T + 60020 + 2001
+        self.assertEqual(self.step(s, now=now, live_since=now, live_last=now), PA_NONE, 'lapsed: the streak')
+        self.assertEqual(s.quick, 0)
+        s = self.armed()
+        self.menu_open_and_closed(s)
+        now = T + 60020 + 2000
+        self.assertEqual(self.step(s, now=now, live_since=now, live_last=now), PA_ARMED, 'at the limit')
+
+    def test_the_quick_re_arm_keeps_every_other_rule(self):
+        T = self.T
+        for name, kw in (('presenter not live', dict(live=0)), ('layer idle', dict(layer=0)),
+                         ('no frame drawn', dict(drawn_ok=0)), ('overlay not live', dict(live_since=0)),
+                         ('a refused frame now', dict(failed_ms=T + 60040))):
+            with self.subTest(name):
+                s = self.armed()
+                self.menu_open_and_closed(s)
+                now = T + 60040
+                args = dict(live_since=now, live_last=now)
+                args.update(kw)
+                self.assertEqual(self.step(s, now=now, **args), PA_NONE)
+
+    def test_why_names_every_arming_blocker(self):
+        T = self.T
+        s = self.armed()
+        self.assertEqual(self.why(s), 0, 'armed')
+        s = P1Arm()
+        all_off = dict(native_up=1, live=0, layer=0, drawn_ok=0, live_since=0, live_last=0, failed_ms=T, wanted=0)
+        self.assertEqual(self.why(s, **all_off), sum(PW.values()) & ~(PW['HOLD'] | PW['LATCHED']))
+        s.hold_until, s.latched = T + 1, 1
+        self.assertEqual(self.why(s) & (PW['HOLD'] | PW['LATCHED']), PW['HOLD'] | PW['LATCHED'])
+        s = P1Arm()
+        self.assertEqual(self.why(s, live_since=T - 10), PW['STREAK'])
+        s.quick = 1
+        self.assertEqual(self.why(s, live_since=T - 10), 0, 'a quick re-arm needs no streak')
+
+
+class VanillaBlockRuleTest(PureCase):
+    T = 100000
+
+    def blocked(self, **kw) -> bool:
+        b = BlockIn(forced=1, arming=1, overlay_ok=1, tables_ok=1)
+        for k, v in kw.items():
+            setattr(b, k, v)
+        return bool(self.d.ILCT_FeVanillaBlocked(ctypes.addressof(b)))
+
+    def latch(self, l: P1Latch, now, **kw) -> bool:
+        i = LatchIn(blocked=1)
+        for k, v in kw.items():
+            setattr(i, k, v)
+        return bool(self.d.ILCT_FeLatchStep(ctypes.addressof(l), ctypes.addressof(i), now))
+
+    def test_layouts(self):
+        out = (u32 * 6)()
+        self.assertEqual(self.d.ILCT_FeBlockSizes(out, 6), 6)
+        self.assertEqual(list(out), [ctypes.sizeof(c) for c in (BlockIn, LatchIn, P1Latch, P1Diag, P1Arm,
+                                                                 BlockFloor)])
+
+    def test_blocked_unless_the_co_op_menu_cannot_come_back(self):
+        self.assertTrue(self.blocked(), 'FORCED_OFF, everything healthy, the floor not lifted')
+        for name, kw in {
+            'Vanilla HUD Auto': dict(forced=0),
+            'the arming rule off': dict(arming=0),
+            'P1 latched on vanilla': dict(latched=1),
+            'the overlay unusable (not attached, RENDER down, a render fault)': dict(overlay_ok=0),
+            'no menu tables': dict(tables_ok=0),
+            'the floor lifted': dict(lifted=1),
+        }.items():
+            with self.subTest(name):
+                self.assertFalse(self.blocked(**kw))
+
+    def floor(self, f, now, field=1, owned=0) -> bool:
+        return bool(self.d.ILCT_FeFloorStep(ctypes.addressof(f), field, owned, now))
+
+    def test_the_floor_sums_open_field_time_without_the_co_op_menus(self):
+        T = self.T
+        f = BlockFloor()
+        self.floor(f, T, owned=1)
+        now = T
+        for _ in range(int(BLOCK_FLOOR_MS / 20)):
+            now += 20
+            self.assertFalse(self.floor(f, now), now - T)
+        self.assertEqual(f.unowned_ms, BLOCK_FLOOR_MS)
+        self.assertTrue(self.floor(f, now + 20), 'past the floor')
+
+    def test_breaks_pause_the_floor_and_only_ownership_resets_it(self):
+        T = self.T
+        f = BlockFloor()
+        self.floor(f, T, owned=1)
+        self.floor(f, T + 1500)
+        self.floor(f, T + 1600, field=0)                    # a control blip or a short cutscene
+        self.floor(f, T + 1700, field=0)
+        self.assertEqual(f.unowned_ms, 1500, 'paused, not reset')
+        self.assertTrue(self.floor(f, T + 2300), 'the bound holds across the break')
+        self.assertTrue(self.floor(f, T + 9000, field=0), 'lifted while a screen is up (P1 uses its vanilla menu)')
+        self.assertTrue(self.floor(f, T + 9020), 'and after it closes')
+        self.assertFalse(self.floor(f, T + 9040, owned=1), 'the co-op menus own P1 again: blocked')
+        self.assertEqual((f.unowned_ms, f.lifted), (0, 0))
+
+    def test_a_press_in_the_gap_opens_once_seat_0_takes_input(self):
+        T = self.T
+        l = P1Latch()
+        self.assertFalse(self.latch(l, T, press=1))
+        self.assertEqual((l.at, l.latched), (T, 1))
+        self.assertFalse(self.latch(l, T + 20), 'still not armed')
+        self.assertFalse(self.latch(l, T + 40, owned=1), 'armed, but the menu cannot open yet')
+        self.assertEqual(l.at, T)
+        self.assertTrue(self.latch(l, T + 60, owned=1, closed=1))
+        self.assertEqual((l.at, l.fired), (0, 1))
+        self.assertFalse(self.latch(l, T + 80, owned=1, closed=1), 'once')
+
+    def test_the_latch_lasts_2_s(self):
+        T = self.T
+        l = P1Latch()
+        self.latch(l, T, press=1)
+        self.assertTrue(self.latch(l, T + LATCH_MS, owned=1, closed=1), 'at the limit')
+        l = P1Latch()
+        self.latch(l, T, press=1)
+        self.assertFalse(self.latch(l, T + LATCH_MS + 1, owned=1, closed=1))
+        self.assertEqual((l.at, l.expired), (0, 1))
+
+    def test_what_drops_a_latched_press(self):
+        T = self.T
+        for name, kw in (('CANCEL in the gap', dict(cancel=1)), ('a native screen opened', dict(native_up=1)),
+                         ('the block lifted', dict(blocked=0))):
+            with self.subTest(name):
+                l = P1Latch()
+                self.latch(l, T, press=1)
+                self.assertFalse(self.latch(l, T + 20, **kw))
+                self.assertEqual(l.at, 0)
+                self.assertFalse(self.latch(l, T + 40, owned=1, closed=1))
+        l = P1Latch()
+        self.latch(l, T, press=1)
+        self.assertFalse(self.latch(l, T + 20, owned=1, closed=1, press=1), 'a press of its own decides')
+        self.assertEqual((l.at, l.fired), (0, 0))
+        l = P1Latch()
+        self.assertFalse(self.latch(l, T, press=1, blocked=0), 'nothing latched while the vanilla menu could open')
+        self.assertEqual(l.latched, 0)
+
+
+class PresentingLayerCase(tfe.LayerCase):
 
     PRESENTER = -1
     FRAME_MS = 16
@@ -1759,7 +2054,6 @@ class P1ArmLayerTest(tfe.LayerCase):
         super().beat(seats, firewall, dt)
 
     def miss(self, n):
-        """The next n frame slots are reached and not presented (OV-01's break_run)."""
         for _ in range(n):
             self.d.ILCT_FePresenterBreakRun()
             self.next_frame += self.FRAME_MS
@@ -1779,6 +2073,19 @@ class P1ArmLayerTest(tfe.LayerCase):
         self.d.ILCT_FeP1Arm(ctypes.addressof(a))
         return a
 
+
+class P1ArmLayerTest(PresentingLayerCase):
+
+    def setUp(self):
+        super().setUp()
+        declare(self.d)
+        self.d.ILCT_HideSetForced(0)
+        self.beat()
+
+    def tearDown(self):
+        self.d.ILCT_HideSetForced(1)
+        super().tearDown()
+
     def test_p1_starts_on_vanilla_and_arms_after_a_run(self):
         self.assertEqual(self.native(), 1, 'the module starts with P1 on the vanilla menu')
         self.press(1, tfe.A_CONFIRM)
@@ -1794,8 +2101,6 @@ class P1ArmLayerTest(tfe.LayerCase):
         self.assertEqual(self.arm_state().arms, 1)
 
     def test_confirm_on_the_arming_beat_is_the_games_alone(self):
-        """The firewall applied last beat's report (p1_menus 0) while this beat's CONFIRM was pressed, so the game got
-        it: seat 0 must not take it too (one pad, two menus)."""
         for _ in range(40):
             self.press(1, tfe.A_CONFIRM)
             if self.native() == 0:
@@ -1826,8 +2131,6 @@ class P1ArmLayerTest(tfe.LayerCase):
         self.assertEqual(self.fw().pulse, 0, 'never onto P1\'s vanilla menu')
 
     def test_missed_frames_do_not_hold_arming_back(self):
-        """Arming follows overlay_live, not the presenter's run: a frame missed now and then (a native
-        Target Info request, the D-pad focus panel) neither delays the arm nor disarms."""
         for k in range(40):
             if k % 8 == 0:
                 self.miss(1)
@@ -1854,8 +2157,6 @@ class P1ArmLayerTest(tfe.LayerCase):
         self.assertEqual(self.native(), 0, 'arms once it closed (the run is already long enough)')
 
     def test_give_back_once_not_live_for_over_250_ms(self):
-        """Real stamps: the overlay stops presenting (hook not called, swap chain gone). P1 stays armed through the
-        250 ms hysteresis and goes back to vanilla on the first beat after it."""
         self.arm()
         self.press(1, tfe.A_CONFIRM)
         self.assertEqual(self.seat(0).mode, tfe.LIST)
@@ -1875,7 +2176,6 @@ class P1ArmLayerTest(tfe.LayerCase):
         self.assertGreaterEqual(self.now - self.started, P1_ARM_MS)
 
     def test_missed_frames_keep_p1_armed(self):
-        """Two missed frames used to disarm P1 and bring the vanilla HUD back."""
         self.arm()
         self.press(1, tfe.A_CONFIRM)
         self.miss(1)
@@ -1902,7 +2202,6 @@ class P1ArmLayerTest(tfe.LayerCase):
         self.assertGreaterEqual(self.now - self.started, P1_ARM_MS, 're-arms once the run rebuilds')
 
     def test_a_refused_frame_gives_p1_back_at_once(self):
-        """P1's menu closed: a refused frame disarms (no hold); a full run inside 250 ms does not arm."""
         self.arm()
         self.d.ILCT_FePresenterFailed(self.now)             # device removed / back buffer unusable
         failed = self.now
@@ -1924,8 +2223,6 @@ class P1ArmLayerTest(tfe.LayerCase):
                          'an overlay failure under an open menu: the escalating hold')
 
     def test_empty_ready_frames_never_arm_after_a_refusal(self):
-        """A persistent back-buffer failure leaves only empty READY frames: they stamp the presenter but prove nothing,
-        so P1 stays on vanilla (its first A is never lost to a re-arm that cannot draw)."""
         self.d.ILCT_FePresenterFailed(self.now)
         self.present('ready')
         for _ in range(40):
@@ -1935,8 +2232,6 @@ class P1ArmLayerTest(tfe.LayerCase):
         self.arm()
 
     def test_a_legitimate_stock_leader_select_is_no_race(self):
-        """Armed; P1's character falls with nobody free: the layer stops owning P1 and the stock leader select (id 3)
-        opens legitimately. No hold, no escalation: seat 0 just takes no input while it is up."""
         self.arm()
         self.flags[0] = tfe.SEAT_FULL & ~tfe.SEATF['ALIVE']
         self.publish()
@@ -1954,7 +2249,6 @@ class P1ArmLayerTest(tfe.LayerCase):
         self.assertEqual(self.seat(0).mode, tfe.CLOSED, 'seat 0 takes no input while the stock select is up')
 
     def test_a_hitch_keeps_p1s_menu_open(self):
-        """A whole-game hitch: no frames for 160 ms. P1's open co-op menu survives it (the 250 ms hysteresis)."""
         self.arm()
         self.press(1, tfe.A_CONFIRM)
         self.present('off')
@@ -1986,8 +2280,6 @@ class P1ArmLayerTest(tfe.LayerCase):
         self.assertEqual(self.native(), 0, 'then the overlay earns it back')
 
     def test_wait_counts_p1_once_armed(self):
-        """Wait ALL (the default): with P1 on vanilla the only guest's menu pauses alone (P1NativeTest); armed, P1 is a
-        participant again, so the guest's menu alone does not, and both open do."""
         self.flags.pop(2)
         self.publish()
         self.arm()
@@ -2007,6 +2299,246 @@ class P1ArmLayerTest(tfe.LayerCase):
 def tf_gate() -> int:
     import test_coop_firewall as tf
     return tf.F_GATE
+
+
+def tf_refused_battle() -> int:
+    import test_coop_firewall as tf
+    return tf.REFUSED_BATTLE
+
+
+class VanillaBlockLayerTest(PresentingLayerCase):
+
+    def setUp(self):
+        super().setUp()
+        declare(self.d)
+        self.d.ILCT_HideSetForced(1)
+        self.d.ILCT_FeSetOverlayUsable(1)
+        self.beat()
+
+    def tearDown(self):
+        self.d.ILCT_FeSetOverlayUsable(-1)
+        self.d.ILCT_HideSetForced(1)
+        super().tearDown()
+
+    def diag(self) -> P1Diag:
+        v = P1Diag()
+        self.d.ILCT_FeP1Diag(ctypes.addressof(v))
+        return v
+
+    def gate(self) -> tuple:
+        r = self.fw()
+        return bool(r.head.flags & tf_gate()), r.refused & tf_refused_battle()
+
+    def main_menu(self):
+        self.arm()
+        self.publish(facts=tfe.FACT['CONTROL'] | tfe.FACT['MENU'])
+        self.present('hidden')
+        for _ in range(20):
+            self.beat()
+        self.assertEqual(self.native(), 1, 'disarmed under the main menu')
+        self.assertEqual(self.gate(), (True, tf_refused_battle()), 'blocked under the main menu')
+        self.beat(dt=5000)
+        self.publish()
+        self.beat()
+
+    def test_blocked_before_p1_ever_arms(self):
+        self.assertEqual(self.native(), 1, 'the module starts with P1 on the vanilla menu')
+        self.assertEqual(self.gate(), (True, tf_refused_battle()))
+        self.assertEqual(self.diag().blocked, 1)
+        self.assertEqual(self.fw().p1_mask, 0, "P1's buttons stay the game's: only the battle menu is refused")
+
+    def test_the_re_arm_gap_is_blocked(self):
+        self.main_menu()
+        for _ in range(5):
+            self.press(1, tfe.A_CONFIRM)
+            self.assertEqual(self.native(), 1)
+            self.assertEqual(self.gate(), (True, tf_refused_battle()), 'A in the gap: refused at FG-01/FG-02')
+
+    def test_auto_keeps_the_gap_open(self):
+        self.d.ILCT_HideSetForced(0)
+        self.main_menu_auto()
+
+    def main_menu_auto(self):
+        self.arm()
+        self.publish(facts=tfe.FACT['CONTROL'] | tfe.FACT['MENU'])
+        self.present('hidden')
+        for _ in range(20):
+            self.beat()
+        self.publish()
+        self.beat()
+        self.assertEqual((self.native(), self.gate()), (1, (False, 0)), 'Auto: the vanilla menu is P1s in the gap')
+
+    def test_a_closed_main_menu_re_arms_on_the_first_presented_frame(self):
+        self.main_menu()
+        self.present('on')
+        start = self.now
+        for _ in range(5):
+            self.beat()
+            if self.native() == 0:
+                break
+        self.assertEqual(self.native(), 0)
+        self.assertLess(self.now - start, P1_ARM_MS, 'no 250 ms streak after a native screen')
+
+    def test_a_refused_frame_in_the_gap_keeps_the_streak(self):
+        self.main_menu()
+        self.d.ILCT_FePresenterFailed(self.now)
+        self.beat()
+        self.present('on')
+        start = self.now
+        self.arm()
+        self.assertGreaterEqual(self.now - start, P1_ARM_MS)
+
+    def test_a_press_in_the_gap_opens_seat_0s_menu_once_p1_arms(self):
+        self.main_menu()
+        self.press(1, tfe.A_CONFIRM)
+        self.assertEqual((self.seat(0).mode, self.diag().latch_pending), (tfe.CLOSED, 1))
+        pressed = self.now
+        self.present('on')
+        for _ in range(30):
+            self.beat()
+            if self.seat(0).mode == tfe.LIST:
+                break
+        self.assertEqual(self.seat(0).mode, tfe.LIST, "the gap's A opened P1's co-op menu")
+        self.assertLessEqual(self.now - pressed, LATCH_MS)
+        self.assertEqual((self.diag().latch.fired, self.diag().latch_pending), (1, 0))
+
+    def test_a_press_older_than_2_s_is_dropped(self):
+        self.main_menu()
+        self.press(1, tfe.A_CONFIRM)
+        for _ in range(11):
+            self.beat(dt=200)
+        self.present('on')
+        for _ in range(20):                                # the quick re-arm lapsed too: the 250 ms streak
+            self.beat()
+        self.assertEqual(self.native(), 0)
+        self.assertEqual(self.seat(0).mode, tfe.CLOSED, 'too old: never replayed')
+        self.assertEqual(self.diag().latch.fired, 0)
+
+    def neither_ms(self, beats, each=None) -> int:
+        longest, since = 0, None
+        for k in range(beats):
+            if each is not None:
+                each(k)
+            self.beat()
+            neither = self.native() == 1 and self.gate()[1] != 0
+            if neither:
+                since = self.now if since is None else since
+                longest = max(longest, self.now - since)
+            else:
+                since = None
+        return longest
+
+    def test_a_give_back_hold_leaves_p1_without_a_menu_for_at_most_2_s(self):
+        self.arm()
+        self.press(1, tfe.A_CONFIRM)
+        self.assertEqual(self.seat(0).mode, tfe.LIST)
+        self.dropped = 0b1                                 # P1's window left out: the escalating 5 s hold
+        self.beat()
+        self.dropped = 0
+        self.beat()
+        a = self.arm_state()
+        self.assertEqual((self.native(), a.last_event, a.holds), (1, PA_HELD, 1))
+        self.assertEqual(self.gate(), (True, tf_refused_battle()), 'ours may still come back')
+        longest = self.neither_ms(300)
+        self.assertLessEqual(longest, BLOCK_FLOOR_MS + 40, 'ours or vanilla within 2 s')
+        self.assertGreaterEqual(longest, BLOCK_FLOOR_MS - 40, 'and not vanilla sooner')
+        self.assertGreater(self.now, a.hold_until)
+        self.assertEqual((self.native(), self.gate()), (0, (True, tf_refused_battle())),
+                         'the hold ended and P1 re-armed: blocked again')
+
+    def test_intermittent_refused_frames_keep_the_2_s_bound(self):
+        self.arm()
+        longest = self.neither_ms(250, each=lambda k: k % 10 == 0 and self.d.ILCT_FePresenterFailed(self.now))
+        self.assertLessEqual(longest, BLOCK_FLOOR_MS + 40, 'never neither menu for over 2 s')
+        self.assertEqual(self.native(), 1, 'instrument: refusals every 200 ms keep P1 from arming')
+        self.assertEqual(self.gate(), (False, 0), 'so the vanilla menu is P1s')
+        for _ in range(30):
+            self.beat()
+        self.assertEqual((self.native(), self.gate()), (0, (True, tf_refused_battle())),
+                         'the refusals stop: P1 re-arms and the block returns')
+
+    def test_armed_but_not_owned_keeps_the_2_s_bound(self):
+        self.arm()
+        self.flags[0] = tfe.SEAT_FULL & ~tfe.SEATF['ACTOR']
+        self.publish()
+
+        longest, since = 0, None
+        for _ in range(150):
+            self.beat()
+            neither = self.state().report.p1_menus == 0 and self.gate()[1] != 0
+            if neither:
+                since = self.now if since is None else since
+                longest = max(longest, self.now - since)
+            else:
+                since = None
+        self.assertEqual(self.native(), 0, 'instrument: P1 is armed')
+        self.assertLessEqual(longest, BLOCK_FLOOR_MS + 40)
+        self.assertEqual(self.gate(), (False, 0), 'the vanilla menu is P1s')
+        self.flags[0] = tfe.SEAT_FULL
+        self.publish()
+        for _ in range(3):
+            self.beat()
+        self.assertEqual(self.gate(), (True, tf_refused_battle()), 'owned again: blocked')
+
+    def lift_with_the_overlay_gone(self):
+        self.present('off')
+        for _ in range(BLOCK_FLOOR_MS // 200 + 5):
+            self.beat(dt=200)
+        self.assertEqual((self.native(), self.gate()), (1, (False, 0)), 'lifted')
+
+    def test_p1s_own_vanilla_menu_keeps_the_lift(self):
+        self.lift_with_the_overlay_gone()
+        self.publish(facts=tfe.FACT['CONTROL'] | tfe.FACT['MENU'])
+        self.d.ILCT_FeSetScreen(0x8)                       # P1 uses its vanilla battle menu
+        for _ in range(20):
+            self.beat()
+            self.assertEqual(self.gate(), (False, 0), 'never refused mid-use')
+        self.publish()
+        self.d.ILCT_FeSetScreen(0)
+        for _ in range(5):
+            self.beat()
+            self.assertEqual(self.gate(), (False, 0), 'closing it costs no new 2 s')
+        self.present('on')
+        self.arm()
+        self.beat()
+        self.assertEqual(self.gate(), (True, tf_refused_battle()), 'P1 armed and owned: blocked again')
+
+    def test_a_control_blip_does_not_restart_the_floor(self):
+        self.arm()
+        self.present('off')
+        while self.state().report.p1_menus != 0:
+            self.beat()
+        start = self.now                                   # the first report that does not give P1 to the co-op menus
+        while self.now - start < 1500:
+            self.beat()
+        self.publish(facts=0)                              # control gone for 100 ms
+        for _ in range(5):
+            self.beat()
+        self.publish()
+        lifted_at = None
+        for _ in range(60):
+            self.beat()
+            if self.gate() == (False, 0):
+                lifted_at = self.now
+                break
+        self.assertIsNotNone(lifted_at)
+        self.assertLessEqual(lifted_at - start, BLOCK_FLOOR_MS + 100 + 60, 'the blip paused the floor, not reset it')
+        self.assertGreaterEqual(lifted_at - start, BLOCK_FLOOR_MS + 100 - 40, 'and the blip itself was not counted')
+
+    def test_fail_open_when_the_co_op_menu_cannot_come_back(self):
+        self.d.ILCT_FeSetOverlayUsable(0)
+        self.beat()
+        self.beat()
+        self.assertEqual(self.gate(), (False, 0), 'the overlay unusable: the vanilla menu is P1s')
+        self.d.ILCT_FeSetOverlayUsable(1)
+        self.beat()
+        self.beat()
+        self.assertEqual(self.gate(), (True, tf_refused_battle()), 'instrument')
+        self.present('off')
+        for _ in range(BLOCK_FLOOR_MS // 200 + 5):   # 250 ms to disarm, then the floor
+            self.beat(dt=200)
+        self.assertEqual((self.native(), self.gate()), (1, (False, 0)),
+                         'the field open 2 s with nothing presented: the vanilla menu is P1s')
 
 
 if __name__ == '__main__':

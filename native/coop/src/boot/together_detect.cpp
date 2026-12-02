@@ -1,7 +1,4 @@
-// Ivalice Legacy co-op module: detection of an installed Ivalice Together (see together_detect.h).
-//
-// The names below are the other mod's own product markers, taken from its removal inventory (the files it
-// installed) and from the coexistence rules of the co-op design. They appear only in this file.
+// The names below are that mod's own markers, taken from the files it installs.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -34,7 +31,7 @@ constexpr uintptr_t SCAN_END = 0x80000000;    // NOTADDR: the low 2 GiB, where r
 constexpr uintptr_t GRANULARITY = 0x10000;    // NOTADDR: allocation granularity
 constexpr uint32_t PATH_CAP = 1024;
 
-// Appends ASCII `text` to `dst` (wide, NUL-terminated). False if it does not fit.
+// False if it does not fit.
 bool append_ascii(wchar_t* dst, uint32_t cap, const char* text)
 {
     uint32_t n = 0;
@@ -83,7 +80,7 @@ bool append_decimal(wchar_t* dst, uint32_t cap, uint32_t value)
     return append_ascii(dst, cap, text);
 }
 
-// present / absent / uncertain (counted as present)
+// UNCERTAIN counts as present.
 enum probe_result { ABSENT = 0, PRESENT = 1, UNCERTAIN = 2 };
 
 probe_result check_file(const wchar_t* x64_dir, const char* relative)
@@ -124,8 +121,7 @@ probe_result check_mutex(const char* prefix, uint32_t pid)
         CloseHandle(mutex);
         return PRESENT;
     }
-    // Only "no such object" proves absence. Access denied, a different object type under that name, or a
-    // transient failure is uncertainty, and uncertainty never authorizes arming.
+    // Only "no such object" proves absence; any other failure is uncertainty, which never authorizes arming.
     return GetLastError() == ERROR_FILE_NOT_FOUND ? ABSENT : UNCERTAIN;
 }
 
@@ -139,8 +135,7 @@ bool readable(const MEMORY_BASIC_INFORMATION& info)
            p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY;
 }
 
-// One pass over the low 2 GiB: every committed, readable allocation base on a 64 KiB boundary is compared with
-// each region marker at its offset.
+// Every committed, readable allocation base on a 64 KiB boundary in the low 2 GiB is compared with each region marker.
 uint32_t scan_regions()
 {
     uint32_t found = 0;
@@ -170,7 +165,7 @@ uint32_t scan_regions()
     return found;
 }
 
-}  // namespace
+}
 
 uint32_t marker_count()
 {
@@ -204,7 +199,7 @@ uint32_t detect_together(const wchar_t* x64_dir, uint32_t pid)
         if (r != ABSENT) {
             found |= m.bit;
         }
-        // A residue check that cannot decide stays residue: it never blocks on its own.
+        // A residue check that cannot decide never blocks on its own.
         if (r == UNCERTAIN && (m.bit & TOGETHER_BLOCKING) != 0) {
             found |= TOGETHER_UNCERTAIN;
         }
@@ -212,4 +207,4 @@ uint32_t detect_together(const wchar_t* x64_dir, uint32_t pid)
     return found | scan_regions();
 }
 
-}  // namespace ilc::boot
+}

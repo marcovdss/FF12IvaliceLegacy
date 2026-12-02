@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the session core (see session.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -19,10 +18,10 @@ constexpr uint64_t IDENTITY_SETTLE_MS = 200;  // a party-derived identity change
 constexpr uint64_t SCAN_RETRY_MS = 60;        // rescan sooner while a seat's character has no actor
 constexpr uint8_t NO_SLOT = 0xFF;
 
-// The kill switch (any thread; read at each step). Outside `core`, so a restart keeps it.
+// Kill switch; outside `core` so a restart keeps it.
 volatile uint32_t g_live_off = 0;
 
-// A seat change the party subsystem made in the game, waiting for the next step (under g_config_lock).
+// Under g_config_lock.
 adoption g_posted;
 uint8_t g_posted_valid = 0;
 uint32_t g_posted_tries = 0;
@@ -37,7 +36,7 @@ struct core {
     uintptr_t image_base;
     seat_config staged;        // under g_config_lock
     seat_config cfg;           // co-op thread
-    uint32_t live_parked;      // under g_config_lock (bit s)
+    uint32_t live_parked;      // under g_config_lock
     identity configured;
     identity live;
     world_epochs worlds;
@@ -53,9 +52,9 @@ struct core {
     uint32_t world_epoch;
     uint64_t generation;
     uint64_t layout_hash;
-    identity pending;          // a party-derived identity waiting to settle
+    identity pending;          // waiting to settle
     uint8_t pending_valid;
-    int8_t ko_seat;            // the last KO promotion classification (kept through an unknown P1 sample)
+    int8_t ko_seat;            // kept through an unknown P1 sample
     uint64_t pending_since_ms;
     world_sample world;
     world_view view;
@@ -74,8 +73,9 @@ patch::record_slot<session_record> g_slot;
 volatile uint32_t g_epoch = 0;
 volatile uint64_t g_generation = 0;
 volatile int32_t g_force_movement_live = -1;
-volatile uint32_t g_p1_native = 1;   // session.h set_p1_native: on in the module, off after test_reset()
+volatile uint32_t g_p1_native = 1;   // off after test_reset()
 counters g_counters;
+volatile uint32_t g_epoch_cause = 0;
 
 void bump(volatile uint64_t& c, uint64_t n = 1)
 {
@@ -94,13 +94,13 @@ identity identity_of(const seat_config& c)
     for (uint32_t s = 0; s < SEATS; ++s) {
         id.member[s] = MEMBER_NONE;
     }
-    // P1: a fixed character, or AUTO = whoever leads (resolved from the live party; Vaan only as a fallback).
+    // AUTO = whoever leads, Vaan only as a fallback.
     id.member[0] = c.character[0] < REGULARS ? c.character[0] : 0;
     id.in_session = 1;
     for (uint32_t s = 1; s < ACTIVE_SEATS; ++s) {
         const uint8_t ch = c.character[s];
         if ((c.has_input & (1u << s)) == 0 || ch == ILC_CHAR_NONE) {
-            continue;  // no input, or a guest who sits out without a character
+            continue;  // no input, or a guest sitting out without a character
         }
         id.in_session |= static_cast<uint8_t>(1u << s);
         id.member[s] = ch < REGULARS ? ch : MEMBER_NONE;  // AUTO: filled from the party
@@ -158,7 +158,6 @@ void push_effect(uint32_t epoch, const effect& fx)
     ReleaseSRWLockExclusive(&g_effect_lock);
 }
 
-// What the follower release logic needs to know about one incarnation this pass.
 follower_sample observe(game_reader& r, const core& c, const owner_token& token)
 {
     follower_sample s;
@@ -221,7 +220,7 @@ follower_sample observe(game_reader& r, const core& c, const owner_token& token)
     return s;
 }
 
-// The acquire boundary: the token must still be the live actor (same handle, same physics, same world).
+// Same handle, same physics, same world.
 bool still_current(game_reader& r, const owner_token& t, uint32_t world_epoch)
 {
     uint32_t handle = 0;
@@ -239,7 +238,6 @@ uint64_t fnv(uint64_t h, const void* data, size_t n)
     return h;
 }
 
-// A posted seat change: adopted at once when this step's world read agrees with it (see session.h).
 void adopt_posted(core& c, const world_sample& w)
 {
     AcquireSRWLockExclusive(&g_config_lock);
@@ -254,7 +252,7 @@ void adopt_posted(core& c, const world_sample& w)
     if (a.epoch != c.session_epoch || !w.roots || a.leader == MEMBER_NONE) {
         verdict = DROP;
     } else if (w.leader != a.leader) {
-        verdict = KEEP;  // this read may predate the change; a few steps decide
+        verdict = KEEP;  // this read may predate the change
     }
     for (uint32_t s = 0; s < SEATS && verdict == ADOPT; ++s) {
         if ((a.mask & (1u << s)) == 0) {
@@ -318,7 +316,7 @@ void refresh_party(game_reader& r, core& c, uint64_t now)
             scan = true;
         }
     }
-    // A seat whose character is in both layouts but has no actor (a read gap or a rebuild): look again soon.
+    // In both layouts but no actor (read gap or rebuild): look again soon.
     for (uint32_t s = 0; s < ACTIVE_SEATS && !scan; ++s) {
         const uint16_t m = c.live.member[s];
         if (seat_in_session(c.live, s) && m != MEMBER_NONE && member_in_both(m, c.world.current, c.world.ui) &&
@@ -336,7 +334,7 @@ void refresh_party(game_reader& r, core& c, uint64_t now)
     bump(g_counters.scans);
 }
 
-}  // namespace
+}
 
 void start(uintptr_t image_base, uint64_t now_ms)
 {
@@ -379,7 +377,6 @@ void start(uintptr_t image_base, uint64_t now_ms)
 void configure(const seat_config& cfg)
 {
     seat_config c = cfg;
-    // Seats at or above the cap never take part, whatever the record says.
     const uint8_t cap = static_cast<uint8_t>((1u << ACTIVE_SEATS) - 1u);
     c.has_input &= cap;
     c.parked &= cap;
@@ -440,12 +437,9 @@ void step(uint64_t now)
     const uint32_t live_parked = c.live_parked;
     const uint8_t settings_enabled = c.staged.enabled;
     ReleaseSRWLockExclusive(&g_config_lock);
-    // The kill switch: co-op off now, whatever the settings say; back on restores the settings' value. It is not a
-    // seat change, so it never re-resolves who controls whom.
+    // Kill switch: not a seat change, so it never re-resolves who controls whom.
     c.cfg.enabled = __atomic_load_n(&g_live_off, __ATOMIC_ACQUIRE) != 0 ? 0 : settings_enabled;
-    // A settings record changes seat identity only through a seat's character or input. Colours, sounds, park and
-    // the switch never touch who controls whom; a seat whose own fields did not change keeps its live character
-    // (an AUTO fill, an adopted swap). Changed seats are resolved against the party once it has been read.
+    // Only a seat's character or input fields change identity; unchanged seats keep their live character.
     bool reresolve = false;
     identity base = c.live;
     if (reconfigure) {
@@ -465,7 +459,7 @@ void step(uint64_t now)
 
     game_reader r(c.image_base);
     sample_world(r, &c.world);
-    c.world.p1_native = p1_native() ? 1 : 0;   // the policy reads the switch from the sample (it stays pure)
+    c.world.p1_native = p1_native() ? 1 : 0;   // keeps the policy pure
     const world_sample& w = c.world;
     if (reresolve) {
         identity resolved;
@@ -476,9 +470,7 @@ void step(uint64_t now)
     adopt_posted(c, w);
     refresh_party(r, c, now);
 
-    // P1's own character: is it available to lead (alive, no command-blocking status)? A KO promotion (the game
-    // made a guest's character leader because P1 is down) is not a seat swap; an unknown sample keeps the last
-    // classification instead of inventing one.
+    // A KO promotion is not a seat swap; an unknown sample keeps the last classification.
     const uint16_t p1_member = c.live.member[0];
     const party_actor* p1_actor = actor_for(c, p1_member);
     const bool p1_present = w.roots && member_in_both(p1_member, w.current, w.ui);
@@ -497,8 +489,7 @@ void step(uint64_t now)
     }
     const bool uncertain_leader = p1_available == T_UNKNOWN && p1_present && leader_is_guest;
 
-    // Adopt a party or leader change (the game's, a story script's, another mod's) once it has held for
-    // IDENTITY_SETTLE_MS: leader, status and layout words are published separately and must settle first.
+    // Leader, status and layout words publish separately, so a party change must hold IDENTITY_SETTLE_MS.
     identity candidate;
     if (c.cfg.enabled && ko_seat == NO_SEAT && !uncertain_leader &&
         identity_from_party_prefer(c.live, &c.configured, w, &candidate)) {
@@ -519,16 +510,20 @@ void step(uint64_t now)
     evaluate_world(c.live, w, materialized, &c.view);
     const world_view& v = c.view;
 
-    // Epochs. The world epoch counts coherent worlds; the session epoch moves at every boundary either way.
     const bool valid = world_valid(v);
     c.world_epoch = c.worlds.observe(valid, v.battle_state, v.location);
     if (valid != (c.last_valid != 0) || (valid && (v.battle_state != c.sig_a || v.location != c.sig_b))) {
         if (c.session_epoch == 0xFFFFFFFFu) {  // NOTADDR: wrap
-            c.session_epoch = FIRST_EPOCH;  // wrap without ever reaching 0
+            c.session_epoch = FIRST_EPOCH;  // never 0
         }
         ++c.session_epoch;
         bump(g_counters.epoch_bumps);
-        invalidate_game_regions();  // a new world: the hot readers probe their regions afresh
+        const uint32_t cause = (valid ? EPOCH_NOW_VALID : 0u) | (c.last_valid != 0 ? EPOCH_WAS_VALID : 0u) |
+                               (valid && c.last_valid != 0 ? EPOCH_NEW_WORLD : 0u) |
+                               (v.loading != 0 ? EPOCH_LOADING : 0u) | (v.cutscene != 0 ? EPOCH_CUTSCENE : 0u) |
+                               static_cast<uint32_t>(v.reason) << 8;
+        __atomic_store_n(&g_epoch_cause, cause, __ATOMIC_RELEASE);
+        invalidate_game_regions();  // the hot readers probe their regions afresh
         c.force_scan = 1;
     }
     c.last_valid = valid ? 1 : 0;
@@ -537,7 +532,6 @@ void step(uint64_t now)
         c.sig_b = v.location;
     }
 
-    // Per seat: actor, liveness, token.
     const uint32_t manual = manual_seats(c, live_parked);
     seat_entry seats[SEATS];
     owner_token token[SEATS];
@@ -559,8 +553,7 @@ void step(uint64_t now)
         }
         e.member = c.live.member[s];
         if (e.member == MEMBER_NONE) {
-            // Benched: playing, but no member was free for it. It claims one (its preference first) as soon as
-            // the party has one nobody controls.
+            // Benched: claims a free member (its preference first) as soon as one appears.
             if (s != 0 && c.cfg.enabled && (c.cfg.parked & (1u << s)) == 0 && (live_parked & (1u << s)) == 0) {
                 e.flags |= SEATF_BENCHED;
             }
@@ -597,7 +590,6 @@ void step(uint64_t now)
         }
     }
 
-    // Lifecycle, KO promotion, session movement.
     tri guest_alive[SEATS - 1];
     bool guest_present[SEATS - 1];
     uint32_t present_mask = 0;
@@ -613,7 +605,6 @@ void step(uint64_t now)
     const bool session_move = guest_may_move(v, c.live, w, present_mask);
     const movement_flags mf = movement_control(c.life.movement, session_move, false, false);
 
-    // The whole active party down: the game's own recovery owns input.
     tri party_alive[4];
     uint32_t party_count = 0;
     for (uint32_t k = 0; k < 4; ++k) {
@@ -623,7 +614,7 @@ void step(uint64_t now)
     }
     const bool down = w.roots && party_down(party_alive, party_count);
 
-    // Desired owners (guests only; P1 is never steered by the module).
+    // Guests only; P1 is never steered by the module.
     owner_token desired[SEATS];
     uint8_t has_desired[SEATS] = {};
     uint8_t eligible[SEATS] = {};
@@ -640,7 +631,7 @@ void step(uint64_t now)
         f.enabled = mf.ownership && is_manual;
         f.alive = alive[s];
         f.actor_present = (e.flags & SEATF_ACTOR) != 0;
-        f.identity_current = 1;  // the actor was resolved for this pass's character, never from an older one
+        f.identity_current = 1;  // resolved for this pass's character, never an older one
         f.layout_coherent = (e.flags & SEATF_COHERENT) != 0;
         f.allow_leader = allow_leader;
         f.member = e.member;
@@ -670,7 +661,6 @@ void step(uint64_t now)
         eligible[s] = has_desired[s];
     }
 
-    // Observations for every owned or releasing incarnation, then the plan.
     follower_sample samples[SEATS + INTENTS_MAX];
     uint32_t sample_count = 0;
     for (uint32_t s = 0; s < SEATS; ++s) {
@@ -690,7 +680,7 @@ void step(uint64_t now)
     fx.dropped = 0;
     plan_ownership(c.owners, desired, has_desired, eligible, seen, now, c.world_epoch, fx);
     advance_intents(c.owners, seen, now, c.world_epoch, fx);
-    // Revalidate every acquire against the live actor before it counts; a failed transfer gets its intent back.
+    // A failed transfer gets its intent back.
     for (uint32_t i = 0; i < fx.count; ++i) {
         const effect& e = fx.item[i];
         if (e.kind == FX_ACQUIRE && !still_current(r, e.token, c.world_epoch)) {
@@ -725,7 +715,6 @@ void step(uint64_t now)
         seats[0].flags |= SEATF_MENU;
     }
 
-    // Phase and gates.
     uint32_t phase = PHASE_FIELD;
     if (!w.roots) {
         phase = PHASE_NO_WORLD;
@@ -757,7 +746,7 @@ void step(uint64_t now)
     gates |= (valid && session_move && steers != 0 && !down) ? GATE_INTERACTION : 0u;
     gates |= down ? GATE_PARTY_DOWN : 0u;
 
-    // The session generation: any change in who steers what (or a new epoch) makes older jobs stale.
+    // Any change in who steers what, or a new epoch, makes older jobs stale.
     uint64_t h = 0xCBF29CE484222325ull;  // NOTADDR: FNV-1a offset basis
     h = fnv(h, &c.session_epoch, sizeof(c.session_epoch));
     for (uint32_t s = 0; s < SEATS; ++s) {
@@ -788,8 +777,7 @@ void step(uint64_t now)
     rec.phase = static_cast<uint8_t>(phase);
     rec.reason = v.reason;
     memcpy(rec.seat, seats, sizeof(rec.seat));
-    // The generation goes to the queue before the record names it, so a job made from this record is never older
-    // than the queue's view.
+    // Before the record names it, so a job made from this record is never older than the queue's view.
     gtq::set_generation(c.generation);
     gtq::set_world(c.session_epoch, valid);
     __atomic_store_n(&g_generation, c.generation, __ATOMIC_RELEASE);
@@ -810,6 +798,11 @@ void stop()
 uint32_t epoch()
 {
     return __atomic_load_n(&g_epoch, __ATOMIC_ACQUIRE);
+}
+
+uint32_t epoch_cause()
+{
+    return __atomic_load_n(&g_epoch_cause, __ATOMIC_ACQUIRE);
 }
 
 uint64_t generation()
@@ -909,6 +902,7 @@ void test_reset()
     ReleaseSRWLockExclusive(&g_config_lock);
     __atomic_store_n(&g_adopted_seq, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_adoptions_dropped, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_epoch_cause, 0u, __ATOMIC_RELEASE);
     AcquireSRWLockExclusive(&g_effect_lock);
     memset(g_ring, 0, sizeof(g_ring));
     g_ring_head = 0;
@@ -917,11 +911,11 @@ void test_reset()
     g_slot.withdraw();
     gtq::set_world(0, false);
     __atomic_store_n(&g_force_movement_live, -1, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_p1_native, 0u, __ATOMIC_RELEASE);   // host tests: the pre-p1_native behaviour unless set
+    __atomic_store_n(&g_p1_native, 0u, __ATOMIC_RELEASE);   // host tests
     __atomic_store_n(&g_live_off, 0u, __ATOMIC_RELAXED);
     __atomic_store_n(&g_epoch, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_generation, 0ull, __ATOMIC_RELEASE);
     memset(&g_counters, 0, sizeof(g_counters));
 }
 
-}  // namespace ilc::session
+}

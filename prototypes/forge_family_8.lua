@@ -1,5 +1,4 @@
--- Forge config/functions/8.lua: Family Counterflow (prototypes/family_identities.lua). The pole
--- wielder's counter chance doubles before the original rolls it; any other defender is untouched.
+-- Forge 8: Family Counterflow on the defender's counter roll.
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/8.lua', 't', _ENV))()
 local Family = rawget(_G, 'IvaliceLegacyFamily')
 if not Family then

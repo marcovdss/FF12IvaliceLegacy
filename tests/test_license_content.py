@@ -1,4 +1,3 @@
-"""Moves of equipment between license nodes and license renames."""
 import copy
 import json
 import os

@@ -1,4 +1,3 @@
-"""No-game contracts for the charge pushback mechanism probe; native persistence is what the probe measures."""
 from pathlib import Path
 import unittest
 

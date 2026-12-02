@@ -1,7 +1,5 @@
-// Ivalice Legacy co-op module, host tests only: action costs, Legacy's MP economy and help lines (ILCT_Cost*, ILCT_Help*).
-//
-// The cost functions run on the menu exports' tables (testsupport/menu_tests.cpp). A sweep re-costs one action row over
-// every base cost 0..255 and returns 256 results, so a test compares whole rows with the game's code run in unicorn.
+// Host tests only: costs, the MP economy and help lines. Sweeps re-cost one row over every base 0..255 for comparison
+// with the game's code in unicorn.
 #include <string.h>
 
 #include "hud/menus_draw.h"
@@ -42,7 +40,7 @@ int32_t run(uint32_t fn, const catalog_tables& t, uint32_t action, const seat_st
     }
 }
 
-// The help double for the view tests: "help <action>" while on, nothing (the view's own line) while off.
+// "help <action>" while on; the view's own line while off.
 uint32_t g_help_on = 0;
 bool test_name(void*, uint32_t action, char* out, uint32_t cap)
 {
@@ -73,11 +71,11 @@ bool test_help(void*, uint32_t action, char* out, uint32_t cap)
     return fit_text(text, out, cap) != 0;
 }
 
-}  // namespace
+}
 
 extern "C" {
 
-// Re-cost `action` (menu kind `kind`) with every base 0..255 and run one cost function for each: out[256].
+// out[256].
 void ILCT_CostSweep(uint32_t fn, uint32_t action, uint32_t kind, const seat_state* st, int32_t* out)
 {
     catalog_tables& t = *menu_test_tables();
@@ -94,7 +92,6 @@ void ILCT_CostSweep(uint32_t fn, uint32_t action, uint32_t kind, const seat_stat
     t.actions[action] = saved;
 }
 
-// The same with the admission's cost verdict.
 void ILCT_CostAdmissionSweep(uint32_t action, uint32_t kind, const seat_state* st, int32_t gil, int32_t* out)
 {
     catalog_tables& t = *menu_test_tables();
@@ -130,7 +127,7 @@ int32_t ILCT_CostEconomyTotal(int32_t base, uint32_t magick, const ilc_economy* 
     return economy_total(base, magick, *p);
 }
 
-// Legacy's surcharge for every listed cost 0..255 of a Magick row (kind 1) at one Magick: out[256].
+// One Magick row (kind 1) at one Magick: out[256].
 void ILCT_CostSurchargeSweep(uint32_t action, const seat_state* st, const ilc_economy* p, int32_t* out)
 {
     catalog_tables& t = *menu_test_tables();
@@ -159,7 +156,7 @@ uint32_t ILCT_HelpStrip(const uint8_t* in, uint32_t n, uint8_t* out, uint32_t ca
 
 uint32_t ILCT_HelpFit(const char* in, char* out, uint32_t cap) { return fit_text(in, out, cap); }
 
-// An action's help through the live reader on a synthetic image: the bytes (tokens removed), *where = the text.
+// Tokens removed; *where = the text.
 uint32_t ILCT_HelpLive(uint64_t image_base, uint32_t action, uint8_t* out, uint32_t cap, uint64_t* where)
 {
     session::game_reader r(static_cast<uintptr_t>(image_base));
@@ -183,8 +180,6 @@ uint64_t ILCT_HelpAt(uint64_t image_base, uint32_t id)
     return help_text_at(r, id);
 }
 
-// A menu test seat's window help line with the help double on or off (the view's choice between the game's help and
-// its own lines).
 void ILCT_HelpSeatLine(uint32_t test_seat, uint32_t help_on, char* out, uint32_t cap)
 {
     const seat_menu* sm = menu_test_seat(test_seat);
@@ -196,7 +191,7 @@ void ILCT_HelpSeatLine(uint32_t test_seat, uint32_t help_on, char* out, uint32_t
                                               nullptr,
                                               sm != nullptr ? sm->member : uint16_t{0},
                                               1,
-                                              {}};
+                                              0, 0, 0, 0};
     static hud::menus_draw::seat_view view;
     memset(&view, 0, sizeof(view));
     hud::menus_draw::build_seat(src, n, &view);
@@ -206,7 +201,7 @@ void ILCT_HelpSeatLine(uint32_t test_seat, uint32_t help_on, char* out, uint32_t
     out[k] = '\0';
 }
 
-// The view's live help line on a synthetic image (decoded and fitted), as the menus show it.
+// Decoded and fitted, as the menus show it.
 int32_t ILCT_HelpViewLine(uint64_t image_base, uint32_t action, char* out, uint32_t cap)
 {
     hud::menus_draw::test_set_image_base(static_cast<uintptr_t>(image_base));

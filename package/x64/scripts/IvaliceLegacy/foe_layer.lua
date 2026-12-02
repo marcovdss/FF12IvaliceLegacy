@@ -1,24 +1,5 @@
--- Ivalice Legacy: the enemy layer (scripts/IvaliceLegacy/foe_layer.lua). Loaded by scripts/IvaliceLegacyFoes.lua.
---
--- Legacy's own layer on the Instanced Foes API. Dynamic Bosses 1.0.2 and Instanced Foes stay exactly as their authors
--- ship them; Legacy is built on them and owns no copy of their files. Nothing is taken from Dynamic Bosses' source:
--- its behaviour is read from its documentation, its settings file (read-only) and its kind list Foes.lua (data only).
---
--- Every spawn (SPAWN, RESPAWN_NEW_UNIT) is queued, claimed once, and handled in a settle pass one millisecond later,
--- after every other mod's spawn listener has run, whatever the order they were registered in. The pass finds each foe
--- again by its life id and then:
---   * a common foe Dynamic Bosses crowned (permanent Protect, Shell, Bravery and Faith): offence to 1.25 x the party,
---     and its AI back on a guarded script (foe_crown.lua);
---   * a main-story boss (story_bosses.lua): Legacy's crown, written here (foe_crown.lua); a boss with an entry in the
---     generated crown_table.lua takes its authored crown (fixed kind and aura, its statuses, offence mirror, Defence);
---   * any other foe Dynamic Bosses does not roll itself, by its kind in Foes.lua (decision D-1): every kind rolls HP and
---     MP x1-1.5 and size x0.95-1.10; only commons also roll Vitality and Defence (marks, bosses and Kings keep both)
---     and get a faint tint; Kings get the threat floor;
---   * every hostile foe of the main game (not Trial Mode): its EXP is scaled so that, under Full Party EXP Share, each
---     member earns what a native active member would (see L.shareExp).
--- Legacy ships Dynamic Bosses' settings with randomizeCommons 0 and ignore bosses/marks/rare games 1, so Dynamic
--- Bosses only crowns commons; this layer re-reads that file at start and on every map change and rolls a kind only
--- when Dynamic Bosses does not, so nothing is rolled twice.
+-- Enemy layer on the Instanced Foes API: crowns, HP/MP/size rolls, tints and EXP share. Spawns settle 1 ms later so every
+-- other spawn listener has run; a kind is rolled only when Dynamic Bosses does not roll it.
 local L = {version = '0.1.0'}
 
 local function log(text) print('Legacy foes: ' .. text) end
@@ -35,13 +16,12 @@ L.AREA_TABLE = 0x02ADD100
 -- dispatcher 0x321190 case 3): valid while the byte at VA 0x2098E20 has bit 0 set and the table pointer at VA
 -- 0x2098E58 is non-null; the value is the u16 at index 0 of that table.
 L.STORY_FLAG, L.STORY_TABLE = 0x02098E20, 0x02098E58
--- Trial Mode stages are the locations of the tri_a01..tri_t05 maps. Static check of the Steam exe (1.0.4.0) against its
--- location-to-map table (VA 0x1EE23A0): those maps fill exactly the ids 1155..1311 and no other location. L.trialPredicate
--- stays as the hook for a better test. Unreadable location: unknown, which blocks the story crown.
+-- Trial Mode stages: maps tri_a01..tri_t05 fill exactly location ids 1155..1311 (location-to-map table VA 0x1EE23A0).
+-- An unreadable location is unknown, which blocks the story crown.
 L.TRIAL_FIRST, L.TRIAL_LAST = 1155, 1311
--- Dynamic Bosses publishes a ready flag on Instanced Foes' pattern; the name is inferred, and only logged.
+-- Dynamic Bosses' ready flag follows Instanced Foes' naming; the name is inferred and only logged.
 L.DYNAMIC_FLAG = 'fehdead_dynamicbosses.ready'
--- No verified story value marks "the very beginning", so no opening is exempt (0 = nothing exempt).
+-- No story value marks the opening, so nothing is exempt (0).
 L.QUIET_BELOW_STORY = 0
 
 L.DYNAMIC_SETTINGS = 'scripts/config/DynamicFoes/modMenu.json'
@@ -55,16 +35,15 @@ L.KING_FLOOR = {offence = 1.25, other = 1}
 
 -- EXP: the divisor a native party has (three active members) and the bounds of the scale factor.
 L.EXP = {native = 3, low = 0.25, high = 9}
--- () -> the number of members Full Party EXP Share divides by, and () -> the guests among them; both nil while Full Party
--- EXP Share is not detected. The defaults are L.readEligible and L.readGuests below; a test may inject others.
+-- () -> members Full Party EXP Share divides by, and () -> its guests; nil while it is not detected. Injectable.
 L.eligibleReader = nil
 L.guestReader = nil
-L.memberReader = nil     -- () -> the active non-guest members; Instanced Foes' party count is the fallback
+L.memberReader = nil
 
 L.settings = {crownStoryBosses = 1, storyHp = 0, foeVariation = 1, foeTint = 1, kingThreat = 1, expShare = 1}
-L.dynamic = nil          -- Dynamic Bosses' settings, nil while unreadable
-L.kinds = nil            -- Foes.lua
-L.crownTable = {}        -- crown_table.lua: authored story-boss crowns by unit name id
+L.dynamic = nil
+L.kinds = nil
+L.crownTable = {}
 L.rng = {
   uniform = function(low, high) return low + (high - low) * math.random() end,
   int = function(low, high) return math.random(low, high) end,
@@ -93,8 +72,7 @@ function L.isTown(location)
   return (word >> 15) & 1 == 1
 end
 
--- L.trialPredicate is the hook for a verified Trial Mode test (location -> boolean); until one is installed the id
--- range decides. A predicate that errors or answers a non-boolean counts as unknown, which fails closed.
+-- L.trialPredicate (location -> boolean) may replace the id range; an error or non-boolean counts as unknown.
 L.trialPredicate = nil
 
 function L.isTrial(location)
@@ -121,7 +99,7 @@ local function integerIn(value, low, high, fallback)
   return value
 end
 
--- Dynamic Bosses' file, read only. nil when it cannot be read as a table with the five keys this layer depends on.
+-- nil unless a table with the five keys this layer depends on.
 function L.readDynamic()
   local data = config and config.loadJson and config.loadJson(L.DYNAMIC_SETTINGS)
   if type(data) ~= 'table' then return nil end
@@ -155,7 +133,7 @@ function L.refreshDynamic()
   return true
 end
 
--- Does Dynamic Bosses roll this kind itself? (rolling = no second roll here). Allies are never touched here.
+-- Does Dynamic Bosses roll this kind itself? Allies are never touched.
 function L.dynamicRolls(kind)
   local d = L.dynamic
   if not d then return true end
@@ -189,8 +167,7 @@ function L.saveOwnSettings()
 end
 
 -- ---------------------------------------------------------------- one foe
--- HP and MP for every kind this layer rolls; Vitality and Defence only for commons (decision D-1: a mark, a boss or a
--- King is carved by hand and keeps both exactly as carved).
+-- HP and MP for every rolled kind; Vitality and Defence only for commons (marks, bosses and Kings keep their values).
 local function draw(foe, kind)
   local stats, extra = foe.defaultStats, foe.additiveStats
   local names = {{'maxHp', 1000000000}, {'maxMp', 999}}
@@ -234,18 +211,15 @@ local function note(text)
 end
 
 -- ---------------------------------------------------------------- EXP share
--- Full Party EXP Share divides each foe's EXP pool over every eligible member (reserves too), where a native party
--- divides it over its active members: three, plus guests. Multiplying the foe's EXP by eligible / (min(members, 3) +
--- guests) gives each member what a native active member would earn, whatever the party size (Legacy has four members).
--- The bounds keep a misread count from producing an absurd reward.
+-- Full Party EXP Share divides EXP over every eligible member, a native party over its active three plus guests.
+-- EXP x eligible / (min(members, 3) + guests) restores the native per-member reward; bounds catch a misread count.
 local function wholeNumber(value, low, high)
   if type(value) ~= 'number' or value ~= value or value ~= math.floor(value) then return nil end
   if value < low or value > high then return nil end
   return value
 end
 
--- Only a whole eligible count 1..9, whole members >= 1 and whole guests 0..3 (nil = none) are believed; anything else
--- is no answer, and a foe's EXP is then left alone.
+-- Believed only: whole eligible 1..9, members >= 1, guests 0..3 (nil = none). Otherwise EXP is left alone.
 function L.expFactor(eligible, members, guests)
   local E = L.EXP
   eligible, members = wholeNumber(eligible, 1, 9), wholeNumber(members, 1, 99)
@@ -257,7 +231,7 @@ function L.expFactor(eligible, members, guests)
   return L.crown.clamp(factor, E.low, E.high)
 end
 
--- ---- the party layout (static facts of the Steam exe 1.0.4.0, base 0x120000; nothing here was run)
+-- ---- party layout (Steam exe 1.0.4.0, base 0x120000)
 -- Full Party EXP Share (FPES) divides a foe's EXP pool by the number of members its routine at 0x2F8BB0 counts. It
 -- patches 0x2F8C96 to a jump (0xE9) and the loop bound at 0x2F8CE4 to 9, so both bytes tell it is live. The party block
 -- is the u64 at 0x02EBF190; layout 0 is nine u16 slots at block + 0x5A48 (layout k at + 0x12 * k), 0xFFFF = empty, the low
@@ -275,13 +249,9 @@ function L.fpesActive()
   return memory.u8[L.FPES_LOOP_BYTE] == 9 and memory.u8[L.FPES_JUMP_BYTE] == 0xE9
 end
 
--- (eligible, guests, members) as the party layout stands right now, or nil. eligible counts every member FPES divides
--- by (guests included); guests are those with ids 7..0x19; members = eligible - guests, the non-guest members that pass
--- the same status filter (the native divisor is built from this, so a member who is down cannot lower it).
--- Each member id counts once, and a slot counts only when its record is real (the byte at +4 is the id and the byte at
--- +5 is 0): an unreadable or zeroed block therefore cannot invent nine members. A party with no non-guest member is not
--- believed either. This is a snapshot taken when the foe spawns; FPES applies its filter again when the foe dies, so a
--- member who falls in between can make the real share differ a little.
+-- (eligible, guests, members) from the party layout now, or nil. Guests are ids 7..0x19; members pass the same status
+-- filter as the native divisor. A slot counts only if its record is real (+4 == id, +5 == 0), so a zeroed block cannot
+-- invent members. Snapshot at spawn: FPES filters again at death, so the real share can differ slightly.
 function L.readParty()
   if not L.fpesActive() then return nil end
   local block = memory.u64[L.PARTY_BLOCK]
@@ -312,16 +282,15 @@ function L.readGuests() local _, guests = L.readParty(); return guests or 0 end
 function L.readMembers() local _, _, members = L.readParty(); return members end
 L.eligibleReader, L.guestReader, L.memberReader = L.readEligible, L.readGuests, L.readMembers
 
--- Is the EXP share able to act? (an injected reader counts as able; the defaults need FPES live)
+-- Can the EXP share act? An injected reader counts as able; the defaults need FPES live.
 function L.expAvailable()
   if type(L.eligibleReader) ~= 'function' then return false end
   if L.eligibleReader ~= L.readEligible then return true end
   return L.fpesActive()
 end
 
--- members comes from the same layout as eligible (see L.readParty); only when it has no answer is the count of
--- main-character units Instanced Foes finds used. With no reader, no FPES or any unreadable value, nothing is returned
--- and foe EXP is left as it is, so nothing is ever scaled from a guess.
+-- members comes from the party layout; Instanced Foes' main-character count is the fallback. Any missing or unreadable
+-- value returns nothing, so EXP is never scaled from a guess.
 function L.expInputs()
   local reader = L.eligibleReader
   if type(reader) ~= 'function' then return nil end
@@ -348,7 +317,6 @@ end
 
 local EXP_CAP = 4294967295
 
--- true when the foe's EXP was changed
 function L.shareExp(foe)
   if L.settings.expShare ~= 1 then return false end
   local eligible, members, guests = L.expInputs()
@@ -372,14 +340,12 @@ function L.shareExp(foe)
   return true
 end
 
--- Returns what was done, for the log and the tests.
 function L.process(foe, context)
   if not foe.keep or foe.keep.isFoe ~= 1 then return 'ally' end
   if context.town then return 'town' end
-  -- Marco, 2026-11-17: Trial Mode is not touched yet. No draw, crown, size, tint, offence fix or EXP change there; an
-  -- unreadable location counts as a possible Trial stage and is left alone too.
+  -- Trial Mode, or an unreadable location, is left untouched.
   if context.trial ~= false then return 'trial' end
-  -- EXP first, so the single refresh at the end of the foe's turn (the story crown refreshes itself) takes it.
+  -- EXP first, so the single refresh at the end of the foe's turn takes it.
   local ok, shared = pcall(L.shareExp, foe)
   if not ok then log('EXP share skipped for unit ' .. tostring(foe.unit and foe.unit.name) .. ': ' .. tostring(shared)) end
   local result = L.shape(foe, context)
@@ -387,7 +353,6 @@ function L.process(foe, context)
   return result
 end
 
--- The crown, roll and tint of a hostile main-game foe (town, ally and Trial are filtered by L.process).
 function L.shape(foe, context)
   local nameId = foe.unit.name
   local kind = L.kinds and L.kinds[nameId]
@@ -435,7 +400,6 @@ function L.shape(foe, context)
   return #did > 0 and table.concat(did, ', ') or 'nothing'
 end
 
--- ---------------------------------------------------------------- queue and settle pass
 L.pending, L.done, L.scheduled = {}, {}, false
 
 function L.enqueue(lifeId)
@@ -450,9 +414,8 @@ function L.currentContext()
   return {location = location, town = L.isTown(location), trial = L.isTrial(location), story = L.story()}
 end
 
--- Dynamic Bosses crowns on the game thread while this pass runs on the script thread, so a foe may be seen with its
--- crown half written (some statuses, or all four but no AI slot yet). Such a foe is put back once, for the next pass;
--- the second time it is acted on as it stands, so nothing waits forever.
+-- Dynamic Bosses crowns on the game thread while this pass runs on the script thread, so a crown may be half written.
+-- Such a foe is put back once; the second time it is handled as it stands.
 L.requeued = {}
 
 local function foeMap(foes)
@@ -465,8 +428,7 @@ local function foeMap(foes)
 end
 
 -- One queued life id: nil when the foe is gone or was put back, else the result of L.process.
--- Is Dynamic Bosses possibly not done with this foe? A crown half written, or a common with no crown status yet (its
--- listener may run after this pass was queued): the foe waits one pass, never more.
+-- A half-written crown, or a common with no crown status yet, waits one pass, never more.
 function L.mayStillBeCrowned(foe)
   local progress = L.crown.crownProgress(foe)
   if progress == 'partial' then return true end
@@ -493,7 +455,6 @@ local function handle(lifeId, byLife, context)
     log('foe ' .. tostring(lifeId) .. ' left as it was: ' .. tostring(result))
     return nil
   end
-  -- The story crown refreshes the foe itself (it must fill the new maximum), so it is refreshed once.
   if result ~= 'ally' and result ~= 'town' and result ~= 'trial' and result:sub(1, 5) ~= 'story' then
     local fine, failure = pcall(foe.refresh)
     if not fine then log('refresh failed for ' .. tostring(lifeId) .. ': ' .. tostring(failure)) end
@@ -506,7 +467,7 @@ function L.settle()
   local queue = L.pending
   L.pending = {}
   if #queue == 0 then return end
-  L.refreshDynamic()                 -- Dynamic Bosses' file is cheap to read, and the player may have changed it
+  L.refreshDynamic()                 -- the player may have changed it
   local context = L.currentContext()
   if context.story and context.story < L.QUIET_BELOW_STORY then return end
   local foes = L.foes
@@ -538,7 +499,6 @@ function L.onSpawn(foe, reason)
   if L.enqueue(foe.lifeId) then L.schedule() end
 end
 
--- ---------------------------------------------------------------- Mod Menu
 L.MENU_ID = 'IvaliceLegacyFoes'
 
 function L.page()
@@ -574,7 +534,6 @@ function L.page()
   }
 end
 
--- ---------------------------------------------------------------- start
 function L.loadKinds()
   local chunk = loadfile(L.DYNAMIC_KINDS, 't', {})
   if not chunk then return nil end

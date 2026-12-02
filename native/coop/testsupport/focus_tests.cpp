@@ -1,4 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the background setting's exports (ILCT_Focus*).
+// Host tests only: the background setting.
 #include <string.h>
 
 #include "focus/focus.h"
@@ -33,7 +33,7 @@ void ILCT_FocusConfigure(const ilc_settings* s) { focus::configure_from_settings
 
 int32_t ILCT_FocusAttach(void) { return focus::attach() ? 1 : 0; }
 
-// which: 1 FP-01, 3 FP-03, 4 FP-04, 6 IN-06 (the handlers, called directly)
+// which: 1 FP-01, 3 FP-03, 4 FP-04, 6 IN-06
 int32_t ILCT_FocusCall(uint32_t which, patch::ctx* c, uint32_t epoch)
 {
     switch (which) {

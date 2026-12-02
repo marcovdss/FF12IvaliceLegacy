@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: diagnostic lines in the loader's log (see log.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -26,7 +25,7 @@ uint32_t g_count = 0;
 volatile uint32_t g_verbose = 0;
 counters g_counters;
 
-// The sink: resolved once by the draining thread (a missing logger is looked up again at most once per 256 drains).
+// Looked up again at most once per 256 drains while missing.
 logger_fn g_logger = nullptr;
 uint32_t g_lookups = 0;
 sink_fn volatile g_test_sink = nullptr;
@@ -61,7 +60,7 @@ logger_fn sink()
     return g_logger;
 }
 
-}  // namespace
+}
 
 line::line() : len(0)
 {
@@ -147,7 +146,7 @@ bool post(uint32_t lvl, const char* text, bool is_verbose)
             e.text[k] = PREFIX[k];
         }
         copy_text(e.text + prefix, text, LINE_MAX - prefix - 1);
-        // the loader's logger writes the text as given: end the line ourselves, or the next line runs on
+        // The logger writes the text as given: end the line ourselves.
         uint32_t end = prefix;
         while (e.text[end] != '\0') {
             ++end;
@@ -174,7 +173,7 @@ bool verbose()
 
 uint32_t drain()
 {
-    static entry taken[RING];   // drained by one thread at a time (the try-lock below), never concurrently
+    static entry taken[RING];   // one drainer at a time (try-lock below)
     if (!TryAcquireSRWLockExclusive(&g_lock)) {
         return 0;               // a producer holds the ring: next beat
     }
@@ -184,7 +183,7 @@ uint32_t drain()
     }
     g_head = (g_head + n) % RING;
     g_count = 0;
-    // Still under the lock, so a second drainer cannot reuse `taken` meanwhile; producers only try the lock.
+    // Still under the lock so a second drainer cannot reuse `taken`; producers only try the lock.
     const logger_fn out = n != 0 ? sink() : nullptr;
     ReleaseSRWLockExclusive(&g_lock);
     if (n == 0) {
@@ -222,4 +221,4 @@ void test_reset()
     __atomic_store_n(&g_verbose, 0u, __ATOMIC_RELEASE);
 }
 
-}  // namespace ilc::log
+}

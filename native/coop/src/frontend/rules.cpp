@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the co-op battle menus' pure rules (see rules.h).
 #include "frontend/rules.h"
 
 #include <string.h>
@@ -8,7 +7,6 @@
 
 namespace ilc::frontend {
 
-// ---- commands ---------------------------------------------------------------------------------------------------
 uint32_t commands(bool player1, uint8_t mode, bool prompt_ready, const seat_edges& e)
 {
     const auto pressed = [&](uint32_t a) { return (e.pressed & (1u << a)) != 0; };
@@ -22,7 +20,7 @@ uint32_t commands(bool player1, uint8_t mode, bool prompt_ready, const seat_edge
         if (pressed(ILC_ACTION_PARTY)) {
             c |= CMD_PARTY;
         }
-        // UP or DOWN alone (a fresh press, never a repeat; the other one not held) opens the character selector.
+        // A fresh UP or DOWN alone opens the character selector.
         const bool up = pressed(ILC_ACTION_MENU_UP) && !held(ILC_ACTION_MENU_DOWN);
         const bool down = pressed(ILC_ACTION_MENU_DOWN) && !held(ILC_ACTION_MENU_UP);
         if (up != down) {
@@ -33,17 +31,17 @@ uint32_t commands(bool player1, uint8_t mode, bool prompt_ready, const seat_edge
     if (pressed(ILC_ACTION_BATTLE_MENU)) {
         return CMD_CLOSE;  // the open button closes again; nothing else this beat
     }
-    // Vertical movement: a held direction repeats; the opposite direction held cancels it.
+    // A held direction repeats; the opposite direction held cancels it.
     uint32_t vertical = 0;
     if (again(ILC_ACTION_MENU_UP) && !held(ILC_ACTION_MENU_DOWN) && !again(ILC_ACTION_MENU_DOWN)) {
-        vertical = CMD_UP;
+        vertical = CMD_UP | (pressed(ILC_ACTION_MENU_UP) ? 0u : uint32_t{CMD_REPEAT});
     } else if (again(ILC_ACTION_MENU_DOWN) && !held(ILC_ACTION_MENU_UP) && !again(ILC_ACTION_MENU_UP)) {
-        vertical = CMD_DOWN;
+        vertical = CMD_DOWN | (pressed(ILC_ACTION_MENU_DOWN) ? 0u : uint32_t{CMD_REPEAT});
     }
     const bool left = again(ILC_ACTION_MENU_LEFT);
     const bool right = again(ILC_ACTION_MENU_RIGHT);
     if (mode == menu::MODE_LIST) {
-        // Guests page with LB/RB and with left/right; P1's LB/RB are bound to its MENU_LEFT/RIGHT.
+        // P1's LB/RB are bound to its MENU_LEFT/RIGHT.
         const bool back_page = left || (!player1 && pressed(ILC_ACTION_TARGET_PREV));
         const bool next_page = right || (!player1 && pressed(ILC_ACTION_TARGET_NEXT));
         if (back_page && !next_page) {
@@ -52,6 +50,9 @@ uint32_t commands(bool player1, uint8_t mode, bool prompt_ready, const seat_edge
             c |= CMD_PAGE_DOWN;
         } else {
             c |= vertical;  // a page jump wins over a step in the same beat
+        }
+        if ((c & (CMD_UP | CMD_DOWN)) == 0) {
+            c &= ~static_cast<uint32_t>(CMD_REPEAT);
         }
     } else {
         c |= vertical;
@@ -78,7 +79,6 @@ uint32_t commands(bool player1, uint8_t mode, bool prompt_ready, const seat_edge
     return c;
 }
 
-// ---- the character selectors --------------------------------------------------------------------------------------
 uint32_t selector_build(selector* s, uint8_t kind, const selector_in& in)
 {
     const uint16_t keep = s->kind == kind && s->count > 0 && s->index < s->count ? s->member[s->index] : SEL_NO_MEMBER;
@@ -124,7 +124,7 @@ int32_t selector_command(selector* s, uint32_t cmds, uint16_t* chosen)
     }
     if ((cmds & (CMD_CLOSE | CMD_BACK)) != 0) {
         if (s->kind == SEL_KO) {
-            return SELE_NONE;  // the KO recovery cannot be dismissed: a living character must be chosen
+            return SELE_NONE;  // the KO recovery cannot be dismissed
         }
         selector_close(s);
         return SELE_CLOSED;
@@ -141,7 +141,11 @@ int32_t selector_command(selector* s, uint32_t cmds, uint16_t* chosen)
     }
     if (s->count > 0 && (cmds & (CMD_UP | CMD_DOWN)) != 0) {
         const uint32_t n = s->count;
-        s->index = static_cast<uint8_t>((cmds & CMD_UP) != 0 ? (s->index + n - 1) % n : (s->index + 1u) % n);
+        const bool up = (cmds & CMD_UP) != 0;
+        if ((cmds & CMD_REPEAT) != 0 && (up ? s->index == 0 : s->index + 1u >= n)) {
+            return SELE_NONE;
+        }
+        s->index = static_cast<uint8_t>(up ? (s->index + n - 1) % n : (s->index + 1u) % n);
         return SELE_MOVED;
     }
     return SELE_NONE;
@@ -155,7 +159,6 @@ void selector_close(selector* s)
     memset(s->member, 0xFF, sizeof(s->member));
 }
 
-// ---- external frontends -----------------------------------------------------------------------------------------
 void suspension_begin(suspension* s, uint8_t source, uint32_t roles, uint64_t now)
 {
     s->suspended = 1;
@@ -183,12 +186,12 @@ int32_t suspension_step(suspension* s, const screen_in& in, uint64_t now)
         return SE_NONE;
     }
     if (s->suspended != 0 && in.roles != s->roles) {
-        suspension_clear(s);  // someone else controls a character now: where each menu was means nothing
+        suspension_clear(s);  // someone else controls a character now: menu positions mean nothing
         return SE_ABORTED;
     }
     if (in.native_open != 0) {
         if (in.party_transfer != 0) {
-            return SE_NONE;  // the Party request decides whether this screen is the one it asked for
+            return SE_NONE;  // the Party request decides whether this is its screen
         }
         if (s->suspended != 0) {
             s->observed_open = 1;
@@ -211,7 +214,7 @@ int32_t suspension_step(suspension* s, const screen_in& in, uint64_t now)
         return SE_NONE;
     }
     if (in.modal != 0 || in.control == 0) {
-        s->close_since = 0;  // the screen closed into a modal or a scripted moment: not back to play yet
+        s->close_since = 0;  // closed into a modal or scripted moment: not back to play yet
         return SE_NONE;
     }
     if (s->close_since == 0) {
@@ -225,7 +228,6 @@ int32_t suspension_step(suspension* s, const screen_in& in, uint64_t now)
     return SE_NONE;
 }
 
-// ---- the presenter guard while the menus are suspended -------------------------------------------------------------
 uint8_t presenter_mode_of(const presenter_in& in)
 {
     if (in.live != 0) {
@@ -240,7 +242,6 @@ uint8_t presenter_mode_of(const presenter_in& in)
     return in.native_open != 0 ? PM_HOLD : PM_IDLE;
 }
 
-// ---- Player 1's menu on the overlay -----------------------------------------------------------------------------------
 uint8_t p1_arm_step(p1_arm* s, const p1_arm_in& in, uint64_t now)
 {
     const bool failed = in.failed_ms != 0 &&
@@ -248,13 +249,12 @@ uint8_t p1_arm_step(p1_arm* s, const p1_arm_in& in, uint64_t now)
     const auto within = [now](uint64_t t, uint64_t limit) {
         return t != 0 && (now >= t ? now - t <= limit : t - now <= limit);
     };
-    // overlay_live with its hysteresis: false for longer than P1_LIVE_HOLD_MS ends it.
+    // False for longer than P1_LIVE_HOLD_MS ends it.
     const bool overlay = within(in.live_last, P1_LIVE_HOLD_MS);
     const bool keep = in.wanted != 0 && in.live != 0 && in.layer != 0 && !failed && overlay;
     const uint32_t now_s = static_cast<uint32_t>(now / 1000);
     uint8_t ev = PA_NONE;
     if (in.gave_back != 0) {
-        // An overlay failure: escalating holds, then the latch.
         ++s->holds;
         s->decay_base_s = now_s;
         if (s->holds >= P1_HOLDS_MAX) {
@@ -266,10 +266,26 @@ uint8_t p1_arm_step(p1_arm* s, const p1_arm_in& in, uint64_t now)
             ev = PA_HELD;
         }
     } else if (s->armed != 0 && in.vanilla_race != 0) {
-        // A race: vanilla wins for seat 0, one short fixed hold, no escalation.
+        // Race: vanilla wins for seat 0 with one short fixed hold.
         const uint64_t until = now + P1_RACE_HOLD_MS;
         s->hold_until = s->hold_until > until ? s->hold_until : until;
         ev = PA_HELD;
+    }
+    // Only a screen that opens over an armed P1 earns the quick re-arm, for P1_QUICK_MS after it closes.
+    // A hold always re-arms through the streak.
+    if (in.native_up != 0 && s->native_prev == 0) {
+        s->quick = s->armed;
+        s->quick_until = 0;
+    } else if (in.native_up == 0 && s->native_prev != 0) {
+        if (s->armed != 0) {
+            s->quick = 0;
+        }
+        s->quick_until = now + P1_QUICK_MS;
+    }
+    s->native_prev = in.native_up != 0 ? 1 : 0;
+    if (ev != PA_NONE || failed || s->latched != 0 || now < s->hold_until ||
+        (in.native_up == 0 && s->quick_until != 0 && now > s->quick_until)) {
+        s->quick = 0;
     }
     if (s->armed != 0) {
         if (!keep || ev != PA_NONE) {
@@ -280,7 +296,7 @@ uint8_t p1_arm_step(p1_arm* s, const p1_arm_in& in, uint64_t now)
                 ev = PA_DISARMED;
             }
         } else if (s->holds != 0 && s->latched == 0) {
-            // Ten minutes armed without a give-back: one give-back forgotten.
+            // Ten minutes armed without a give-back forgets one give-back.
             const uint32_t armed_s = static_cast<uint32_t>(s->armed_ms / 1000);
             const uint32_t base = armed_s > s->decay_base_s ? armed_s : s->decay_base_s;
             if (now_s >= base && static_cast<uint64_t>(now_s - base) * 1000u >= P1_DECAY_MS) {
@@ -290,9 +306,10 @@ uint8_t p1_arm_step(p1_arm* s, const p1_arm_in& in, uint64_t now)
         }
     } else if (ev == PA_NONE && s->latched == 0 && keep && within(in.live_last, P1_LIVE_FRESH_MS) && in.drawn_ok != 0 &&
                now >= s->hold_until && in.native_up == 0 && in.live_since != 0 && now >= in.live_since &&
-               now - in.live_since >= P1_ARM_MS) {
+               (s->quick != 0 || now - in.live_since >= P1_ARM_MS)) {
         s->armed = 1;
         s->armed_ms = now != 0 ? now : 1;
+        s->quick = 0;
         ++s->arms;
         ev = PA_ARMED;
     }
@@ -302,7 +319,89 @@ uint8_t p1_arm_step(p1_arm* s, const p1_arm_in& in, uint64_t now)
     return ev;
 }
 
-// ---- the native Party request -------------------------------------------------------------------------------------
+uint32_t p1_arm_why(const p1_arm& s, const p1_arm_in& in, uint64_t now)
+{
+    if (s.armed != 0) {
+        return 0;
+    }
+    const auto within = [now](uint64_t t, uint64_t limit) {
+        return t != 0 && (now >= t ? now - t <= limit : t - now <= limit);
+    };
+    uint32_t why = 0;
+    why |= in.native_up != 0 ? PW_NATIVE_UP : 0u;
+    why |= now < s.hold_until ? PW_HOLD : 0u;
+    why |= s.latched != 0 ? PW_LATCHED : 0u;
+    why |= in.drawn_ok == 0 ? PW_NOT_DRAWN : 0u;
+    const bool streak = in.live_since != 0 && now >= in.live_since && now - in.live_since >= P1_ARM_MS;
+    why |= in.live_since == 0 || (!streak && s.quick == 0) ? PW_STREAK : 0u;
+    why |= in.live == 0 ? PW_PRESENTER : 0u;
+    why |= in.layer == 0 ? PW_LAYER : 0u;
+    why |= !within(in.live_last, P1_LIVE_FRESH_MS) ? PW_OVERLAY : 0u;
+    why |= within(in.failed_ms, P1_FAILED_MS) ? PW_FAILED : 0u;
+    why |= in.wanted == 0 ? PW_UNWANTED : 0u;
+    return why;
+}
+
+bool vanilla_blocked(const block_in& in)
+{
+    return in.forced != 0 && in.arming != 0 && in.latched == 0 && in.overlay_ok != 0 && in.tables_ok != 0 &&
+           in.lifted == 0;
+}
+
+bool floor_step(block_floor* f, bool field, bool owned, uint64_t now)
+{
+    const uint64_t dt = f->last_ms != 0 && now >= f->last_ms ? now - f->last_ms : 0;
+    f->last_ms = now != 0 ? now : 1;
+    if (owned) {
+        f->unowned_ms = 0;
+        f->lifted = 0;
+        return false;
+    }
+    if (field) {
+        f->unowned_ms += dt;
+    }
+    if (f->unowned_ms > P1_BLOCK_FLOOR_MS) {
+        f->lifted = 1;
+    }
+    return f->lifted != 0;
+}
+
+bool p1_latch_step(p1_latch* l, const latch_in& in, uint64_t now)
+{
+    if (in.blocked == 0 || in.native_up != 0) {
+        l->at = 0;
+        return false;
+    }
+    if (l->at != 0 && (now < l->at || now - l->at > P1_LATCH_MS)) {
+        l->at = 0;
+        ++l->expired;
+    }
+    if (in.owned == 0) {
+        if (in.cancel != 0) {
+            l->at = 0;
+        } else if (in.press != 0) {
+            if (l->at == 0) {
+                ++l->latched;
+            }
+            l->at = now != 0 ? now : 1;
+        }
+        return false;
+    }
+    if (l->at == 0) {
+        return false;
+    }
+    if (in.press != 0 || in.cancel != 0) {
+        l->at = 0;   // this beat's own press decides
+        return false;
+    }
+    if (in.closed == 0) {
+        return false;
+    }
+    l->at = 0;
+    ++l->fired;
+    return true;
+}
+
 bool party_begin(party_request* p, uint8_t seat, uint64_t now)
 {
     if (p->state != PR_IDLE || seat == 0) {
@@ -368,7 +467,6 @@ party_out party_step(party_request* p, const party_in& in, uint64_t now)
     return out;
 }
 
-// ---- the party-down recovery ------------------------------------------------------------------------------------------
 bool recovery_step(recovery* r, bool party_down, bool native_open, uint64_t now)
 {
     if (party_down) {
@@ -407,4 +505,4 @@ bool recovery_step(recovery* r, bool party_down, bool native_open, uint64_t now)
     return true;
 }
 
-}  // namespace ilc::frontend
+}

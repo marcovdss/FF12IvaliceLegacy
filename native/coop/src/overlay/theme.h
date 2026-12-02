@@ -1,38 +1,14 @@
-// Ivalice Legacy co-op overlay: the HUD theme (a modern look that still feels like the game, improved: "Bold Modern"
-// the default, two more built in, player-made themes allowed).
+// HUD theme: data (THEME-FORMAT.md) for every look the overlay draws: theme.json tokens and a font atlas (font.h). The
+// geometry (seat slots, HUD element positions) stays in the engine (scene.h, hud_scene.h).
 //
-// A theme is data (THEME-FORMAT.md): theme.json's tokens (colours, sizes, window shape, tab, focused row, gauge, status
-// icons, the layered mark recipes, the carousel) and its font (font.h: the atlas, glyph and kerning rows). Every look
-// the overlay draws comes from the active theme's `tokens`; the geometry (the seat slots, the HUD element positions)
-// stays in the engine (scene.h, hud_scene.h).
+// Built-ins (theme_builtin.h) and player themes under x64/scripts/config/IvaliceLegacy/themes/<id>/ (theme.json,
+// atlas/theme.atlas, optional icons/icons.json; nothing else is read) pass the same checks: strict JSON within the spec's
+// ranges and contrast rules, the atlas validated row by row with its SHA-256 digest recomputed, and every recipe icon
+// present. A theme is applied whole or not at all; a refusal keeps the built-in default and logs one line.
 //
-// Themes. The built-ins (theme_builtin.h: legacy-bold = C, the default; legacy-humanist = A; legacy-crisp = B) and the
-// player themes found under x64/scripts/config/IvaliceLegacy/themes/<id>/ (theme.json, atlas/theme.atlas and an optional
-// icons/icons.json; nothing else is read: no fonts, no code). Every theme, built-in or not, is read by the same rules:
-//   * theme.json <= 64 KiB, strict JSON (theme_json.h), format "ilc-theme" version 1, the required sections, every value
-//     in its range (THEME-FORMAT.md 2), the converter's error rules (help >= 17, row 18..30, pitch >= 1.15 x row, text
-//     outline 0.8..3, core vs the drawn outline colour >= 7:1 and hp_warn / hp_critical / drop_rare vs it >= 4.5:1 (the
-//     outline is text.ink when given, else colors.ink), four seats numbered 1..4, 2..4 ordered window stops, known
-//     shapes and kinds, gauge.ticks_every 0 or 0.02..0.5, motion.* in the spec's ranges, text.tracking and motion with
-//     no unknown keys), the id lower-case letters, digits, '-' or '_' and equal to the folder's name, no built-in id;
-//   * theme.atlas: magic "ILCA", version 2, <= 5 text faces, <= 4096 glyphs, <= 20000 kerning pairs, <= 1 MiB decoded,
-//     every row and cell checked (font::tables_valid), the run-length data decoding to exactly width x height, and the
-//     SHA-256 digest recomputed over the decoded atlas and the tables as the converter wrote it;
-//   * icons.json (or the converter's built-in icon order when theme.json names none): <= 256 KiB, one name per atlas
-//     icon, the eight required names, no duplicates; recipes may name only icons that exist;
-//   * any refusal: the built-in default stays (or comes back), one hook.log line names the theme and the reason. A
-//     theme is applied whole or not at all.
-//
-// Threads.
-//   * attach (boot thread): the default theme is read from its embedded theme.json and made active before any frame.
-//   * The co-op thread (step) scans the themes folder (one folder per beat), reads and checks the selected theme's files,
-//     decodes its atlas and builds its tokens into a slot it owns, then publishes the slot (pending). It frees retired
-//     slots. Files are never read on the render thread.
-//   * The render thread takes a pending slot at the start of a frame (take_pending): from then on the composition reads
-//     its tokens and font, and gpu.cpp re-creates the atlas texture from it (one immutable R8 texture, no stall). The
-//     slot it replaced is retired for the co-op thread to free (one retired slot at a time: a pending slot waits a frame
-//     while one is still retired).
-//   * The bridge (script threads) reads the theme list (list) under a lock the scan holds only to copy entries.
+// Threads: attach (boot) activates the default. The co-op thread scans, reads and builds a theme into a slot it owns and
+// publishes it; the render thread takes it at the start of a frame (take_pending) and retires the old slot for the co-op
+// thread to free. Files are never read on the render thread. The bridge reads the theme list under the scan's lock.
 #pragma once
 
 #include <stdint.h>
@@ -51,8 +27,7 @@ constexpr uint32_t STATUS_ICONS_MAX = 8;
 constexpr uint32_t JSON_BYTES_MAX = 64u * 1024u;
 constexpr uint32_t ICONS_JSON_BYTES_MAX = 256u * 1024u;
 constexpr uint32_t PLAYER_THEMES_MAX = ILC_THEMES_MAX - 3;   // the list holds the three built-ins first
-// gauge.ticks_every: 0 (none) or at least this fraction; the drawing caps the ticks at GAUGE_TICKS_DRAWN
-// (a tiny fraction once hung the render thread in the tick loop).
+// gauge.ticks_every: 0 (none) or at least this fraction; drawing caps the ticks at GAUGE_TICKS_DRAWN.
 constexpr float GAUGE_TICKS_MIN = 0.02f;
 constexpr uint32_t GAUGE_TICKS_DRAWN = 50;
 // motion.* (THEME-FORMAT.md 2): the carousel's ranges.
@@ -72,19 +47,18 @@ enum colour_ref : uint8_t {
     CR_DOT, CR_STATUS, CR_STATUS_LIGHT, CR_STATUS_MID, CR_STATUS_DARK,
 };
 struct colour {
-    uint8_t ref;           // colour_ref
+    uint8_t ref;
     uint8_t reserved[3];
-    uint32_t rgba;         // CR_RGBA
+    uint32_t rgba;
 };
 enum glyph_template : uint8_t { GT_PLAIN = 0, GT_DIR = 1, GT_NAME = 2 };
 constexpr uint32_t GLYPH_NAME_MAX = 40;             // bytes of a recipe glyph name (template included)
 constexpr uint32_t GLYPH_PREFIX_MAX = GLYPH_NAME_MAX - 6;   // the part before "{name}"
 struct layer {
-    uint8_t tmpl;          // glyph_template
+    uint8_t tmpl;
     uint8_t reserved[3];
     uint16_t glyph[STATUS_ICONS_MAX];   // icon index: [0] plain; [0..3] up/down/left/right; [k] status k (ICON_NONE: skip)
-    char prefix[GLYPH_PREFIX_MAX + 1];  // GT_NAME: the glyph name before "{name}" (re-resolved by status name when a
-                                        // theme inherits the recipe with its own status list)
+    char prefix[GLYPH_PREFIX_MAX + 1];  // GT_NAME: the glyph name before "{name}"
     colour core_top, core_bottom, edge, outline;
     float edge_px;         // units of the quad's size
     float grow;            // units added on every side
@@ -122,9 +96,9 @@ struct tokens {
     uint32_t gambit_ally;
 
     // ---- the command window ----
-    uint8_t win_shape;             // shape
+    uint8_t win_shape;
     uint8_t win_stops;
-    uint8_t shine;                 // shine_kind
+    uint8_t shine;
     uint8_t reserved_w;
     float win_radius, win_cut;
     float stop_t[STOPS_MAX];
@@ -183,7 +157,7 @@ struct tokens {
         mp_label, gambit_g, danger, anti_libra, state_hot, state, drop_rare_st, status_mark, icon_st, card_label;
 
     // ---- engine constants (no theme field; kept here so every look is in one place) ----
-    uint32_t log_dealt, log_foe, log_buff, log_ailment;   // battle log colours (0.1.64): damage dealt, foe names, statuses
+    uint32_t log_dealt, log_foe, log_buff, log_ailment;   // battle log colours: damage dealt, foe names, statuses
     uint32_t leader_band, log_mp, log_important, log_miss, log_holding, log_dot_system, status_token_rim, ti_fill_left,
         ti_fill_right, card_top, card_bottom, card_rim, card_shine;
     float glove_bob;               // the glove's bob (units)
@@ -200,7 +174,7 @@ enum refusal : uint8_t {
 const char* refusal_text(uint32_t r);
 
 struct report {
-    uint32_t code;                 // refusal
+    uint32_t code;
     char what[96];                 // the field or file it concerns ("sizes.row 14: 18..30")
 };
 
@@ -221,8 +195,7 @@ bool read_json(const char* text, uint32_t len, const char* id, const char* const
                font::set* font, tokens* out, report* r);
 
 // ---- the module (theme.cpp) ------------------------------------------------------------------------------------------
-// Boot thread: the default theme made active; the themes folder under x64_dir (scanned by step). False only if the
-// default theme cannot be read (then the font's constant tables stand in and nothing is drawn: gpu has no atlas).
+// Boot thread: the default theme made active. False only if the default theme cannot be read (nothing is drawn).
 bool attach(const wchar_t* x64_dir);
 // Co-op thread and the boot: the theme the settings ask for (hud_theme; all zero = the default).
 void configure_from_settings(const ilc_settings& s);
@@ -243,8 +216,8 @@ struct status_view {
     char active_id[ID_MAX + 1];
     char wanted_id[ID_MAX + 1];
     uint32_t players_valid;        // player themes that passed
-    uint32_t players_refused;      // folders refused (broken packages, names that are not an id); never the ignored
-    uint32_t scans;                // completed scans
+    uint32_t players_refused;      // folders refused (broken packages, names that are not an id)
+    uint32_t scans;
     uint32_t applied;              // themes applied (render-thread swaps)
     uint32_t players_ignored;      // valid player themes left out for lack of slots (each named in hook.log)
 };
@@ -252,7 +225,7 @@ status_view status();
 
 // ---- host tests -------------------------------------------------------------------------------------------------------
 void test_reset();
-// Makes theme `s` active at once (no pending/retire; the caller keeps ownership). nullptr: the built-in default.
+// Makes theme `s` active at once (no pending/retire; the caller keeps the slot). nullptr: the built-in default.
 void test_activate(const slot* s);
 // Points the folder scan at `dir` (UTF-16) and runs scans and loads synchronously.
 void test_set_root(const wchar_t* dir);

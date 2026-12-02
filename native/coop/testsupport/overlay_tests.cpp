@@ -1,10 +1,5 @@
-// Ivalice Legacy co-op module, host tests only: our own overlay (ILCT_Ov*) and the P1-native frontend switch.
-//
-// Pure parts (font, batch, scene) are passed through. The GPU side runs for real on a WARP device (Windows' software
-// D3D11 rasteriser, loaded with LoadLibrary: the host-test DLL only, never the module): a render-target texture
-// stands in for the back buffer, a small fake swap chain hands it out, and a fake renderer holds device, context and
-// swap chain at +0x108 / +0x110 / +0x118 exactly where the game keeps them. The tests then read the pixels back and
-// compare the pipeline state before and after a frame.
+// Host tests only. The GPU side runs on WARP (loaded by LoadLibrary, never in the module): a render-target texture is
+// the back buffer and a fake renderer holds device, context and swap chain at +0x108 / +0x110 / +0x118 as the game does.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -38,11 +33,10 @@ void drop(T*& p)
     }
 }
 
-// ---- the fake swap chain ----------------------------------------------------------------------------------------------
 class fake_swap final : public IDXGISwapChain {
 public:
-    ID3D11Device* device = nullptr;      // what GetDevice answers (the renderer's, or another for the mismatch drill)
-    ID3D11Texture2D* back = nullptr;     // what GetBuffer(0) answers
+    ID3D11Device* device = nullptr;      // the renderer's, or another for the mismatch drill
+    ID3D11Texture2D* back = nullptr;     // GetBuffer(0)
     uint32_t get_buffer_calls = 0;
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override
@@ -97,7 +91,7 @@ struct warp_world {
     HMODULE d3d11;
     ID3D11Device* device;
     ID3D11DeviceContext* context;
-    ID3D11Device* other;                 // a second device (the mismatch drill)
+    ID3D11Device* other;                 // the mismatch drill
     ID3D11Texture2D* back;
     ID3D11Texture2D* staging;
     uint32_t w, h, format;
@@ -134,8 +128,7 @@ void put_renderer(uint32_t offset, uint64_t value)
 void compose(uint32_t kind, const hud::menus_draw::menu_view* v, const hud::hud_snapshot* s, uint64_t now,
              const scene::card_info* ci, scene::menus_out* mo)
 {
-    // As the module's frame job: the seat windows claim the batch first, the card is composed after them and moved
-    // underneath.
+    // As the module's frame job: seat windows claim the batch first, the card goes underneath.
     g_batch.clear();
     scene::menus_out out = {0, 0, 0};
     if ((kind & 2u) != 0 && v != nullptr && s != nullptr) {
@@ -160,7 +153,6 @@ uint32_t copy_quads(const batch& b, quad* out, uint32_t cap)
     return n;
 }
 
-// ---- a distinctive pipeline state, to see that a frame puts everything back ----------------------------------------
 struct probe_state {
     ID3D11Buffer* vb;
     ID3D11Texture2D* tex;
@@ -350,11 +342,10 @@ void restore_run(void*)
     gpu::restore_after_fault();
 }
 
-// ---- log capture ----------------------------------------------------------------------------------------------------
 char g_log[8192];
 uint32_t g_log_len = 0;
 
-// Each line as "<level> <text>\n".
+// "<level> <text>\n" per line.
 void log_sink(uint32_t lvl, const char* text)
 {
     if (g_log_len + 4 >= sizeof(g_log)) {
@@ -369,11 +360,10 @@ void log_sink(uint32_t lvl, const char* text)
     g_log[g_log_len] = '\0';
 }
 
-}  // namespace
+}
 
 extern "C" {
 
-// ---- sizes and constants ---------------------------------------------------------------------------------------------
 uint32_t ILCT_OvSizes(uint32_t* out, uint32_t cap)
 {
     const uint32_t sizes[] = {sizeof(quad), sizeof(vertex), QUAD_CAP, font::atlas_w(), font::atlas_h(), font::em(),
@@ -387,7 +377,6 @@ uint32_t ILCT_OvSizes(uint32_t* out, uint32_t cap)
     return n;
 }
 
-// ---- font ------------------------------------------------------------------------------------------------------------
 const char* ILCT_OvFontDigest(void) { return font::active().digest; }
 
 int32_t ILCT_OvFontAtlas(uint8_t* out, uint32_t cap) { return font::decode_atlas(font::active(), out, cap) ? 1 : 0; }
@@ -418,7 +407,6 @@ uint32_t ILCT_OvFit(uint32_t face, float em, const char* text, uint32_t n, float
     return k;
 }
 
-// ---- batch -----------------------------------------------------------------------------------------------------------
 void ILCT_OvSpace(uint32_t w, uint32_t h, space* out) { *out = make_space(w, h); }
 
 uint32_t ILCT_OvExpand(const quad* q, const space* s, vertex* out) { return expand(*q, *s, out); }
@@ -438,7 +426,7 @@ uint32_t ILCT_OvIcon(uint32_t id, float x, float y, float size, const text_style
     return copy_quads(g_batch, out, cap);
 }
 
-// kind: 0 solid, 1 vertical gradient, 2 horizontal gradient, 3 faded bar (param = fade), 4 glass (param = radius)
+// 0 solid, 1 vertical gradient, 2 horizontal gradient, 3 faded bar (param = fade), 4 glass (param = radius).
 uint32_t ILCT_OvPrim(uint32_t kind, float x, float y, float w, float h, uint32_t a, uint32_t b, uint32_t c,
                      float param, float alpha, quad* out, uint32_t cap)
 {
@@ -454,7 +442,6 @@ uint32_t ILCT_OvPrim(uint32_t kind, float x, float y, float w, float h, uint32_t
     return copy_quads(g_batch, out, cap);
 }
 
-// Pushes `n` solid quads: the count kept and the count refused.
 void ILCT_OvFill(uint32_t n, uint32_t* kept, uint32_t* refused)
 {
     g_batch.clear();
@@ -469,9 +456,7 @@ uint32_t ILCT_OvMix(uint32_t a, uint32_t b, float t) { return mix(a, b, t); }
 uint32_t ILCT_OvFromPs2(uint32_t packed) { return from_ps2(packed); }
 uint32_t ILCT_OvWithAlpha(uint32_t c, float k) { return with_alpha(c, k); }
 
-// ---- scene -----------------------------------------------------------------------------------------------------------
-// kind: bit 0 the test card, bit 1 the seat windows, bit 2 Player 1's window is ours (else reported left out).
-// Returns the quads composed (copied up to cap).
+// kind: bit 0 test card, bit 1 seat windows, bit 2 Player 1's window is ours. Returns the quads composed.
 uint32_t ILCT_OvScene(uint32_t kind, const hud::menus_draw::menu_view* v, const hud::hud_snapshot* s, uint64_t now,
                       const scene::card_info* ci, quad* out, uint32_t cap, scene::menus_out* mo)
 {
@@ -479,7 +464,7 @@ uint32_t ILCT_OvScene(uint32_t kind, const hud::menus_draw::menu_view* v, const 
     return copy_quads(g_batch, out, cap);
 }
 
-// The batch holds `prefill` solid quads first, then the seat windows, P1's included (the full-batch drill).
+// `prefill` solid quads first, then every seat window.
 uint32_t ILCT_OvSceneFull(uint32_t prefill, const hud::menus_draw::menu_view* v, const hud::hud_snapshot* s,
                           uint64_t now, quad* out, uint32_t cap, scene::menus_out* mo)
 {
@@ -491,8 +476,7 @@ uint32_t ILCT_OvSceneFull(uint32_t prefill, const hud::menus_draw::menu_view* v,
     return copy_quads(g_batch, out, cap);
 }
 
-// The batch holds `prefill` solid quads, then the seat windows (P1's included), then the test card moved underneath:
-// the module's order with little room left (the windows keep their room, the card is cut).
+// `prefill` quads, the seat windows, then the card moved underneath: the windows keep their room, the card is cut.
 uint32_t ILCT_OvSceneCardLast(uint32_t prefill, const hud::menus_draw::menu_view* v, const hud::hud_snapshot* s,
                               uint64_t now, const scene::card_info* ci, quad* out, uint32_t cap, scene::menus_out* mo)
 {
@@ -507,13 +491,12 @@ uint32_t ILCT_OvSceneCardLast(uint32_t prefill, const hud::menus_draw::menu_view
     return copy_quads(g_batch, out, cap);
 }
 
-// The seats' fixed slots: *out = the slot of `seat` for the window in `sv`; returns slot_layout's result.
 int32_t ILCT_OvSlot(uint32_t seat, const hud::menus_draw::seat_view* sv, scene::slot* out)
 {
     return scene::slot_layout(seat, *sv, out) ? 1 : 0;
 }
 
-// The slot constants: left, width, gap, height, bottom, tab height, pitch, rows.
+// Left, width, gap, height, bottom, tab height, pitch, rows.
 void ILCT_OvSlotConstants(float* out)
 {
     const float k[8] = {scene::SLOT_LEFT, scene::SLOT_W, scene::SLOT_GAP, scene::SLOT_H, scene::SLOT_BOTTOM,
@@ -525,7 +508,6 @@ float ILCT_OvEase(uint64_t opened, uint64_t now) { return scene::ease(opened, no
 
 int32_t ILCT_OvRenderLive(void) { return patch::subsystem_live(ILC_SUBSYS_RENDER) ? 1 : 0; }
 
-// ---- the GPU side's state lists --------------------------------------------------------------------------------------
 uint32_t ILCT_OvStates(const char** saved, uint32_t saved_cap, const char** bound, uint32_t bound_cap, uint32_t* bound_n)
 {
     *bound_n = gpu::test_bound_states(bound, bound_cap);
@@ -538,7 +520,6 @@ void ILCT_OvGpuStatus(gpu::status_view* out) { *out = gpu::status(); }
 
 const char* ILCT_OvResultName(int32_t r) { return gpu::result_name(r); }
 
-// ---- WARP ------------------------------------------------------------------------------------------------------------
 void ILCT_OvWarpFree(void)
 {
     free_probe_state();
@@ -552,7 +533,7 @@ void ILCT_OvWarpFree(void)
     memset(g_warp.renderer, 0, sizeof(g_warp.renderer));
 }
 
-// A WARP device and a w x h back buffer of `format`; returns the fake renderer's address (0: no D3D11 here).
+// Returns the fake renderer's address; 0 = no D3D11.
 uint64_t ILCT_OvWarpInit(uint32_t w, uint32_t h, uint32_t format)
 {
     ILCT_OvWarpFree();
@@ -597,7 +578,7 @@ void ILCT_OvWarpClear(uint32_t rgba)
     }
 }
 
-// Composes (kind as ILCT_OvScene) and draws through gpu::frame on the fake renderer; returns gpu::result.
+// Returns gpu::result.
 int32_t ILCT_OvWarpFrame(uint32_t kind, const hud::menus_draw::menu_view* v, const hud::hud_snapshot* s, uint64_t now,
                          const scene::card_info* ci, gpu::frame_info* info, scene::menus_out* mo)
 {
@@ -605,8 +586,7 @@ int32_t ILCT_OvWarpFrame(uint32_t kind, const hud::menus_draw::menu_view* v, con
     return gpu::frame(reinterpret_cast<uint64_t>(g_warp.renderer), g_batch, info);
 }
 
-// The whole HUD on WARP: the seat windows (view non-null; p1_ours as OV-01 passes it), then the HUD elements from
-// the given inputs (any may be null), as the module's frame job composes them; then the GPU frame.
+// Seat windows (view non-null), then the HUD elements from the given inputs, then the GPU frame.
 int32_t ILCT_OvWarpHud(const hud::menus_draw::menu_view* v, const hud::hud_snapshot* s,
                        const hud::party_rows::rows_record* rows, const overlay::feed::record* feed,
                        const hud::target_info::view* ti, const hud::battle_log::view* log,
@@ -637,8 +617,7 @@ int32_t ILCT_OvWarpHud(const hud::menus_draw::menu_view* v, const hud::hud_snaps
 
 uint32_t ILCT_OvWarpQuads(void) { return g_batch.count(); }
 
-// One themed window body on WARP (marks' glass_band: the whole window as one band): chamfer 0/1 with `cut` units,
-// shine and bias 0..1 (packed into the vertex mode's fraction), an opaque fill and rim. Returns gpu::result.
+// One themed window body: chamfer 0/1 with `cut` units, shine and bias 0..1 packed into the vertex mode's fraction.
 int32_t ILCT_OvWarpGlass(uint32_t chamfer, float shine, float bias, float x, float y, float w, float h, float cut,
                          uint32_t fill, gpu::frame_info* info)
 {
@@ -655,7 +634,7 @@ int32_t ILCT_OvWarpGlass(uint32_t chamfer, float shine, float bias, float x, flo
     return gpu::frame(reinterpret_cast<uint64_t>(g_warp.renderer), g_batch, info);
 }
 
-// The back buffer as w * h * 4 bytes, rows packed.
+// w * h * 4 bytes, rows packed.
 uint32_t ILCT_OvWarpRead(uint8_t* out, uint32_t cap)
 {
     g_warp.context->CopyResource(g_warp.staging, g_warp.back);
@@ -673,7 +652,7 @@ uint32_t ILCT_OvWarpRead(uint8_t* out, uint32_t cap)
     return n;
 }
 
-// The distinctive state, one frame of `kind`, then the bits of every slot that differs (0 = all put back).
+// Bits of every slot that differs after one frame (0 = all put back).
 uint32_t ILCT_OvWarpRoundTrip(uint32_t kind, const scene::card_info* ci, int32_t* result)
 {
     set_probe_state();
@@ -683,8 +662,7 @@ uint32_t ILCT_OvWarpRoundTrip(uint32_t kind, const scene::card_info* ci, int32_t
     return check_probe_state() | (before != 0 ? 0x80000000u : 0u);
 }
 
-// The restore drill: the frame faults right after binding its state (inside guard::call); the guarded restore puts
-// it back. *faulted = guard result of the frame (1 = FAULTED). Returns the state bits as ILCT_OvWarpRoundTrip.
+// The frame faults right after binding its state; the guarded restore puts it back. *faulted: 1 = FAULTED.
 uint32_t ILCT_OvWarpFaultDrill(const scene::card_info* ci, int32_t* faulted)
 {
     guard::attach();
@@ -697,7 +675,7 @@ uint32_t ILCT_OvWarpFaultDrill(const scene::card_info* ci, int32_t* faulted)
     return check_probe_state() | (during == 0 ? 0x40000000u : 0u);   // bit 30: the fault left nothing to restore
 }
 
-// The swap chain answers another device (1) or the renderer's (0).
+// 1 = the swap chain answers another device.
 int32_t ILCT_OvWarpMismatch(int32_t other)
 {
     if (other != 0 && g_warp.other == nullptr) {
@@ -717,7 +695,6 @@ uint64_t ILCT_OvWarpRenderer(void) { return reinterpret_cast<uint64_t>(g_warp.re
 
 uint32_t ILCT_OvWarpGetBufferCalls(void) { return g_warp.swap.get_buffer_calls; }
 
-// ---- the module side (the OV-01 handler, the heartbeat, the log) -----------------------------------------------------
 void ILCT_OvReset(void) { overlay::test_reset(); }
 int32_t ILCT_OvAttach(uint64_t base) { return overlay::test_attach(static_cast<uintptr_t>(base)) ? 1 : 0; }
 void ILCT_OvSetTestCard(int32_t on) { overlay::test_set_test_card(on != 0); }
@@ -731,6 +708,10 @@ void ILCT_OvInjectFault(uint32_t where) { overlay::test_inject_fault(where); }
 int32_t ILCT_OvCall(patch::ctx* c, uint32_t epoch) { return overlay::frame_hook(c, epoch); }
 void ILCT_OvNoteHud(uint64_t manager, uint64_t context) { overlay::note_hud(manager, context); }
 void ILCT_OvUiTick(void) { overlay::note_ui_tick(); }
+void ILCT_OvPickerTick(void) { overlay::note_picker_tick(); }
+int32_t ILCT_OvPickerGate(const overlay::picker_in* in) { return overlay::picker_gate(*in) ? 1 : 0; }
+uint32_t ILCT_OvPickerHandle(uint64_t now) { return overlay::picker_handle(now); }
+void ILCT_OvPickerShown(uint64_t now) { overlay::note_picker_shown(now); }
 void ILCT_OvStats(overlay::counters* out) { memcpy(out, const_cast<const overlay::counters*>(overlay::stats()), sizeof(*out)); }
 void ILCT_OvStatus(overlay::status_view* out) { *out = overlay::status(); }
 void ILCT_OvConfigure(const ilc_settings* s) { overlay::configure_from_settings(*s); }
@@ -748,7 +729,6 @@ void ILCT_OvLogCapture(int32_t on)
     log::test_set_sink(on != 0 ? log_sink : nullptr);
 }
 
-// overlay::step, then the queued lines drained into the capture.
 void ILCT_OvStep(uint64_t now)
 {
     overlay::step(now);
@@ -757,12 +737,10 @@ void ILCT_OvStep(uint64_t now)
 
 const char* ILCT_OvLogText(void) { return g_log; }
 
-// ---- the P1-native frontend switch ------------------------------------------------------------------------------------
 void ILCT_FeSetP1Native(int32_t on) { frontend::set_p1_native(on != 0); }
 int32_t ILCT_FeP1Native(void) { return frontend::p1_native() ? 1 : 0; }
 int32_t ILCT_SesP1Native(void) { return session::p1_native() ? 1 : 0; }
 
-// ---- Player 1's menu on the overlay: arming and give-back (frontend/rules.h p1_arm_step) -----------------------------
 void ILCT_FeSetP1Arming(int32_t on) { frontend::set_p1_arming(on != 0); }
 int32_t ILCT_FeP1Arming(void) { return frontend::p1_arming() ? 1 : 0; }
 void ILCT_FeP1Arm(frontend::p1_arm* out) { frontend::read_p1_arm(out); }
@@ -770,13 +748,13 @@ uint32_t ILCT_FeP1ArmStep(frontend::p1_arm* s, const frontend::p1_arm_in* in, ui
 {
     return frontend::p1_arm_step(s, *in, now);
 }
-// A presented frame the GPU side really drew (OV-01: note_run, and note_gpu_drawn on gpu::DRAWN).
+// OV-01: note_run, and note_gpu_drawn on gpu::DRAWN.
 void ILCT_FePresenterRunFrame(uint64_t now)
 {
     frontend::presenter::note_run(now);
     frontend::presenter::note_gpu_drawn(now);
 }
-// A presented frame with nothing drawn (gpu::READY: an empty layer).
+// gpu::READY: an empty layer.
 void ILCT_FePresenterRunReady(uint64_t now) { frontend::presenter::note_run(now); }
 void ILCT_FeSetOverlayLive(int32_t state) { frontend::test_set_overlay_live(state); }
 uint32_t ILCT_TlSoundDue(void) { return interaction::treasure_log::test_sound_due(); }
@@ -785,12 +763,40 @@ void ILCT_FePresenterFailed(uint64_t now) { frontend::presenter::note_failed(now
 void ILCT_FePresenterRunView(frontend::presenter::run_view* out) { *out = frontend::presenter::run(); }
 uint64_t ILCT_FeP1Givebacks(void) { return frontend::stats()->p1_givebacks; }
 
-// ---- a guest's CONFIRM that found nothing opens its menu (interaction -> frontend) -----------------------------------
+uint32_t ILCT_FeP1ArmWhy(const frontend::p1_arm* s, const frontend::p1_arm_in* in, uint64_t now)
+{
+    return frontend::p1_arm_why(*s, *in, now);
+}
+int32_t ILCT_FeVanillaBlocked(const frontend::block_in* in)
+{
+    return frontend::vanilla_blocked(*in) ? 1 : 0;
+}
+int32_t ILCT_FeFloorStep(frontend::block_floor* f, int32_t field, int32_t owned, uint64_t now)
+{
+    return frontend::floor_step(f, field != 0, owned != 0, now) ? 1 : 0;
+}
+int32_t ILCT_FeLatchStep(frontend::p1_latch* l, const frontend::latch_in* in, uint64_t now)
+{
+    return frontend::p1_latch_step(l, *in, now) ? 1 : 0;
+}
+void ILCT_FeP1Diag(frontend::p1_diag* out) { frontend::read_p1_diag(out); }
+void ILCT_FeSetOverlayUsable(int32_t state) { frontend::test_set_overlay_usable(state); }
+// block_in, latch_in, p1_latch, p1_diag, p1_arm, block_floor.
+uint32_t ILCT_FeBlockSizes(uint32_t* out, uint32_t n)
+{
+    const uint32_t sizes[] = {sizeof(frontend::block_in), sizeof(frontend::latch_in), sizeof(frontend::p1_latch),
+                              sizeof(frontend::p1_diag), sizeof(frontend::p1_arm), sizeof(frontend::block_floor)};
+    const uint32_t count = sizeof(sizes) / sizeof(sizes[0]);
+    for (uint32_t k = 0; k < n && k < count; ++k) {
+        out[k] = sizes[k];
+    }
+    return count;
+}
+
 uint32_t ILCT_IxTakeMenuOpens(uint32_t epoch) { return interaction::take_menu_opens(epoch); }
 void ILCT_IxNoteMenuOpen(uint32_t epoch, uint32_t seats) { interaction::test_note_menu_open(epoch, seats); }
 uint64_t ILCT_IxMenuOpensCount(void) { return interaction::stats()->menu_opens; }
 
-// ---- the guests' prompt (IX-21) arming and gate ----------------------------------------------------------------------
 void ILCT_IxPromptStatus(interaction::prompt::status_view* out) { *out = interaction::prompt::status(); }
 
 }  // extern "C"

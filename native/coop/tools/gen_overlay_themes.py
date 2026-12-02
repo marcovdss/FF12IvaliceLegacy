@@ -1,15 +1,14 @@
 """Copy the built-in HUD themes into the module's sources (host tool, not part of the DLL).
 
-The artist's theme packages (theme.json + atlas/font.inc + atlas/theme.atlas, written by theme_convert.py) are the
-inputs. For each built-in theme this writes src/overlay/themes/<id>/:
+Inputs are theme_convert.py packages (theme.json, atlas/font.inc, atlas/theme.atlas). Per built-in theme it writes
+src/overlay/themes/<id>/:
 
   font.inc         the converter's compiled-in form, byte for byte (LF)
   theme.json       the theme's tokens, byte for byte (LF)
   theme_json.inc   theme.json as a byte array (ILC_THEME_JSON_BYTES / _SIZE) for theme_builtin_<id>.cpp
 
-and src/overlay/themes/themes.lock.json: every written file's sha256, the font.inc atlas digest, and the sha256 of the
-source theme.atlas next to it (the runtime form players ship; not copied). build.py checks the lock (a drift fails the
-build); --check does the same without writing.
+and themes.lock.json: every written file's sha256, the atlas digest and the source theme.atlas's sha256 (not copied).
+build.py fails on drift from the lock.
 
   python gen_overlay_themes.py --from <themes folder>   rewrite src/overlay/themes/ from the artist's packages
   python gen_overlay_themes.py --check                  exit 1 if a file differs from the lock

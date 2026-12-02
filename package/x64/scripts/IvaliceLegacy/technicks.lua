@@ -1,5 +1,4 @@
--- Three command-specific utility improvements; all other Technicks keep their
--- existing mechanics. Action IDs, targeting, MP, range and native gates stay.
+-- Three command-specific Technick improvements; IDs, targeting, MP, range and native gates stay.
 local M = {version = '0.1.0'}
 
 function M.wrap(id, original)
@@ -7,8 +6,7 @@ function M.wrap(id, original)
   return function(formula, caster, target, functions, classes, helpers)
     if id == 194 and formula.action == 162 and caster.type == 0 and target.type == 1
         and formula.skipState ~= 1 then
-      -- Forge 324 commits Achilles to this same keep affinity map. Filter the
-      -- current weak bits, so a successful roll cannot select an old weakness.
+      -- Forge 324 uses the same keep affinity map; current weak bits are filtered so a roll cannot pick an old one.
       local choices = {}
       for element = 0, 7 do
         if target.permanentElementalAffinities.weak[element] == 0 then choices[#choices + 1] = element end
@@ -27,13 +25,11 @@ function M.wrap(id, original)
     if id == 132 and formula.action == 158 and target.type == 0
         and formula.target.statusEffects.hpCritical == 1
         and formula.target.statusEffects.ko ~= 1 and (target.currentHp or 0) > 0 then
-      -- Current First Aid always uses the reduced roll: its mean is 10% and
-      -- its upper bound about 20%. Guarantee that mean, preserving better rolls.
+      -- First Aid's reduced roll has mean 10%, max about 20%: guarantee the mean, keep better rolls.
       local minimum = math.max(1, formula.target.maxHp // 10)
       formula.target.addedHp = math.max(formula.target.addedHp or 0, minimum)
     elseif id == 133 and formula.action == 160 and target.type == 1 then
-      -- Clock peaks (up to 81 x level) remain. A low digit still pays a modest
-      -- 10 x level per foe; over the whole clock cycle the mean rises about 9%.
+      -- Clock peaks (up to 81 x level) remain; a low digit pays 10 x level per foe (mean about +9% per cycle).
       formula.target.removedHp = math.max(formula.target.removedHp or 0, caster.level * 10)
     end
     return result

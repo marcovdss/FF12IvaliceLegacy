@@ -1,13 +1,6 @@
-"""Source-pinned edits to the party-member templates (battle_pack section 16).
-
-Section 16 is an ST2E table: u32 row count at +4, u16 row size at +8, u32 first-row offset at +12. Each 0x80-byte row
-is one party member (index = member id 0..39). Row +0x0A..+0x13 holds the five starting equipment slots as u16 content
-ids: 0 weapon, 1 off-hand, 2 head, 3 body, 4 accessory (0xFFFF = empty). The game copies them into the member's record
-when the record is initialised, and a guest's gear returns to the inventory from that record when the guest leaves, so a
-template slot decides which item a guest carries and hands over.
-
-Every edit states the value it expects to find, and nothing but the named slots may change.
-"""
+"""Source-pinned edits to the party-member templates (battle_pack section 16)."""
+# ST2E, 0x80-byte rows by member id 0..39. +0x0A..+0x13: five u16 starting slots (weapon, off-hand, head, body, accessory;
+# 0xFFFF = empty), copied into the member record at init; a leaving guest's gear returns to the inventory from it.
 import hashlib
 import struct
 

@@ -1,5 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the guests' interaction prompt (ILCT_IxPrompt*): the rules, the
-// animation, the record, IX-21's handlers with a synthetic ctx, and doubles of the game functions the emitter calls.
+// Host tests only: the guests' interaction prompt, IX-21's handlers, and game function doubles.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -12,13 +11,10 @@ namespace pr = ilc::interaction::prompt;
 
 namespace {
 
-// ---- world-object doubles --------------------------------------------------------------------------------------
-// Same contracts as the game's 0x3f0040 (pool {base, capacity, count}, 0x100-byte objects, null when full) and
-// 0x3f1290 (+0xd0 next / +0xd8 prev, the list's head +0x00 / tail +0x10). The sprite double records its arguments
-// and lays the quad out as the game's does for a 32 x 57 frame (bottom-centred); the evaluator double records its
-// arguments and answers a fixed pose (a level table: x 0, y -10, alpha 0x80, scale 0x100 or the overrides below; a
-// two-key curve: y 0 until its time reaches 0x100, then its second key's y, alpha time / 2); the scale double scales
-// x0, y0, x1 and copies y1 like 0x2708b0.
+// Doubles of 0x3f0040 (pool {base, capacity, count}, 0x100-byte objects, null when full) and 0x3f1290 (+0xd0 next,
+// +0xd8 prev; head +0x00, tail +0x10). The sprite lays out a 32 x 57 bottom-centred frame; the evaluator answers a fixed
+// pose (level: x 0, y -10, alpha 0x80, scale 0x100; two-key curve: y 0 until time 0x100, then key 2's y, alpha time / 2);
+// the scale double works like 0x2708b0.
 struct sprite_call {
     uint64_t record;
     uint64_t obj;
@@ -31,7 +27,7 @@ struct eval_call {
     uint64_t keys;
     int32_t count;
     int32_t time;
-    int32_t key1_y;     // the second key's y (the lift curve's target), as the emitter built it
+    int32_t key1_y;     // the lift curve's target
     int32_t reserved;
 };
 constexpr uint32_t LOG = 32;
@@ -42,9 +38,8 @@ uint32_t g_eval_n = 0;
 uint32_t g_appends = 0;
 int16_t g_pose_alpha = 0x80;
 int16_t g_pose_scale = 0x100;
-// Label doubles: the message lookup answers g_message; text init records (node, text, resource) and writes the text
-// pointer at +0x28 as 0x2b3400 does; measure answers 8 px per byte by 20; the list D append links +0xf8/+0x100 and
-// the list head at +0x40 as 0x3f14d0 does; usable answers g_usable.
+// Text init writes the text pointer at +0x28 as 0x2b3400 does; measure answers 8 px per byte by 20; list D append links
+// +0xf8/+0x100 and the head at +0x40 as 0x3f14d0 does.
 struct init_call {
     uint64_t node;
     uint64_t text;
@@ -109,8 +104,8 @@ void dbl_eval(uint8_t* out, uint64_t keys, int32_t count, int32_t time)
     int8_t y = -10;
     int16_t alpha = g_pose_alpha;
     if (count == 2) {
-        y = time >= 0x100 ? k[9] : 0;  // a lift or label curve: its first key's y until it has run
-        alpha = static_cast<int16_t>((time < 0x100 ? time : 0x100) / 2);  // and its alpha 0 -> 0x80
+        y = time >= 0x100 ? k[9] : 0;  // first key's y until it has run
+        alpha = static_cast<int16_t>((time < 0x100 ? time : 0x100) / 2);  // alpha 0 -> 0x80
     }
     out[0] = static_cast<uint8_t>(x);
     out[1] = static_cast<uint8_t>(y);
@@ -175,7 +170,7 @@ int32_t dbl_usable(uint32_t handle)
 const pr::game_fns g_doubles = {dbl_alloc,   dbl_append,    dbl_sprite,      dbl_eval,  dbl_scale,
                                 dbl_message, dbl_text_init, dbl_measure, dbl_text_append, dbl_usable};
 
-}  // namespace
+}
 
 extern "C" {
 

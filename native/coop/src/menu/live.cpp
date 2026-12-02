@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: reading a battle menu's inputs from the running game (see live.h).
 #include "menu/live.h"
 
 #include <string.h>
@@ -9,11 +8,11 @@ namespace ilc::menu {
 
 namespace {
 
-// Rows are copied a chunk at a time and parsed from the copy (the largest table, actions, is about 32 KiB).
+// The largest table, actions, is about 32 KiB.
 constexpr uint32_t CHUNK = 2048;
 constexpr uint32_t TABLE_BYTES_MAX = 256 * 1024;
 
-}  // namespace
+}
 
 table_globals known_table_globals()
 {
@@ -31,8 +30,7 @@ table_globals known_table_globals()
 int32_t read_tables(session::game_reader& r, const table_globals& g, catalog_tables* out)
 {
     memset(out, 0, sizeof(*out));
-    // The resource base is 0 in the game (.bss, never written); anything else means the rows are not where the
-    // game itself reads them, so nothing is trusted.
+    // The resource base is 0 in the game (.bss, never written); anything else means the rows are not trusted.
     uintptr_t resource = 0;
     if (!r.ptr(r.global(facts::RESOURCE_BASE_PTR), &resource)) {
         out->status = static_cast<uint32_t>(TABLES_UNREADABLE);
@@ -44,7 +42,7 @@ int32_t read_tables(session::game_reader& r, const table_globals& g, catalog_tab
     }
     uint32_t parsed = 0;
     int32_t worst = TABLES_OK;
-    int32_t optional = TABLES_OK;  // the first error of a table the catalog can do without (members, augments)
+    int32_t optional = TABLES_OK;  // first error of a table the catalog can do without
     const auto note = [&](uint32_t which, int32_t error) {
         if (which == T_MEMBERS || which == T_AUGMENTS) {
             optional = optional == TABLES_OK ? error : optional;
@@ -54,7 +52,7 @@ int32_t read_tables(session::game_reader& r, const table_globals& g, catalog_tab
     };
     for (uint32_t which = 0; which < T_COUNT; ++which) {
         if (g.va[which] == 0) {
-            continue;  // not located: missing (finish_tables decides whether that matters)
+            continue;  // finish_tables decides whether that matters
         }
         uintptr_t header = 0;
         uint32_t count = 0;
@@ -69,7 +67,7 @@ int32_t read_tables(session::game_reader& r, const table_globals& g, catalog_tab
             continue;
         }
         const table_id id = static_cast<table_id>(which);
-        // Rows are formed in 32 bits (rows + id * stride): the whole table must sit below 4 GiB without wrapping.
+        // Rows are formed in 32 bits: the whole table must sit below 4 GiB without wrapping.
         if (count == 0 || rows == 0 || static_cast<uint64_t>(count) * stride > TABLE_BYTES_MAX ||
             uint64_t{rows} + static_cast<uint64_t>(count) * stride > 0xFFFFFFFFull ||  // NOTADDR: 4 GiB
             !begin_table(out, id, count, stride)) {
@@ -133,8 +131,7 @@ int32_t read_shared(session::game_reader& r, shared_state* out)
         return SAMPLE_UNREADABLE;
     }
     out->gil = static_cast<int32_t>(gil);
-    // The player's saved item order: optional (without it, items are listed by sort key). Its data sits at a 32-bit
-    // address relative to the resource base, which must be 0 (see read_tables).
+    // Optional; its data sits at a 32-bit address relative to the resource base, which must be 0.
     uintptr_t owner = 0;
     uint32_t relative = 0;
     uintptr_t resource = 1;
@@ -180,7 +177,7 @@ int32_t read_seat(session::game_reader& r, uintptr_t actor, uint32_t handle, uin
     if (handle_now != handle || record == 0) {
         return SAMPLE_STALE_ACTOR;
     }
-    // Every party id's record is the party block's (the game's getter 0x320A40 covers ids 0..0x27).
+    // The game's getter 0x320A40 maps ids 0..0x27 to the party block.
     if (member >= facts::MEMBER_ROWS ||
         record != party + facts::MEMBER_RECORDS + uintptr_t{member} * facts::MEMBER_RECORD_SIZE) {
         return SAMPLE_STALE_ACTOR;
@@ -222,4 +219,4 @@ int32_t read_seat(session::game_reader& r, uintptr_t actor, uint32_t handle, uin
     return SAMPLE_OK;
 }
 
-}  // namespace ilc::menu
+}

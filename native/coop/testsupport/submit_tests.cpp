@@ -1,9 +1,5 @@
-// Ivalice Legacy co-op module, host tests only: exports for target candidates (src/targets) and battle-menu requests
-// (src/submit).
-//
-// The candidate builder and the cursor are pure and passed through. The live picker reads a synthetic image through
-// the fault-safe reader. The request slots run against the real game-thread queue; the game functions are replaced
-// by the test's doubles (ctypes callbacks) unless a test runs the operations on the hooked twin in unicorn.
+// Host tests only: target candidates and battle-menu requests. Game functions are ctypes doubles unless unicorn runs the
+// hooked twin.
 #include <string.h>
 
 #include "ilc/bridge_abi.h"
@@ -24,7 +20,7 @@ targets::target_cursor g_cursor[4];
 submit::game_fns g_fns;
 bool g_fns_set = false;
 
-}  // namespace
+}
 
 extern "C" {
 
@@ -79,7 +75,7 @@ void ILCT_TgtCursorReset(uint32_t seat)
     }
 }
 
-// Sync the menu test seat's model with candidates; the cursor is the seat's own.
+// The cursor is the seat's own.
 int32_t ILCT_TgtSync(uint32_t seat, const targets::candidate_list* l)
 {
     menu::seat_menu* s = menu_test_seat(seat);
@@ -100,7 +96,6 @@ void ILCT_TgtCursor(uint32_t seat, targets::target_cursor* out)
     }
 }
 
-// ---- requests ----------------------------------------------------------------------------------------------------
 int32_t ILCT_SubAttach(uint64_t image_base) { return submit::attach(static_cast<uintptr_t>(image_base)) ? 1 : 0; }
 int32_t ILCT_SubEnabled() { return submit::enabled() ? 1 : 0; }
 void ILCT_SubReset()
@@ -147,6 +142,19 @@ int32_t ILCT_SubEvent(uint32_t seat, const menu::menu_event* e, const targets::c
 
 void ILCT_SubSlot(uint32_t seat, submit::slot_view* out) { submit::read_slot(seat, out); }
 void ILCT_SubIndicator(uint32_t seat, submit::indicator_view* out) { submit::read_indicator(seat, out); }
+void ILCT_SubHover(uint32_t seat, uint32_t foe, uint32_t action, uint64_t now)
+{
+    submit::hover(seat, foe, static_cast<uint16_t>(action), now);
+}
+uint32_t ILCT_SubHoverDecide(uint32_t shown, uint32_t now_foe, uint32_t submit_pending)
+{
+    submit::hover_in in = {};
+    in.shown = shown;
+    in.now = now_foe;
+    in.submit_pending = static_cast<uint8_t>(submit_pending);
+    return submit::hover_decide(in);
+}
+void ILCT_SubReadAim(uint32_t seat, uint64_t now, submit::aim_view* out) { submit::read_aim(seat, now, out); }
 void ILCT_SubSummon(submit::summon_view* out) { submit::read_summon(out); }
 uint32_t ILCT_SubOwner() { return submit::summon_owner(); }
 
@@ -164,7 +172,7 @@ void ILCT_SubGambitOutcome(int32_t result, int32_t* code, uint32_t* final_enable
 uint32_t ILCT_SubSoundFor(uint32_t kind) { return submit::sound_for(static_cast<uint8_t>(kind)); }
 void ILCT_SubPlay(uint32_t seat, uint32_t id) { submit::play(seat, id); }
 
-// Seat sounds as the applied settings would carry them: bit k = seat k.
+// bit k = seat k.
 void ILCT_SubSetSounds(uint32_t mask)
 {
     static ilc_settings s;
@@ -177,7 +185,7 @@ void ILCT_SubSetSounds(uint32_t mask)
 
 void ILCT_SubStats(submit::counters* out) { memcpy(out, submit::stats(), sizeof(*out)); }
 
-// Run one operation directly (as the drain would, without the queue's own checks).
+// Without the queue's own checks.
 int32_t ILCT_SubOp(uint32_t op, const gtq::job* j)
 {
     switch (op) {

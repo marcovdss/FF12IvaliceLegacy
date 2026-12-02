@@ -1,4 +1,3 @@
-// Ivalice Legacy co-op module: the HUD snapshot sampler and its publication (see snapshot.h).
 #include "hud/snapshot.h"
 #include "runtime/loopback.h"
 
@@ -26,7 +25,7 @@ using detail::zero_bytes;
 using session::game_reader;
 using session::session_record;
 
-// The published snapshot: one writer (the co-op thread); a reader copies and discards a torn copy (seq only grows).
+// One writer; seq only grows, so a reader discards a torn copy.
 struct slot_t {
     volatile uint32_t seq;
     volatile uint32_t valid;
@@ -40,9 +39,9 @@ counters g_counters = {};
 uintptr_t g_base = 0;              // 0 = the pinned base
 uint32_t g_published = 0;
 uint64_t g_generation = 0;
-hud_snapshot g_next;               // built here, then published (co-op thread only)
+hud_snapshot g_next;               // co-op thread only
 
-// Each seat's menu target as the sampler saw it last (for since_ms and the last target after the page closes).
+// Kept for since_ms and for the last target after the page closes.
 struct seat_track {
     uint32_t handle;
     uint8_t group;
@@ -53,16 +52,13 @@ struct seat_track {
 seat_track g_track[SNAP_SEATS];
 uint32_t g_track_epoch = 0;
 
-// Player 1's aim in the field target mode (the native Target button), kept apart from the seat track: while the mode
-// holds focus on a target that resolves, that target is P1's seat target (so the shared Target Info, and a party row
-// cursor, follow the aimed foe); when it ends the seat's own track comes back exactly as it was.
+// While the field target mode focuses a resolvable target it is P1's seat target.
 struct aim_track {
     uint32_t handle;
     uint64_t since;
 };
 aim_track g_aim = {};
 
-// Host-test doubles.
 struct seat_double {
     uint32_t handle;
     uint8_t group;
@@ -70,6 +66,7 @@ struct seat_double {
 };
 seat_double g_seat_double[SNAP_SEATS];
 bool g_use_seat_doubles = false;
+uint32_t g_pins[SNAP_SEATS] = {};
 between_fn g_between = nullptr;
 
 void bump(volatile uint64_t& c) { __atomic_add_fetch(&c, 1, __ATOMIC_RELAXED); }
@@ -83,7 +80,6 @@ void between(uint32_t stage, uint64_t address)
     }
 }
 
-// ---- one battle record, bracketed ----------------------------------------------------------------------------------
 bool read_record(game_reader& r, uintptr_t rec, hud_unit* u)
 {
     for (uint32_t attempt = 0; attempt < sf::SAMPLE_TRIES; ++attempt) {
@@ -124,7 +120,7 @@ bool read_record(game_reader& r, uintptr_t rec, hud_unit* u)
         u->status_lasting = lasting0;
         u->level = level;
         u->weakness = weakness;
-        // Only temporary statuses (timed and not lasting) count down; every other slot reads 0.
+        // Only timed, non-lasting statuses count down.
         const uint32_t counting = timed0 & ~lasting0;
         for (uint32_t id = 0; id < SNAP_STATUS_IDS; ++id) {
             u->duration[id] = (counting >> id & 1u) != 0 ? ticks[id] : 0;
@@ -159,7 +155,6 @@ uint8_t seat_of(const session_record& rec, uint16_t member)
     return 0;
 }
 
-// ---- the party: HUD layout + leader, bracketed around the rows -------------------------------------------------------
 struct party_header {
     uint16_t rows[SNAP_MEMBERS];
     uint16_t leader;
@@ -262,7 +257,7 @@ void sample_party(game_reader& r, const session_record& rec, hud_snapshot* s)
             return;
         }
     }
-    // The party moved under every try: no rows rather than rows from two different parties.
+    // No rows rather than rows from two parties.
     bump(g_counters.party_torn);
     for (hud_unit& u : s->members) {
         clear_unit(&u);
@@ -271,7 +266,6 @@ void sample_party(game_reader& r, const session_record& rec, hud_snapshot* s)
     s->leader = sf::MEMBER_NONE;
 }
 
-// ---- seat targets ---------------------------------------------------------------------------------------------------
 uint32_t seat_target_now(uint32_t seat, uint8_t* group)
 {
     if (g_use_seat_doubles) {
@@ -309,7 +303,7 @@ void sample_seats(game_reader& r, uint32_t epoch, uint64_t now, hud_snapshot* s)
         const uint32_t handle = seat_target_now(k, &group);
         if (handle != 0) {
             if (handle != t.handle || t.on_page == 0) {
-                t.since = now;  // moved onto a target (or came back to the page): this seat targeted just now
+                t.since = now;  // moved onto a target or back to the page
             }
             t.handle = handle;
             t.group = group;
@@ -326,14 +320,14 @@ void sample_seats(game_reader& r, uint32_t epoch, uint64_t now, hud_snapshot* s)
         if (k != 0) {
             continue;
         }
-        // P1's menu on a target page wins (it is the more specific aim); otherwise the target mode's.
+        // P1's menu target page is the more specific aim and wins over the target mode.
         const uint32_t aimed = handle == 0 ? target_info::giveback::aim(r) : 0;
         if (aimed == 0) {
             g_aim = {};
             continue;
         }
         if (aimed != g_aim.handle) {
-            g_aim = {aimed, now};   // aimed at a new target: P1 targeted just now
+            g_aim = {aimed, now};
         }
         out.handle = aimed;
         out.group = 0;
@@ -343,7 +337,7 @@ void sample_seats(game_reader& r, uint32_t epoch, uint64_t now, hud_snapshot* s)
     }
 }
 
-// ---- targets: seat targets first, then each party member's current target ------------------------------------------
+// Seat targets first, then each party member's current target.
 void add_target(uint32_t handle, uint32_t* list, uint32_t* count)
 {
     if (handle == 0) {
@@ -361,9 +355,7 @@ void add_target(uint32_t handle, uint32_t* list, uint32_t* count)
     list[(*count)++] = handle;
 }
 
-// Party rows a hostile unit aims at (0.1.64). The red party name needs every foe's target, not only the units the party
-// itself targets (the targets list): one walk of the actor manager, active and shown attackable units only (types 1, 4,
-// 7, as the target picker counts foes), each one's current target compared with the party rows' handles.
+// One actor-manager walk: active, attackable units of types 1, 4, 7 (as the target picker counts foes) aiming at a party row.
 void mark_foe_targets(game_reader& r, hud_snapshot* s)
 {
     namespace tf = targets::facts;
@@ -392,7 +384,7 @@ void mark_foe_targets(game_reader& r, hud_snapshot* s)
         if ((type != tf::UNIT_FOE && type != tf::UNIT_MIMIC && type != tf::UNIT_HUNT) ||
             !r.u32(actor + sf::ACTOR_TARGET, &target) || target == 0 ||
             !r.ptr(actor + sf::ACTOR_BATTLE, &battle) || battle == 0 || !r.u32(battle + sf::REC_HP, &hp) || hp == 0) {
-            continue;   // not hostile, aiming at nobody, or down (a fading foe keeps its last target)
+            continue;   // not hostile, aiming at nobody, or down
         }
         for (uint32_t m = 0; m < s->member_count && m < SNAP_MEMBERS; ++m) {
             hud_unit& row = s->members[m];
@@ -415,6 +407,9 @@ void sample_targets(game_reader& r, const session_record& rec, hud_snapshot* s)
             add_target(s->members[k].target, handles, &count);
         }
     }
+    for (uint32_t k = 0; k < SNAP_SEATS; ++k) {
+        add_target(g_pins[k], handles, &count);
+    }
     for (uint32_t k = 0; k < count; ++k) {
         hud_unit& u = s->targets[k];
         clear_unit(&u);
@@ -430,7 +425,7 @@ void sample_targets(game_reader& r, const session_record& rec, hud_snapshot* s)
         const uintptr_t actor = targets::live_actor(r, u.handle, false);
         uintptr_t battle = 0;
         if (actor == 0 || !r.ptr(actor + sf::ACTOR_BATTLE, &battle) || battle == 0) {
-            continue;  // the handle stays, nothing read: the passes show nothing they cannot back
+            continue;  // the passes show nothing they cannot back
         }
         u.flags |= UNIT_ACTOR;
         uint32_t target = 0;
@@ -483,7 +478,7 @@ bool build(uint64_t now, hud_snapshot* s)
     return true;
 }
 
-}  // namespace
+}
 
 bool boss_gauge_shown(uintptr_t base)
 {
@@ -508,13 +503,12 @@ bool boss_gauge_shown(uintptr_t base)
 
 uint8_t layout_for_session()
 {
-    return LAYOUT_COUCH;  // phase 1 is couch co-op; the online layout is a seam
+    return LAYOUT_COUCH;  // couch only; the online layout is a seam
 }
 
-// ---- publication -----------------------------------------------------------------------------------------------
 void publish(const hud_snapshot& s_in)
 {
-    ILC_LOOPBACK_COPY_STATIC(hud_snapshot, FAM_SNAPSHOT, s_in, s);  // the seam (host tests: the loopback codec)
+    ILC_LOOPBACK_COPY_STATIC(hud_snapshot, FAM_SNAPSHOT, s_in, s);  // host tests: the loopback codec
     const uint32_t odd = (g_slot.seq + 1u) | 1u;
     __atomic_store_n(&g_slot.seq, odd, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
@@ -562,7 +556,6 @@ const counters* stats()
     return &g_counters;
 }
 
-// ---- co-op thread ---------------------------------------------------------------------------------------------
 void start(uintptr_t image_base, uint64_t now_ms)
 {
     (void)now_ms;
@@ -589,13 +582,19 @@ void stop()
 {
     withdraw();
     g_published = 0;
+    zero_bytes(g_pins, sizeof(g_pins));
 }
 
-// ---- host tests ------------------------------------------------------------------------------------------------
+void pin_targets(const uint32_t handles[SNAP_SEATS])
+{
+    copy_bytes(g_pins, handles, sizeof(g_pins));
+}
+
 void test_reset()
 {
     withdraw();
     g_published = 0;
+    zero_bytes(g_pins, sizeof(g_pins));
     zero_bytes(const_cast<counters*>(&g_counters), sizeof(counters));
     zero_bytes(g_track, sizeof(g_track));
     g_aim = {};
@@ -633,4 +632,4 @@ bool test_sample(uint64_t now_ms, hud_snapshot* out)
     return build(now_ms, out);
 }
 
-}  // namespace ilc::hud::snapshot
+}

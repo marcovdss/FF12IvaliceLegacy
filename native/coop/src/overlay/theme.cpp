@@ -1,5 +1,4 @@
-// Ivalice Legacy co-op overlay: the HUD theme module (see theme.h): the active theme, the hand-over to the render
-// thread, the themes folder scan, the theme list and the hook.log lines.
+// HUD theme module (see theme.h): the active theme, the render-thread hand-over, the folder scan and the theme list.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -253,8 +252,7 @@ void scan_step()
             copy_id(g_scan_ok[g_scan_ok_n].name, s->t.name, NAME_MAX + 1);
             ++g_scan_ok_n;
         } else if (s != nullptr) {
-            // Valid, but the list is full (the built-ins and PLAYER_THEMES_MAX player themes): not a refusal, so it
-            // is counted on its own (g_scan_ignored), never in the refused count.
+            // Valid but the list is full: counted on its own (g_scan_ignored), never as refused.
             ++g_scan_ignored;
             log_ignored(id);
         } else {
@@ -283,7 +281,6 @@ void scan_step()
     }
 }
 
-// Reads the wanted theme (or the default) and hands it to the render thread when it is not already there.
 void select_step()
 {
     const char* want = g_fallback ? builtin::get(builtin::DEFAULT).id : effective(g_wanted);
@@ -331,8 +328,7 @@ void select_step()
 const tokens& default_tokens()
 {
     if (__atomic_load_n(&g_default_ready, __ATOMIC_ACQUIRE) == 0) {
-        // The built-in default's own theme.json, on the engine's base values; if it ever failed (a broken build: the host
-        // tests read it), the base values stand.
+        // The built-in default's own theme.json on the engine's base values; if it fails, the base values stand.
         base_tokens(&g_default);
         resolve(&g_default);
         report r{};
@@ -447,7 +443,7 @@ bool take_pending()
 
 const uint8_t* atlas_bytes()
 {
-    return font::active().atlas;   // the active font set's atlas (the active slot's; host tests may activate their own)
+    return font::active().atlas;
 }
 
 uint32_t atlas_generation()

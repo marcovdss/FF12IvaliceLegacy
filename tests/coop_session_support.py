@@ -1,10 +1,3 @@
-"""Shared pieces of the session-core host tests: struct mirrors, the test DLL, and synthetic game memory.
-
-No game run, nothing deployed. The "game" here is a synthetic memory image built in this process: a reserved
-range the size of the game image (globals are committed page by page at their VA offsets) plus a heap of objects
-(battle state, location and control blocks, the actor manager, actors, battle records). Pages can be made
-unreadable on purpose, so the fault-safe reads are exercised for real.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -215,7 +208,6 @@ PAGE = 4096
 
 
 class Image:
-    """A reserved range standing in for the game image (globals committed on demand) plus an object heap."""
 
     HEAP = 8 << 20
 
@@ -279,8 +271,6 @@ class Image:
 
 
 class Actor:
-    """One actor with its manager entry, root, physics object and battle record, each in its own page so a test
-    can make any of them unreadable."""
 
     def __init__(self, img: Image, index: int, slot: int, hp=100, status=0, handle_class=PARTY_CLASS,
                  position=(10.0, 2.0, 30.0)):
@@ -336,7 +326,6 @@ class Actor:
 
 
 class GameWorld:
-    """Battle state, location, control, menu, modal, area table and actor manager in a synthetic image."""
 
     MANAGER_SLOTS = 64
 
@@ -421,7 +410,6 @@ class GameWorld:
         self.img.put_global(ACTOR_MANAGER_PTR, struct.pack('<Q', self.manager if present else 0))
 
     def party(self, members_by_slot: list[int], hp=None, base_index=0) -> list[Actor]:
-        """A field party: layouts, leader = slot 0, one actor per slot (manager index base_index + slot)."""
         self.layout(members_by_slot)
         self.leader(members_by_slot[0])
         out = []

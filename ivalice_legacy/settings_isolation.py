@@ -1,8 +1,4 @@
-"""Read personal settings for inclusion in the MAIN Legacy package.
-
-The mod manager selects the provider; mod scripts keep their canonical paths.
-No game, source configuration or manager state is written here.
-"""
+"""Read personal settings for inclusion in the main Legacy package. Nothing is written here."""
 from pathlib import Path
 import hashlib
 import json
@@ -17,12 +13,8 @@ CONFIG_PATHS = (
 
 
 def read_settings(root, protected_output=None):
-    """Capture all four current files byte-for-byte, or fail without output.
-
-    Root may be the game directory or a prepared directory with the same x64
-    structure. Following deployed symlinks is intentional. Prefer the existing
-    Legacy-owned files on later upgrades so personal changes are carried over.
-    """
+    """Capture all four current files byte-for-byte, or fail without output."""
+    # Following deployed symlinks is intentional; existing Legacy-owned files are preferred on upgrades.
     root = Path(root)
     output = Path(protected_output).resolve() if protected_output is not None else None
     files = {}

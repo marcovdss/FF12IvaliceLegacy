@@ -1,38 +1,12 @@
-// Ivalice Legacy co-op module: the Lua <-> native bridge ABI, version 1.
-//
-// THIS FILE IS THE SINGLE SOURCE OF TRUTH for the wire format. Every constant, enum, record layout and
-// per-field range below is written once, as an X-macro table. The module expands the tables into C++
-// structs and range checks; tools/bridge_schema.cpp expands the same tables into schema/bridge-abi-v1.json,
-// which the Lua side and the tests read. build.py regenerates the JSON and fails on any difference, and the
-// module reports the JSON's hash in HELLO, so the two sides cannot drift apart silently.
-//
-// Entry point (Microsoft x64, called synchronously on the calling Lua script thread by memory.execute):
-//
-//   int32_t ILC_Bridge(uint64_t op, const void* in, uint64_t inLen, void* out, uint64_t outCap);
-//
-//   slots: RCX = op, RDX = in, R8 = inLen, R9 = out, [rsp+28h] = outCap. memory.execute always passes
-//   8 slots; slots 5..7 are ignored.
-//
-// Arguments: op, inLen and outCap must fit in 32 bits. memory.execute passes the full 64-bit Lua value, so a
-// non-zero upper half is refused with ILC_E_BAD_ARGS and nothing is written (fail closed).
-//
-// Return value (read as s32): >= 0 is the number of bytes written to out (never more than outCap, never
-// more than INT32_MAX); < 0 is an ilc_error. Every error except FAULT writes nothing to out. On FAULT, state
-// may have changed and out may hold a partial reply; re-sync with GET_STATUS.
-//
-// Records: flat, little-endian, fixed layout, no implicit padding (reserved bytes are explicit and must
-// be zero). Every record starts with an ilc_header. The module copies the inbound record into its own
-// memory through a fault-safe probe before reading any field, validates every field as untrusted, and keeps
-// no pointer the caller passed. Code pointers never cross the bridge.
-//
-// Field ids (in rejections): (struct id << 8) | field index, both from the tables below.
-// Locations (in rejections): outer = ilc_location (seat, alias or kill switch), inner = array element.
+// Lua <-> native bridge ABI v1, the single source for the wire format; tools/bridge_schema.cpp expands it to JSON.
+// ILC_Bridge(op, in, inLen, out, outCap): Microsoft x64, synchronous on the calling Lua thread; 32-bit op/inLen/outCap.
+// Returns bytes written or an ilc_error; only FAULT may leave a partial reply. Records are flat, little-endian, start
+// with ilc_header, have no implicit padding; reserved bytes are zero. Field id = (struct id << 8) | field index.
 #pragma once
 
 #include <stdint.h>
 
-// ---------------------------------------------------------------------------------------------------------
-// Constants: X(NAME, value, doc). Declared as ILC_<NAME>.
+// Constants: X(NAME, value, doc), declared as ILC_<NAME>.
 #define ILC_CONSTANTS(X)                                                                                    \
     X(ABI_MAGIC, 0x42434C49u, "ILCB as little-endian bytes")                                               \
     X(ABI_VERSION, 1u, "this file")                                                                         \
@@ -64,8 +38,7 @@
     X(THEME_NAME_MAX, 32u, "HUD theme: bytes of a theme's shown name in the theme list")                 \
     X(THEMES_MAX, 16u, "HUD theme: entries in a theme list reply (the three built-ins first)")
 
-// ---------------------------------------------------------------------------------------------------------
-// Enums: each item is X(PREFIX, NAME, value, doc) and declares PREFIXNAME = value.
+// Enums: X(PREFIX, NAME, value, doc) declares PREFIXNAME = value.
 #define ILC_OPS(X)                                                                                          \
     X(ILC_OP_, HELLO, 1, "in: nothing or one ilc_header; out: ilc_hello_reply")                             \
     X(ILC_OP_, SET_SETTINGS, 2, "in: ilc_settings; out: ilc_settings_ack")                                  \
@@ -125,7 +98,7 @@
     X(ILC_STATE_, DEGRADED, 7, "reserved: transition")                                                      \
     X(ILC_STATE_, FAULT, 8, "start-up failed and nothing is armed (reason and reason_detail say where)")
 
-// Reason ids: why the module is in its state (ilc_status.reason, HELLO reason). reason_detail depends on the reason.
+// ilc_status.reason; reason_detail depends on the reason.
 #define ILC_REASONS(X)                                                                                      \
     X(ILC_REASON_, NONE, 0, "FF12Hinit has not run: a stray load, or the loader has not called it yet")     \
     X(ILC_REASON_, UNSUPPORTED_BUILD, 1, "not the pinned game build; detail: 1 base, 2 headers unreadable, 3 not AMD64 PE32+, 4 timestamp, 5 SizeOfImage")\
@@ -318,9 +291,7 @@
     X(ILC_SERVICE_, NOT_READY, 0, "input service not built yet: show discovery unavailable")                \
     X(ILC_SERVICE_, READY, 1, "the input service runs; the inventory is current")
 
-// Subsystem bits. With the module on, every subsystem is armed: the arm gates get every bit except those named in
-// subsystems_disarm (a developer override, honoured only while developer = 1) and, with shared_camera 0, CAMERA.
-// Each subsystem checks its bit at its own safe point and stays (or returns to) stock behaviour while it is clear.
+// All bits armed except subsystems_disarm (developer = 1 only) and CAMERA while shared_camera is 0.
 #define ILC_SUBSYSTEMS(X)                                                                                   \
     X(ILC_SUBSYS_, INPUT_ISOLATION, 0x01, "guest pads and keyboard never drive the game")                   \
     X(ILC_SUBSYS_, MOVEMENT, 0x02, "follower steering and movement hooks")                                  \
@@ -331,7 +302,7 @@
     X(ILC_SUBSYS_, RENDER, 0x40, "D3D11 overlay and panels")                                                \
     X(ILC_SUBSYS_, TARGETS_CARDS, 0x80, "target rings, TARGET INFO and cards")
 
-// Battle HUD elements (settings hud_elements): a set bit = that element on. hud_enabled 0 turns every one off.
+// hud_elements: set bit = on; hud_enabled 0 turns all off.
 #define ILC_HUD_ELEMENTS(X)                                                                                 \
     X(ILC_HUD_, PARTY_SHRINK, 0x001, "the reduced native party list (bottom-right)")                       \
     X(ILC_HUD_, SEAT_EDGE, 0x002, "seat-colour edge and seat numeral on each party row")                    \
@@ -343,28 +314,45 @@
     X(ILC_HUD_, SEAT_LINES, 0x080, "target lines in seat colours (gambit allies silver)")                   \
     X(ILC_HUD_, SEAT_DIAMONDS, 0x100, "numbered seat diamonds over the players' characters")                \
     X(ILC_HUD_, AOE_RING, 0x200, "a ring only while a seat aims an area magick or technick")                \
-    X(ILC_HUD_, CIRCLES_OFF, 0x400, "native target circles off")                                           \
+    X(ILC_HUD_, CIRCLES_OFF, 0x400, "on: the game's target circle (key name kept)")                        \
     X(ILC_HUD_, PARTY_TIMERS, 0x800, "status timers on the party list rows")                                \
     X(ILC_HUD_, GUEST_CURSORS, 0x1000, "the seats' party-target hands on the party list rows")
 
-// Town visibility (settings town_view).
 #define ILC_TOWN_VIEWS(X)                                                                                   \
     X(ILC_TOWN_VIEW_, PLAYERS, 0, "only the characters the players control have a body in towns")          \
     X(ILC_TOWN_VIEW_, PARTY, 1, "the whole party as the game (or Companions) shows it: nothing is hidden")
 
-// When the co-op Wait rule stops battle time (settings wait_pause).
 #define ILC_WAIT_PAUSES(X)                                                                                  \
     X(ILC_WAIT_PAUSE_, ALL, 0, "only while every playing seat has its battle menu open")                   \
     X(ILC_WAIT_PAUSE_, ANY, 1, "while any playing seat has its battle menu open")
 
-// The status icons the overlay draws (settings hud_status_icons; overlay/icons.h). The chain: IMPROVED -> VANILLA ->
-// letter tokens; VANILLA -> letter tokens.
+// Fallback chain: IMPROVED -> VANILLA -> letter tokens.
 #define ILC_STATUS_ICON_SETS(X)                                                                             \
     X(ILC_STATUS_ICONS_, OURS, 0, "the HUD theme's own status icons, letter tokens where it has none")      \
     X(ILC_STATUS_ICONS_, VANILLA, 1, "the game's own status icons, read from the game at run time")        \
     X(ILC_STATUS_ICONS_, IMPROVED, 2, "Ivalice Legacy's redrawn set in the vanilla look (from the package)")
 
-// Battle log filters (settings log_filter).
+#define ILC_MAIN_MENUS(X)                                                                                   \
+    X(ILC_MAIN_MENU_, DIORAMA, 0, "the overlay draws the command list and the party over the frozen scene") \
+    X(ILC_MAIN_MENU_, VANILLA, 1, "the game's own main menu, nothing hidden")
+
+#define ILC_VANILLA_HUDS(X)                                                                                 \
+    X(ILC_VANILLA_HUD_, FORCED_OFF, 0, "hidden while the overlay presents, even if a pin row or the HUD heartbeat fails") \
+    X(ILC_VANILLA_HUD_, AUTO, 1, "hidden while the overlay is live and every pin row matches; given back otherwise")
+
+#define ILC_MENU_BACKDROPS(X)                                                                               \
+    X(ILC_MENU_BACKDROP_, BLACK, 0, "the party stage stands on black")                                      \
+    X(ILC_MENU_BACKDROP_, PATTERN, 1, "a procedural test card rendered into an engine render target")         \
+    X(ILC_MENU_BACKDROP_, SCENE, 2, "a 3D zone scene rendered from a local backdrop pack")
+
+#define ILC_MENU_FOCI(X)                                                                                    \
+    X(ILC_MENU_FOCUS_, SHARP, 0, "the scene as rendered (supersampled)")                                    \
+    X(ILC_MENU_FOCUS_, SOFT, 1, "a mild Gaussian blur over the scene; the party copies stay sharp")
+
+#define ILC_MENU_AAS(X)                                                                                     \
+    X(ILC_MENU_AA_, OFF, 0, "the copies and the backdrop as the menu draws them")                           \
+    X(ILC_MENU_AA_, GAME, 1, "the game's own post-AA pass (the player's PostAA, with the area's colour correction)")
+
 #define ILC_LOG_FILTERS(X)                                                                                  \
     X(ILC_LOG_FILTER_, ALL, 0, "every line")                                                                \
     X(ILC_LOG_FILTER_, PARTY, 1, "party and gambit allies")                                                 \
@@ -372,7 +360,6 @@
     X(ILC_LOG_FILTER_, STATUSES, 3, "status lines")                                                         \
     X(ILC_LOG_FILTER_, MINE, 4, "one seat (log_filter_seat)")
 
-// What the Battle HUD page shows about the HUD's native pieces (status hud_report).
 #define ILC_HUD_REPORTS(X)                                                                                  \
     X(ILC_HUD_REPORT_, FRAME_HOOK_OFF, 0x01, "the HUD frame hook does not run (its call is not ours): no co-op HUD or menus are drawn")\
     X(ILC_HUD_REPORT_, VISION_NO_COMBAT_LOG, 0x02, "Insurgent's Vision No Combat Log is on: its NOPs sit on the frame hook's call")\
@@ -381,7 +368,6 @@
     X(ILC_HUD_REPORT_, CIRCLES_FOREIGN, 0x10, "another mod changed the target-circle code: left alone")\
     X(ILC_HUD_REPORT_, RENDER_OFF, 0x20, "the HUD is not drawn: rendering is off or faulted, or the frame hook is not attached")
 
-// The Legacy script states the HUD shows (PUSH_HUD_STATES): a foe's state bits.
 #define ILC_HUD_FOE_FLAGS(X)                                                                             \
     X(ILC_HUD_FOE_, BROKEN, 0x01, "Broken: broken_s seconds left (family_identities noteBroken)")        \
     X(ILC_HUD_FOE_, STAGGERED, 0x02, "Staggered: its push budget is spent until it acts")                \
@@ -392,14 +378,12 @@
     X(ILC_HUD_FOE_, CROWNED, 0x40, "a crowned story boss (crown_element)")                               \
     X(ILC_HUD_FOE_, MARK, 0x80, "a hunt mark")
 
-// A party member's weapon-state word (PUSH_HUD_STATES ilc_hud_word.kind).
 #define ILC_HUD_WORD_KINDS(X)                                                                            \
     X(ILC_HUD_WORD_, NONE, 0, "no word")                                                                 \
     X(ILC_HUD_WORD_, GUARD, 1, "guard fatigue: value = worn steps 0..4 (shown from 2)")                  \
     X(ILC_HUD_WORD_, CADENCE, 2, "fist Cadence: value = steps 1..5")                                     \
     X(ILC_HUD_WORD_, FLOW, 3, "pole Counterflow: value = the bonus, +N")
 
-// A Proficiency / identity proc as a log tag (PUSH_HUD_STATES ilc_hud_proc.tag).
 #define ILC_HUD_TAGS(X)                                                                                  \
     X(ILC_HUD_TAG_, NONE, 0, "")                                                                         \
     X(ILC_HUD_TAG_, SUNDER, 1, "axe: a Defense dent")                                                    \
@@ -414,14 +398,13 @@
     X(ILC_HUD_TAG_, SPOTTED, 10, "a Spotter mark")                                                       \
     X(ILC_HUD_TAG_, KINDLE, 11, "Oil kindled: Slow")
 
-// HUD theme list entries (GET_THEMES).
 #define ILC_THEME_FLAGS(X)                                                                               \
     X(ILC_THEME_, BUILTIN, 0x01, "compiled into the module")                                            \
     X(ILC_THEME_, DEFAULT, 0x02, "the built-in default (used when hud_theme is all zero or cannot be used)") \
     X(ILC_THEME_, ACTIVE, 0x04, "the theme the overlay draws with now")                                 \
     X(ILC_THEME_, SELECTED, 0x08, "the theme the applied settings ask for")
 
-// Pairing outcomes (PAIRING_RESULT a & 0xFF). Success outcomes never change settings: Lua commits them.
+// PAIRING_RESULT a & 0xFF. Success never changes settings: Lua commits them.
 #define ILC_PAIRING_OUTCOMES(X)                                                                             \
     X(ILC_PAIR_, READY, 1, "proved on the pad; commit the device (and the alias if a slot was learned)")    \
     X(ILC_PAIR_, IDENTIFIED, 2, "P1 proved its own pad: add the name or alias only, never reassign")        \
@@ -438,14 +421,14 @@
     X(ILC_PAIR_, STALE_SESSION, 13, "arg0 is not the current inventory session")                            \
     X(ILC_PAIR_, NOT_FOUND, 14, "no connected pad has that entry id")
 
-// Capture outcomes (CAPTURE_RESULT a & 0xFF).
+// CAPTURE_RESULT a & 0xFF.
 #define ILC_CAPTURE_OUTCOMES(X)                                                                             \
     X(ILC_CAPT_, CAPTURED, 1, "b holds the binding: store it in that action and slot")                      \
     X(ILC_CAPT_, CANCELLED, 2, "CAPTURE_CANCEL, a newer CAPTURE_START or a service stop")                   \
     X(ILC_CAPT_, TIMEOUT, 3, "no fresh press within 20 s")                                                  \
     X(ILC_CAPT_, NO_INPUT, 4, "the seat has no connected pad and does not own the keyboard (never for seat 0)")
 
-// The list of enums: E(json name, C++ type name, underlying type, item list).
+// E(json name, C++ type, underlying type, item list).
 #define ILC_ENUMS(E)                                                                                        \
     E(op, ilc_op, uint32_t, ILC_OPS)                                                                        \
     E(error, ilc_error, int32_t, ILC_ERRORS)                                                                \
@@ -478,6 +461,11 @@
     E(town_view, ilc_town_view, uint8_t, ILC_TOWN_VIEWS)                                                    \
     E(wait_pause, ilc_wait_pause, uint8_t, ILC_WAIT_PAUSES)                                                 \
     E(status_icons, ilc_status_icons, uint8_t, ILC_STATUS_ICON_SETS)                                        \
+    E(main_menu, ilc_main_menu, uint8_t, ILC_MAIN_MENUS)                                                    \
+    E(vanilla_hud, ilc_vanilla_hud, uint8_t, ILC_VANILLA_HUDS)                                              \
+    E(menu_backdrop, ilc_menu_backdrop, uint8_t, ILC_MENU_BACKDROPS)                                        \
+    E(menu_focus, ilc_menu_focus, uint8_t, ILC_MENU_FOCI)                                                   \
+    E(menu_aa, ilc_menu_aa, uint8_t, ILC_MENU_AAS)                                                          \
     E(hud_report, ilc_hud_report_bit, uint8_t, ILC_HUD_REPORTS)                                             \
     E(pairing_outcome, ilc_pairing_outcome, uint8_t, ILC_PAIRING_OUTCOMES)                                  \
     E(capture_outcome, ilc_capture_outcome, uint8_t, ILC_CAPTURE_OUTCOMES)                               \
@@ -486,15 +474,8 @@
     E(hud_tag, ilc_hud_tag, uint8_t, ILC_HUD_TAGS)                                                       \
     E(theme_flag, ilc_theme_flag, uint8_t, ILC_THEME_FLAGS)
 
-// ---------------------------------------------------------------------------------------------------------
-// Records. Each field is X(kind, type, name, count, min, max, doc):
-//   VAL    one little-endian integer, min..max checked generically on inbound records
-//   ARR    count integers, each min..max
-//   REC    one nested record (checked by its own table)
-//   RECS   count nested records
-//   PAD    count reserved bytes, must be zero on inbound records
-//   BYTES  count opaque bytes, checked by hand (GUIDs, names)
-// Ranges on outbound-only records are informative.
+// Fields: X(kind, type, name, count, min, max, doc). VAL/ARR integers range-checked inbound, REC/RECS nested,
+// PAD reserved zero bytes, BYTES opaque (checked by hand). Ranges on outbound-only records are informative.
 
 #define ILC_HEADER_FIELDS(X)                                                                                \
     X(VAL, uint32_t, magic, 1, 0, 0xFFFFFFFFu, "ILC_ABI_MAGIC")                                             \
@@ -574,10 +555,15 @@
     X(VAL, uint8_t, guest_pause, 1, 0, 1, "guests may pause the game and open the Party menu; 0 = a guest's PAUSE and PARTY do nothing") \
     X(VAL, uint8_t, log_lines_compact, 1, 1, ILC_LOG_LINES_COMPACT_MAX, "battle log lines in the compact view; at most log_lines_expanded") \
     X(VAL, uint8_t, log_lines_expanded, 1, 5, ILC_LOG_LINES_MAX, "battle log lines in the expanded view") \
-    X(VAL, uint8_t, log_fade_s, 1, 3, 15, "seconds an ordinary battle log line holds before it fades (important lines twice as long)") \
+    X(VAL, uint8_t, log_fade_s, 1, 3, 15, "seconds the log stays after its last change before it fades") \
     X(BYTES, uint8_t, hud_theme, ILC_THEME_ID_MAX, 0, 0, "HUD theme id: lower-case letters, digits, '-' or '_', zero after it; all zero = the built-in default (legacy-bold). A theme that is missing or broken at run time draws the default") \
     X(VAL, uint8_t, hud_status_icons, 1, 0, ILC_ENUM_MAX(ILC_STATUS_ICON_SETS), "status icons, ilc_status_icons; a set that cannot be used draws the next one down (IMPROVED, VANILLA, letter tokens)") \
-    X(PAD, uint8_t, reserved_icons, 3, 0, 0, "")
+    X(VAL, uint8_t, main_menu, 1, 0, ILC_ENUM_MAX(ILC_MAIN_MENUS), "main menu, ilc_main_menu; VANILLA hides nothing") \
+    X(VAL, uint8_t, vanilla_hud, 1, 0, ILC_ENUM_MAX(ILC_VANILLA_HUDS), "vanilla HUD, ilc_vanilla_hud; FORCED_OFF ignores the pin rows and the HUD heartbeat") \
+    X(VAL, uint8_t, menu_backdrop, 1, 0, ILC_ENUM_MAX(ILC_MENU_BACKDROPS), "main menu backdrop, ilc_menu_backdrop; BLACK: the stage on black") \
+    X(VAL, uint8_t, menu_backdrop_focus, 1, 0, ILC_ENUM_MAX(ILC_MENU_FOCI), "3D menu backdrop focus, ilc_menu_focus; SHARP: no blur") \
+    X(VAL, uint8_t, menu_aa, 1, 0, ILC_ENUM_MAX(ILC_MENU_AAS), "main menu anti-aliasing, ilc_menu_aa; OFF: no pass") \
+    X(PAD, uint8_t, reserved_menu, 2, 0, 0, "")
 
 #define ILC_SETTINGS_ACK_FIELDS(X)                                                                          \
     X(REC, ilc_header, header, 1, 0, 0, "generation = the generation sent")                                 \
@@ -907,7 +893,7 @@
     X(VAL, uint32_t, canvas_declined_matrix, 1, 0, 0xFFFFFFFFu, "frames not drawn: no usable draw matrix") \
     X(VAL, uint32_t, probe_hot_failed, 1, 0, 0xFFFFFFFFu, "hot-path reads refused because their region is not readable")
 
-// The list of records, dependencies first: S(type name, struct id, field list, doc).
+// Dependencies first: S(type name, struct id, field list, doc).
 #define ILC_STRUCTS(S)                                                                                      \
     S(ilc_header, 1, ILC_HEADER_FIELDS, "starts every record")                                              \
     S(ilc_binding, 2, ILC_BINDING_FIELDS, "")                                                               \
@@ -936,8 +922,6 @@
     S(ilc_theme_entry, 25, ILC_THEME_ENTRY_FIELDS, "")                                                   \
     S(ilc_themes_reply, 26, ILC_THEMES_REPLY_FIELDS, "GET_THEMES out")
 
-// ---------------------------------------------------------------------------------------------------------
-// Expansion into C++.
 #define ILC_CONST_DECL(name, value, doc) inline constexpr uint32_t ILC_##name = value;
 ILC_CONSTANTS(ILC_CONST_DECL)
 #undef ILC_CONST_DECL
@@ -948,8 +932,7 @@ ILC_ENUMS(ILC_ENUM_DECL)
 #undef ILC_ENUM_DECL
 #undef ILC_ENUM_ITEM
 
-// Ranges derived from the enum lists, so a field's limits follow its enum: ILC_ENUM_MAX(ILC_COLOURS) is the
-// largest colour value, ILC_ENUM_COUNT(ILC_ACTIONS_ENUM) the number of actions.
+// ILC_ENUM_MAX(ILC_COLOURS) is the largest colour value, ILC_ENUM_COUNT(ILC_ACTIONS_ENUM) the number of actions.
 #define ILC_ENUM_VALUE(prefix, name, value, doc) static_cast<long long>(value),
 template <unsigned long N>
 constexpr long long ilc_enum_max(const long long (&values)[N])
@@ -988,7 +971,7 @@ constexpr unsigned long long ilc_enum_or(const long long (&values)[N])
 }
 #define ILC_ENUM_OR(LIST) ilc_enum_or({LIST(ILC_ENUM_VALUE)})
 
-// Enum lists that index arrays or bit masks must be dense and match their constants.
+// Lists that index arrays or bit masks must be dense and match their constants.
 static_assert(ILC_ENUM_MIN(ILC_ACTIONS_ENUM) == 0 && ILC_ENUM_MAX(ILC_ACTIONS_ENUM) + 1 == ILC_ACTIONS &&
                   ILC_ENUM_COUNT(ILC_ACTIONS_ENUM) == ILC_ACTIONS,
               "ILC_ACTIONS must equal the dense action list");
@@ -1017,6 +1000,17 @@ static_assert(ILC_ENUM_MIN(ILC_TOWN_VIEWS) == 0 && ILC_ENUM_MAX(ILC_TOWN_VIEWS) 
 static_assert(ILC_ENUM_MIN(ILC_STATUS_ICON_SETS) == 0 &&
                   ILC_ENUM_MAX(ILC_STATUS_ICON_SETS) + 1 == ILC_ENUM_COUNT(ILC_STATUS_ICON_SETS),
               "status icon sets are dense from 0");
+static_assert(ILC_ENUM_MIN(ILC_MAIN_MENUS) == 0 && ILC_ENUM_MAX(ILC_MAIN_MENUS) + 1 == ILC_ENUM_COUNT(ILC_MAIN_MENUS),
+              "main menu choices are dense from 0");
+static_assert(ILC_ENUM_MIN(ILC_VANILLA_HUDS) == 0 && ILC_ENUM_MAX(ILC_VANILLA_HUDS) + 1 == ILC_ENUM_COUNT(ILC_VANILLA_HUDS),
+              "vanilla HUD choices are dense from 0");
+static_assert(ILC_ENUM_MIN(ILC_MENU_BACKDROPS) == 0 &&
+                  ILC_ENUM_MAX(ILC_MENU_BACKDROPS) + 1 == ILC_ENUM_COUNT(ILC_MENU_BACKDROPS),
+              "menu backdrop choices are dense from 0");
+static_assert(ILC_ENUM_MIN(ILC_MENU_FOCI) == 0 && ILC_ENUM_MAX(ILC_MENU_FOCI) + 1 == ILC_ENUM_COUNT(ILC_MENU_FOCI),
+              "menu backdrop focus choices are dense from 0");
+static_assert(ILC_ENUM_MIN(ILC_MENU_AAS) == 0 && ILC_ENUM_MAX(ILC_MENU_AAS) + 1 == ILC_ENUM_COUNT(ILC_MENU_AAS),
+              "menu anti-aliasing choices are dense from 0");
 static_assert(ILC_ACTIVE_SEATS_MAX >= 2 && ILC_ACTIVE_SEATS_MAX <= ILC_SEATS, "active seats fit the seat arrays");
 
 #define ILC_DECL_VAL(type, name, count) type name;
@@ -1031,12 +1025,11 @@ ILC_STRUCTS(ILC_STRUCT_DECL)
 #undef ILC_STRUCT_DECL
 #undef ILC_FIELD_DECL
 
-// Struct ids (the high byte of a field id): ilc_settings_struct_id and so on.
 #define ILC_STRUCT_ID_DECL(type, id, LIST, doc) inline constexpr uint32_t type##_struct_id = id;
 ILC_STRUCTS(ILC_STRUCT_ID_DECL)
 #undef ILC_STRUCT_ID_DECL
 
-// Layout locks. tools/bridge_schema.cpp also proves that no struct has implicit padding.
+// tools/bridge_schema.cpp also proves that no struct has implicit padding.
 static_assert(sizeof(ilc_header) == 16, "ilc_header");
 static_assert(sizeof(ilc_binding) == 2, "ilc_binding");
 static_assert(sizeof(ilc_device_identity) == 136, "ilc_device_identity");
@@ -1044,7 +1037,7 @@ static_assert(sizeof(ilc_seat_device) == 140, "ilc_seat_device");
 static_assert(sizeof(ilc_seat_settings) == 308, "ilc_seat_settings");
 static_assert(sizeof(ilc_device_alias) == 140, "ilc_device_alias");
 static_assert(sizeof(ilc_economy) == 8, "ilc_economy");
-static_assert(sizeof(ilc_settings) == 3576, "ilc_settings");
+static_assert(sizeof(ilc_settings) == 3580, "ilc_settings");
 static_assert(sizeof(ilc_settings_ack) == 32, "ilc_settings_ack");
 static_assert(sizeof(ilc_command) == 32, "ilc_command");
 static_assert(sizeof(ilc_hello_reply) == 96, "ilc_hello_reply");

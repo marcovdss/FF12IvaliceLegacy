@@ -1,5 +1,4 @@
-// Ivalice Legacy co-op module, host tests only: the HUD themes (ILCT_Th*): the built-ins, the player theme loader and its
-// refusals, the theme list, the hand-over to the render thread, and font lookups (UTF-8, kerning, measure with extra).
+// Host tests only: HUD themes and font lookups.
 #include <string.h>
 
 #include "overlay/font.h"
@@ -14,7 +13,7 @@ using namespace ilc::overlay;
 namespace {
 
 theme::slot* g_test_slot = nullptr;
-batch g_gauge_batch;   // namespace scope: no guarded local static (no thread runtime in the test DLL)
+batch g_gauge_batch;   // namespace scope: the test DLL has no thread runtime for guarded local statics
 
 void put(char* dst, uint32_t cap, const char* src)
 {
@@ -35,11 +34,10 @@ void hold(theme::slot* s)
     g_test_slot = s;
 }
 
-}  // namespace
+}
 
 extern "C" {
 
-// What the Python tests read of the active theme.
 struct th_info {
     char id[33];
     char name[33];
@@ -108,7 +106,7 @@ void ILCT_ThInfo(th_info* out)
     out->header_track = t.header_track;
 }
 
-// The built-in k made active (its own slot, as the module would hand it over). 1 = read.
+// 1 = read.
 int32_t ILCT_ThSelectBuiltin(uint32_t k, char* what, uint32_t cap)
 {
     theme::report r{};
@@ -121,7 +119,7 @@ int32_t ILCT_ThSelectBuiltin(uint32_t k, char* what, uint32_t cap)
     return 1;
 }
 
-// Back to the module's own active theme (the default after attach).
+// The default after attach.
 void ILCT_ThSelectDefault(void)
 {
     theme::test_activate(nullptr);
@@ -129,7 +127,7 @@ void ILCT_ThSelectDefault(void)
     g_test_slot = nullptr;
 }
 
-// A player theme folder read and, when it passes, made active. Returns the refusal code (0 = OK).
+// Returns the refusal code (0 = OK).
 uint32_t ILCT_ThLoadPlayer(const wchar_t* dir, const char* id, char* what, uint32_t cap)
 {
     theme::report r{};
@@ -142,7 +140,7 @@ uint32_t ILCT_ThLoadPlayer(const wchar_t* dir, const char* id, char* what, uint3
     return 0;
 }
 
-// theme.json text read against the default theme's font (3 faces, the default icon order). The refusal code (0 = OK).
+// Read against the default theme's font (3 faces, default icon order). Returns the refusal code.
 uint32_t ILCT_ThReadJson(const char* text, uint32_t len, const char* id, char* what, uint32_t cap)
 {
     font::set f = *builtin::get(builtin::DEFAULT).font;
@@ -155,9 +153,8 @@ uint32_t ILCT_ThReadJson(const char* text, uint32_t len, const char* id, char* w
 
 const char* ILCT_ThRefusalText(uint32_t code) { return theme::refusal_text(code); }
 
-// theme.json text read as ILCT_ThReadJson does; then, per status icon k of the result, its status bit and the glyph of
-// the status recipe's first {name} layer (an inherited recipe resolves by status name). Returns the status
-// count, or 0xFFFFFFFF when the text is refused.
+// Per status icon k: its status bit and the glyph of the recipe's first {name} layer. Returns the status count,
+// 0xFFFFFFFF when refused.
 uint32_t ILCT_ThNameGlyphs(const char* text, uint32_t len, const char* id, uint8_t* bits, uint16_t* glyphs, uint32_t cap)
 {
     font::set f = *builtin::get(builtin::DEFAULT).font;
@@ -179,8 +176,7 @@ uint32_t ILCT_ThNameGlyphs(const char* text, uint32_t len, const char* id, uint8
     return t.status_count;
 }
 
-// The built-in crisp theme (square gauges, kind B) with gauge.ticks_every forced to `ticks` (the reader would refuse a
-// tiny one: this is the drawing's own bound), made active; one 200-unit gauge drawn. The quads it took.
+// The crisp theme with ticks_every forced below the reader's bound; one 200-unit gauge. Returns its quads.
 uint32_t ILCT_ThGaugeTicks(float ticks)
 {
     batch& b = g_gauge_batch;
@@ -199,7 +195,6 @@ uint32_t ILCT_ThGaugeTicks(float ticks)
     return b.count();
 }
 
-// The module: reset, a themes folder (scanned at once), a wanted id, one co-op beat, one render-frame hand-over.
 void ILCT_ThReset(void) { theme::test_reset(); }
 void ILCT_ThSetRoot(const wchar_t* dir) { theme::test_set_root(dir); }
 void ILCT_ThConfigure(const char* id)
@@ -224,7 +219,6 @@ void ILCT_ThList(ilc_themes_reply* out)
 void ILCT_ThStatus(theme::status_view* out) { *out = theme::status(); }
 uint32_t ILCT_ThStatusSize(void) { return sizeof(theme::status_view); }
 
-// ---- font ------------------------------------------------------------------------------------------------------------
 int32_t ILCT_FtKern(uint32_t face, uint32_t left, uint32_t right) { return font::kern64(face, left, right); }
 uint32_t ILCT_FtNextCode(const char* s, uint32_t n, uint32_t* at) { return font::next_code(s, n, at); }
 uint32_t ILCT_FtBaseOf(uint32_t code) { return font::base_of(code); }

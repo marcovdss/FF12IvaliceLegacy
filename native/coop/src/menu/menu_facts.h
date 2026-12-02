@@ -1,9 +1,4 @@
-// Ivalice Legacy co-op module: game facts behind a guest's battle menu (FFXII_TZA.exe 1.0.4.0, fixed image base).
-//
-// Globals and functions are VAs of the pinned build; readers relocate them to the image base they were given (a host
-// test passes a synthetic image). Offsets inside game objects are plain numbers. Everything here is read-only: the
-// menu model never writes game memory. Every table global below was located in the battle-pack loader; the reader
-// still refuses a table whose header or rows do not look like one (the menu then stays closed) instead of guessing.
+// Battle-menu game facts (FFXII_TZA.exe 1.0.4.0); globals and functions are VAs at the fixed base. Read-only.
 #pragma once
 
 #include <stdint.h>
@@ -12,14 +7,8 @@ namespace ilc::menu::facts {
 
 constexpr uintptr_t IMAGE_VA = 0x120000;               // VA: the fixed image base
 
-// ---- the game's loaded data tables -------------------------------------------------------------------------------
-// The battle data pack is loaded once; the pack loader 0x236C30 registers each section into a global that holds a
-// qword pointer to the table's header in memory:
-//   +0x04 u32 row count, +0x08 u16 row size, +0x0C u32 rows address (rebased in place to a 32-bit address).
-// A row is (uint32_t)(u32 [header+0x0C] + id * u16 [header+0x08]), formed in 32 bits as the game does. The game adds
-// the resource base below, which lives in .bss, is never written and so is 0; a non-zero value would already break
-// the game's own direct reads, so the reader refuses the tables then (fail closed). Whatever the External File Loader
-// replaced (Legacy's own sections) is what sits in memory, so these tables are Legacy's, not vanilla.
+// Pack loader 0x236C30 stores a pointer to each section's header: +0x04 u32 rows, +0x08 u16 row size, +0x0C u32 rows
+// address (rebased to 32 bits). Row = rows + id * size + resource base, which is never written and so 0.
 constexpr uintptr_t RESOURCE_BASE_PTR = 0x1F83530;     // VA: u64, 0 in practice
 constexpr uint32_t TABLE_COUNT = 0x04;
 constexpr uint32_t TABLE_STRIDE = 0x08;
@@ -33,8 +22,7 @@ constexpr uintptr_t MAGICK_TABLE_PTR = 0x2EBF0F0;      // VA: magicks (section 2
 constexpr uintptr_t TECHNICK_TABLE_PTR = 0x2EBF0E8;    // VA: technicks (section 30)
 constexpr uintptr_t NAME_TEXT_PTR = 0x2EBF170;         // VA: name text directory (section 61), for presentation
 
-// Action row.
-constexpr uint32_t ACT_HELP = 0x00;                    // u16 help text id (the battle menu's help line)
+constexpr uint32_t ACT_HELP = 0x00;                    // u16 help text id
 constexpr uint32_t ACT_AREA = 0x06;                    // u8 area radius
 constexpr uint32_t ACT_COST = 0x0A;                    // u8 base cost (MP, or charges for kinds 5 and 6)
 constexpr uint32_t ACT_TARGETING = 0x0C;               // u8: bit 0 self only, bit 2 allies, bit 3 foes, bits 5-7 initial
@@ -52,11 +40,11 @@ constexpr uint32_t LIC_TYPE = 0x05;
 constexpr uint32_t LIC_ACTIONS = 0x08;
 constexpr uint32_t LIC_ROW_MIN = 0x18;
 constexpr uint8_t LIC_TYPE_QUICKENING = 19;
-// Item row: +0 sort key, +7 the action the item uses, +8 u16 the item's name text link (group << 11 | entry; equal to
-// that action's own name ref, so the row is named by +7 — never read +8 as an action id).
+// Item row: +0 sort key, +7 the action it uses, +8 u16 name text link (group << 11 | entry, equal to that
+// action's name ref, so never an action id).
 // Magick and technick rows: +2 action, +6 sort key.
-// Party-member row (index = party id 0..0x27): ten u16 content ids at +0x58. For the story guests the game checks
-// (0x3060E0) these are the only actions they may use; for everybody else the list is a starting gift, not a menu.
+// Party-member row (party id 0..0x27): ten u16 content ids at +0x58, the only actions of the story guests the game
+// checks (0x3060E0); for everyone else a starting gift.
 constexpr uint32_t MEMBER_CONTENTS = 0x58;
 constexpr uint32_t MEMBER_ROW_MIN = 0x6C;
 constexpr uint32_t MEMBER_ROWS = 0x28;                 // party ids 0..0x27 (the record getter's bound)
@@ -70,14 +58,13 @@ constexpr bool fixed_list_member(uint32_t member)
 }
 constexpr bool licence_member(uint32_t member) { return member <= 6; }
 
-// ---- shared state: one per game --------------------------------------------------------------------------------
 constexpr uintptr_t LOCATION_PTR = 0x2092758;          // VA: the block that also holds the menu flags and the gil
 constexpr uint32_t PARTY_GIL = 0x08;                   // u32 the party's gil (0x253690 reads it)
 constexpr uint32_t MENU_FLAGS = 0x2204;                // u32: bit 0 Magicks & Technicks, bits 7/8 Mist
 constexpr uintptr_t BATTLE_STATE_PTR = 0x2EBF190;      // VA: party block (member records, inventory, ownership)
 constexpr uint32_t ITEM_COUNTS = 0x4748;               // 64 u16 counters (see below)
-// Item counter word w: owned = w & 0x3FF; available = owned - (w >> 10) (the upper bits are held back, by queued
-// actions as far as the arithmetic shows). The game's own readers: 0x30AE30 owned, 0x309EC0 available.
+// Item counter word w: owned = w & 0x3FF; available = owned - (w >> 10). Game readers: 0x30AE30 owned, 0x309EC0
+// available.
 constexpr uint16_t COUNT_OWNED_MASK = 0x3FF;
 constexpr uint32_t COUNT_HELD_SHIFT = 10;
 constexpr uint32_t MAGICK_OWNED = 0x4F10;              // 12 bytes, bit = magick index
@@ -88,13 +75,12 @@ constexpr uint8_t SEAL_ATTACK = 0x04;
 constexpr uint8_t SEAL_MAGICK = 0x08;
 constexpr uint8_t SEAL_TECHNICK = 0x10;
 constexpr uint8_t SEAL_ITEM = 0x20;
-// The player's own item order (the Items screen's manual sort): count at [owner]+0x47B8, u16 item indices at the
-// 32-bit address u32 [ITEM_ORDER_OFFSET] (relative to the resource base, which is 0).
+// The Items screen's manual sort: count at [ptr]+0x47B8, u16 item indices at the 32-bit address u32 [ITEM_ORDER_OFFSET]
+// (relative to the resource base, which is 0).
 constexpr uintptr_t ITEM_ORDER_OWNER_PTR = 0x20927C0;  // VA
 constexpr uint32_t ITEM_ORDER_COUNT = 0x47B8;          // u32
 constexpr uintptr_t ITEM_ORDER_OFFSET = 0x2092764;     // VA: u32, relative to the resource base
 
-// ---- per character: the member record a bound actor's +0x698 points at -----------------------------------------
 constexpr uint32_t MEMBER_RECORDS = 0x08;              // battle state + 0x08 + id * 0x1C8 (getter 0x320A40, ids
                                                        // 0..0x27)
 constexpr uint32_t MEMBER_RECORD_SIZE = 0x1C8;
@@ -116,7 +102,6 @@ constexpr uint32_t REC_AUGMENTS_LASTING = 0x78;        // 12 bytes
 constexpr uint32_t REC_LICENCES = 0x194;               // 46 bytes, bit = licence node index
 constexpr uint32_t REC_MAGICK_LICENCES = 0x1AA;        // 23 bytes, the game's live magick licence summary
 
-// ---- statuses (both status words) --------------------------------------------------------------------------------
 constexpr uint32_t ST_KO = 1u << 0;
 constexpr uint32_t ST_STONE = 1u << 1;
 constexpr uint32_t ST_SILENCE = 1u << 9;
@@ -125,7 +110,6 @@ constexpr uint32_t ST_BERSERK = 1u << 27;
 constexpr uint32_t ST_NO_COMMAND = 0x8000203Bu;        // NOTADDR: bits 0, 1, 3, 4, 5, 13, 31
 constexpr uint32_t ST_GAMBITS_BLOCKED = ST_KO | ST_STONE;
 
-// ---- actions -------------------------------------------------------------------------------------------------------
 constexpr uint16_t ACTION_ATTACK = 0x96;
 constexpr uint16_t ACTION_DISMISS = 0x113;
 constexpr uint16_t QUICKENING_FIRST = 0xD0;            // 0xD0..0xE1, three per regular character
@@ -137,7 +121,7 @@ constexpr uint32_t ESPER_BIT_LAST = 30;
 // Actions whose effect is a revival (the target picker offers KO allies for them).
 constexpr uint16_t REVIVAL_ACTIONS[] = {0x05, 0x0F, 0x58, 0xAE};
 
-// ---- cost helper inputs (augment ids) ------------------------------------------------------------------------------
+// Cost helper augment ids.
 constexpr uint32_t AUG_OFFERING = 32;     // MP cost moves elsewhere
 constexpr uint32_t AUG_PARSIMONY = 36;    // halves the cost
 constexpr uint32_t AUG_SPELLSPRING = 51;  // no MP cost
@@ -150,7 +134,7 @@ constexpr float GIL_PRICE_MUL = 64.0f;
 constexpr float GIL_PRICE_DIV = 50.0f;
 constexpr int32_t GIL_PRICE_SCALE = 10;
 
-// ---- game functions the menu layer relies on (called on the game thread by src/submit) -------------------------
+// Called on the game thread by src/submit.
 constexpr uintptr_t FN_ADMISSION = 0x303BD0;           // VA: int(actor, u16 action): 0 = may use, else 0x12..0x15
 constexpr uintptr_t FN_MP_COST = 0x309110;             // VA: effective MP cost (what the admission compares)
 constexpr uintptr_t FN_COST_HELPER = 0x2F95D0;         // VA: augment-adjusted cost (menu/cost.h restates it)
@@ -164,4 +148,4 @@ constexpr uintptr_t FN_GAMBITS_SET = 0x311AF0;         // VA: setter
 constexpr uint32_t SOUND_GAMBITS_ON = 0x12;
 constexpr uint32_t SOUND_GAMBITS_OFF = 0x13;
 
-}  // namespace ilc::menu::facts
+}

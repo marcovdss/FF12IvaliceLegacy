@@ -1,13 +1,5 @@
-"""Source-pinned field edits to the action table (battle_pack section 14).
-
-Section 14 is an ST2E table: u32 row count at +4, u16 row size at +8, u32 first-row offset at +12. One row per
-action ID (543 in the Steam release); magick, Technick and item content link to their action by ID, and that link
-is never changed here. Every edit states the value it expects to find, so a different game version, another mod's
-data or a typo is rejected instead of patched. Only the listed bytes may change.
-
-Ivalice Together reads some of these fields (target flags, MP, area radius, menu category) from its own private
-catalogue, so a change to them is a deliberate experiment until the fork's catalogue matches.
-"""
+"""Source-pinned field edits to the action table (battle_pack section 14)."""
+# ST2E: u32 row count at +4, u16 row size at +8, u32 first-row offset at +12; one row per action ID (543 in the Steam release).
 import hashlib
 import struct
 
@@ -45,9 +37,7 @@ def layout(section):
 
 
 def edit_rows(original, edits):
-    """Return the action table with edits applied: [{'id', 'name', 'set': {field: [before, after]}}].
-
-    statusEffects values are lists of status names. Every before value must match; nothing else may change."""
+    """Return the action table with edits applied; statusEffects values are lists of status names."""
     count, size, entry = layout(original)
     out = bytearray(original)
     changed, seen = set(), set()

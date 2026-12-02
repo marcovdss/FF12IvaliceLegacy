@@ -1,6 +1,4 @@
--- Forge config/functions/126.lua: Legacy's damage floor on formula 23 (axe, hammer, hand-bomb), which damages through
--- Forge 126 instead of 113. Same rule as the 113 adapter's: attack - defense, never below a quarter of the attack
--- (foes on the party: a half). If the module is missing or broken, damage stays Forge's own.
+-- Forge 126: Legacy's damage floor on formula 23 (axe, hammer, hand-bomb), which damages through 126 instead of 113.
 local original = assert(loadfile('scripts/TheInsurgentsForge/functions/126.lua', 't', _ENV))()
 local chunk = loadfile('scripts/IvaliceLegacy/damage_formula.lua', 't', _ENV)
 local ok, Damage = false, nil
