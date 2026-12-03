@@ -8,7 +8,6 @@ M.TICK_MS = 100      -- the page timer's step (ms): the bridge is polled every s
 -- REFRESH_EVERY steps (1 s).
 M.REFRESH_EVERY = 10
 -- hidden while the module is missing, blocked, unsupported or faulted; Advanced stays for the "start with the game" switch
-M.RESIDUE_TEXT = 'Old Ivalice Together menu files found; they do nothing. Remove them in Vortex.'
 M.INTERACTIONS_TEXT = 'Guests cannot use doors, chests, NPCs or loot this session (the hooks did not attach). ' ..
                       "Everything else works. The loader's hook.log has the details."
 M.SETTINGS_ROWS = {'coop', 'players', 'play', 'hud', 'controls', 'keepRunning'}
@@ -66,40 +65,12 @@ M.HUD_ELEMENT_ROWS = {
    help = "The expanded Target Info in the top-left corner. Off: the game's own target window."},
 }
 M.ELEMENTS_HELP = 'Applies while the Battle HUD preset is not Off.'
-M.MAIN_MENUS = {'DIORAMA', 'VANILLA'}
-M.MAIN_MENU_LABELS = {'Diorama', 'Vanilla'}
-M.MAIN_MENU_HELP = "The main menu's look. Diorama: the commands and your party drawn over the paused scene, " ..
-                   "with each player's seat colour. Vanilla: the game's own main menu. Applies at once."
-M.MENU_BACKDROPS = {'BLACK', 'PATTERN', 'SCENE'}
-M.MENU_BACKDROP_LABELS = {'Black', 'Test card', 'Area scene'}
-M.MENU_BACKDROP_HELP = "What the Diorama main menu shows behind your party. Black: a plain black stage. Test card: " ..
-                       "a test pattern from the backdrop renderer, to check it in game. Area scene: a 3D view of " ..
-                       "the region you are in, drawn only for the menu from your own game files; where it cannot " ..
-                       "be made the stage stays black. " ..
-                       "Applies the next time you open the main menu."
-M.MENU_AAS = {'OFF', 'GAME'}
-M.MENU_AA_LABELS = {'Off', 'Game'}
-M.MENU_AA_HELP = "Game: smooths the 3D characters and backdrop of the Diorama main menu like the game's own " ..
-                 "anti-aliasing setting, with the area's colour grading. Off: no smoothing. Applies at once."
-M.MENU_FOCI = {'SHARP', 'SOFT'}
-M.MENU_FOCUS_LABELS = {'Sharp', 'Soft'}
-M.MENU_FOCUS_HELP = "How much the area scene behind your party is blurred. The scene is always toned down and " ..
-                    "softened a little so your party stands out, and Sharp keeps it that way. Soft blurs the scene " ..
-                    "more, like a camera focused on your party, and your party stays sharp. Only for Area scene. " ..
-                    "Applies when you return to the main menu."
-M.VANILLA_HUDS = {'FORCED_OFF', 'AUTO'}
-M.VANILLA_HUD_LABELS = {'Always off', 'Auto'}
-M.VANILLA_HUD_HELP = "The game's own party list, battle log and target window while ours are on. Always off: they " ..
-                     "stay hidden. Auto: they come back whenever the co-op HUD is not sure it can draw. Applies at once."
 
 -- Vision's settings file is only read, to explain why "No Combat Log" removes the call the co-op HUD draws from.
 M.VISION_PATH = 'scripts/config/TheInsurgentsVisionConfig.json'
 M.VISION_EVERY = 50   -- timer ticks between reads of Vision's file (5 s)
 M.LOG_FILTERS = {'ALL', 'PARTY', 'FOES', 'STATUSES', 'MINE'}
 M.LOG_FILTER_LABELS = {'All', 'Party', 'Foes', 'Statuses', 'One player'}
-M.TEST_DRAW_HELP = "Draws the co-op overlay's test card: a labelled card and a line of text in each corner, tick " ..
-                   "marks along the screen edges and the frame time, to check the overlay is visible. It hides " ..
-                   "with the game's HUD. Leave Off for play."
 
 -- Safety page: Vision "No Combat Log" removes the HUD draw call; Manifesto "No Auto Pause" patches the controller read.
 -- The restore needs a second press within SAFETY_CONFIRM_MS instead of a modal question.
@@ -122,12 +93,42 @@ M.REQUIRED_FILES = {
   {name = "Hunter's Insight", path = 'scripts/config/HuntersInsightConfig.lua', kind = 'lua',
    keys = {{'alwaysShowItems', false}}},
 }
-M.RESTORE_HELP = 'Puts back what Legacy relies on: no developer override for co-op, Status icons at its default, and ' ..
+M.RESTORE_HELP = 'Puts back what Legacy relies on: Developer options Off, Status icons at its default, and ' ..
                  "the Legacy values in the settings files of Vision, Manifesto, Companions and Hunter's Insight. " ..
                  'Whether co-op is on, your seats, controls and other HUD choices are not changed. Press twice within ' ..
                  'a few seconds to confirm. ' ..
                  "The other mods' files apply when you restart the game."
 M.WARN_HELP = "A setting from another mod breaks co-op. Open the Safety page to see which one, and to restore Legacy's settings."
+
+-- Status resistance runs in another script with its own Lua state: asks go out on request flags this page owns, and
+-- the answers are read from the state flags that module owns.
+M.RESIST_REQUEST = {observe = 'IvaliceLegacy.resist.observe', clockLog = 'IvaliceLegacy.resist.clockLog'}
+M.RESIST_STATE = {observe = 'IvaliceLegacy.resist.state.observe', clockLog = 'IvaliceLegacy.resist.state.clock'}
+M.RESIST_MODE = 'IvaliceLegacy.resist.state.mode'
+M.RESIST_BROKEN = 'After an error it stays off until the game restarts.'
+
+local function readFlag(name)
+  if not (event and event.getFlag) then return nil end
+  local ok, v = pcall(event.getFlag, name)
+  return ok and v or nil
+end
+
+function M.resistCreate()
+  if not (event and event.createFlag) then return end
+  for _, name in pairs(M.RESIST_REQUEST) do pcall(event.createFlag, name, 0) end
+end
+
+function M.resistValue(key)
+  return readFlag(M.RESIST_STATE[key]) == 1 and 1 or 0
+end
+
+function M.resistSet(key, v)
+  if not (event and event.setFlag) then return false, 'Status resistance is not available.' end
+  if readFlag(M.RESIST_MODE) == 'broken' then return false, 'Status resistance stopped after an error and stays off until the game restarts. hook.log has the details.' end
+  local ok = pcall(event.setFlag, M.RESIST_REQUEST[key], v)
+  if not ok then return false, 'Status resistance did not take the request.' end
+  return true
+end
 
 local function luaLines(text, each)
   local inBlock = false
@@ -390,7 +391,7 @@ function M.create(deps)
   ---- schema of the page ------------------------------------------------------------------------------------------------
   function P.build()
     P.rows, P.order, P.cancelIds = {}, {}, {}
-    local main, players, play, hud, elements, logPage, controls, advanced, dev, subs = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+    local main, players, play, hud, elements, logPage, controls, advanced, dev = {}, {}, {}, {}, {}, {}, {}, {}, {}
     local safety = {}
 
     statusRow(main, 'status', 'Status', function() return P.statusText() end, function() P.explain() end,
@@ -492,26 +493,6 @@ function M.create(deps)
              function(st) return indexOf(M.STATUS_ICONS, st.battleHud.statusIcons or 'IMPROVED') end,
              function(st, v) st.battleHud.statusIcons = M.STATUS_ICONS[v + 1] or 'IMPROVED' end,
              M.STATUS_ICONS_HELP)
-    carousel(hud, 'mainMenu', 'Main menu', M.MAIN_MENU_LABELS,
-             function(st) return indexOf(M.MAIN_MENUS, st.battleHud.mainMenu or 'DIORAMA') end,
-             function(st, v) st.battleHud.mainMenu = M.MAIN_MENUS[v + 1] or 'DIORAMA' end,
-             M.MAIN_MENU_HELP)
-    carousel(hud, 'menuBackdrop', 'Menu backdrop', M.MENU_BACKDROP_LABELS,
-             function(st) return indexOf(M.MENU_BACKDROPS, st.battleHud.menuBackdrop or 'BLACK') end,
-             function(st, v) st.battleHud.menuBackdrop = M.MENU_BACKDROPS[v + 1] or 'BLACK' end,
-             M.MENU_BACKDROP_HELP)
-    carousel(hud, 'menuFocus', 'Menu backdrop focus', M.MENU_FOCUS_LABELS,
-             function(st) return indexOf(M.MENU_FOCI, st.battleHud.menuFocus or 'SHARP') end,
-             function(st, v) st.battleHud.menuFocus = M.MENU_FOCI[v + 1] or 'SHARP' end,
-             M.MENU_FOCUS_HELP)
-    carousel(hud, 'menuAa', 'Menu anti-aliasing', M.MENU_AA_LABELS,
-             function(st) return indexOf(M.MENU_AAS, st.battleHud.menuAa or 'GAME') end,
-             function(st, v) st.battleHud.menuAa = M.MENU_AAS[v + 1] or 'GAME' end,
-             M.MENU_AA_HELP)
-    carousel(hud, 'vanillaHud', 'Vanilla HUD', M.VANILLA_HUD_LABELS,
-             function(st) return indexOf(M.VANILLA_HUDS, st.battleHud.vanillaHud or 'FORCED_OFF') end,
-             function(st, v) st.battleHud.vanillaHud = M.VANILLA_HUDS[v + 1] or 'FORCED_OFF' end,
-             M.VANILLA_HUD_HELP)
     for _, r in ipairs(M.HUD_ELEMENT_ROWS) do
       toggle(elements, 'hud_' .. r.key, r.label, {'Off', 'On'},
              function(st) return st.battleHud.elements[r.key] and 1 or 0 end,
@@ -606,25 +587,16 @@ function M.create(deps)
            function(st, v) st.module.enabledAtStart = v == 1 end,
            'Whether the co-op module loads when the game starts. Applies from the next launch: restart the game after a ' ..
            'change. Off: nothing of co-op is installed and the game plays as stock.')
-    statusRow(advanced, 'diagResidue', 'Old Together menu files', function() return P.view.residue and 'Found, harmless' or 'None' end,
-              function() notify(M.RESIDUE_TEXT) end, 'Press for what to do.').visible = false
     statusRow(advanced, 'diagInteractions', 'Guest interactions', function()
                 return P.view.interactionsFailed and 'Unavailable' or 'Ready' end,
               function() notify(M.INTERACTIONS_TEXT) end, 'Shown only when they could not start.').visible = false
     toggle(advanced, 'devMode', 'Developer options', {'Off', 'On'},
            function(st) return st.diagnostics.developer and 1 or 0 end,
            function(st, v) st.diagnostics.developer = v == 1 end,
-           'On: shows the developer page and makes its subsystem switches count (they are ignored while this is Off). ' ..
-           'Also allows the test stall. For testing only; Off is how co-op is meant to run.')
+           'On: shows the Developer page with the module, log and status resistance diagnostics. ' ..
+           'For testing only; Off is how co-op is meant to run.')
 
     -- Developer options (hidden until the toggle above is On)
-    for _, k in ipairs(store.SUBSYSTEMS) do
-      toggle(subs, 'arm_' .. k, title((k:gsub('(%u)', ' %1'))), {'Disarmed', 'Armed'},
-             function(st) return st.diagnostics.disarm[k] and 0 or 1 end,
-             function(st, v) st.diagnostics.disarm[k] = v ~= 1 end,
-             'Developer override: Disarmed keeps this part of co-op off for every session, and only while Developer ' ..
-             'options is On. It is saved with the settings and sent to the module with them.')
-    end
     statusRow(dev, 'diagModule', 'Module', function() return P.moduleText() end, nil, "The module's own state and boot reason.")
     statusRow(dev, 'statusArmed', 'Parts running', function() return P.armedText() end, nil,
               'How many of the eight subsystems the module reports as running.')
@@ -636,19 +608,16 @@ function M.create(deps)
            function(st) return st.logLevel == 'VERBOSE' and 1 or 0 end,
            function(st, v) st.logLevel = v == 1 and 'VERBOSE' or 'NORMAL' end,
            "How much the co-op module writes to hook.log: Normal (start-up, refusals, faults) or Verbose (every applied settings record too).")
-    toggle(dev, 'hudTestDraw', 'Overlay test card', {'Off', 'On'},
-           function(st) return st.diagnostics.hudTestDraw and 1 or 0 end,
-           function(st, v) st.diagnostics.hudTestDraw = v == 1 end, M.TEST_DRAW_HELP)
-    submenu(dev, 'subsystems', 'Subsystem switches', subs)
-    dev[#dev + 1] = {id = 'diagCounters', label = 'Write counters to the log', type = 'button',
-                     help = "Writes every counter of the co-op module to hook.log, one line each.",
-                     callback = guard(function()
-                       local ok, count = F.dump_counters()
-                       if ok then notify(string.format('%d counters were written to hook.log.', count)) end
-                     end)}
-    dev[#dev + 1] = {id = 'diagStall', label = 'Stall the co-op thread (test)', type = 'button',
-                     help = 'Stops the co-op module for 3 seconds on purpose. The game should play as stock meanwhile.',
-                     callback = guard(function() F.ask_stall() end)}
+    M.resistCreate()
+    local function resistRow(id, label, key, help)
+      add(dev, {id = id, label = label, type = 'toggle', options = {'Off', 'On'}, default = M.resistValue(key), help = help,
+                callback = P.onChange}, function() return M.resistValue(key) end, nil, function(v) return M.resistSet(key, v) end)
+    end
+    resistRow('resistObserve', 'Status resistance: observe only', 'observe',
+              'On: status resistance shortens and refuses nothing, and each ailment landing on a boss, hunt or King is ' ..
+              'logged. Off at each launch. ' .. M.RESIST_BROKEN)
+    resistRow('resistClockLog', 'Status resistance: clock log', 'clockLog',
+              'On: every 10 seconds the log gets the wall and battle time that passed. Off at each launch.')
     submenu(advanced, 'devOptions', 'Developer', dev, false)
     P.devIds = {'devOptions'}
 
@@ -801,8 +770,6 @@ function M.create(deps)
     local changed, failed = {}, {}
     local ok, why = store.change(function(st)
       st.diagnostics.developer = false
-      st.diagnostics.hudTestDraw = false
-      for k in pairs(st.diagnostics.disarm) do st.diagnostics.disarm[k] = false end
       st.battleHud.statusIcons = store.defaults().battleHud.statusIcons
     end, bridge)
     if ok == false then failed[#failed + 1] = 'co-op settings (' .. tostring(why) .. ')' end
@@ -833,12 +800,7 @@ function M.create(deps)
   end
 
   function P.renderOffReason()
-    local n, st = P.native, store.state
-    if st.diagnostics.developer and st.diagnostics.disarm.render then
-      return 'Render switched off by developer override',
-             "Rendering is switched off by the developer override (Advanced > Developer > Subsystem switches > Render, " ..
-             'with Developer options On). Turn Developer options Off, or set Render to Armed.'
-    end
+    local n = P.native
     if n and n.coopSwitch ~= nil and n.coopSwitch ~= 0 then
       return 'Co-op is switched off', 'The co-op switch is Off, which stops the co-op HUD. Turn Co-op On (main page) or press the on/off key.'
     end
@@ -936,7 +898,7 @@ function M.create(deps)
       local off = P.subsystemsOff()
       if off and #off > 0 then
         lines[#lines + 1] = 'Parts off: ' .. table.concat(off, ', ') ..
-                            (store.state.diagnostics.developer and ' (developer override).' or ' (co-op switched off).')
+                            ' (co-op switched off).'
       end
       if store.lastRejection then lines[#lines + 1] = 'Refused: ' .. store.lastRejection end
       local n = P.native
@@ -976,7 +938,7 @@ function M.create(deps)
   end
 
   -- Value rows usable whatever the module does.
-  local ALWAYS_ACTIVE = {moduleOn = true, devMode = true}
+  local ALWAYS_ACTIVE = {moduleOn = true, devMode = true, resistObserve = true, resistClockLog = true}
   -- Value rows that need the module but not a writable settings file.
   local NEEDS_MODULE_ONLY = {coop = true}
 
@@ -1015,11 +977,6 @@ function M.create(deps)
     if P.cache.pending ~= pending then
       P.cache.pending = pending
       for _, id in ipairs(P.cancelIds) do changes[id] = pending end
-    end
-    local residue = P.view.residue == true
-    if P.cache.residue ~= residue then
-      P.cache.residue = residue
-      changes.diagResidue = residue
     end
     local interactionsFailed = P.view.interactionsFailed == true
     if P.cache.interactionsFailed ~= interactionsFailed then

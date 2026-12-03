@@ -1,7 +1,7 @@
 -- Proficiency: each job's Clan line by current job; 12 ranks = 3 stages x 4 levels (1-4 stage I, 5-8 II, 9-12 III).
 -- This module only decides; the Forge adapters apply the result.
 local M = {}
-M.version = '0.5.12'
+M.version = '0.5.13'
 
 M.NO_JOB = 255
 M.JOB = {whiteMage = 0, lancer = 1, gunner = 2, greenMage = 3, knight = 4, mystic = 5, timeMage = 6, warrior = 7,
@@ -37,6 +37,7 @@ M.CAST_WINDOW = 200000  -- microseconds: fallback only; area spells reach target
 M.HIT_MP_SHARE = 2       -- MP a weapon hit hands anyone from its damage: at most this % of the receiver's max MP
 M.SUPPRESSION_CT_BASE, M.SUPPRESSION_CT_CAP = 24, 2   -- Gunner: push x weapon CT/24, at most x2
 M.STOP_EXTENDS = 4  -- at most this many extensions per Stop, so a Stop always ends
+M.DETONATE_PUSH = 0.25  -- the largest per-turn push budget, so one Detonate proc spends it
 
 local function int(v, lo, hi) return type(v) == 'number' and v % 1 == 0 and v >= lo and v <= hi end
 local function has(set, list) for _, n in ipairs(list) do if set[n] then return n end end end
@@ -271,8 +272,20 @@ rules[M.JOB.timeMage] = {hit = function(s, a)
   local held = s.targetStatus.slow or s.targetStatus.disable or (L[1] >= 2 and s.targetStatus.immobilize)
     or (L[1] >= 3 and s.targetStatus.confuse)
   if L[1] >= 1 and held and s.roll(L[1] >= 4 and 25 or 15) then
-    add(a, 'targetAdd', M.STATUS.stop, 0.5)
-    if L[2] >= 1 and s.canLand(s.target, M.STATUS.stop) then
+    local fired = s.canLand(s.target, M.STATUS.stop)
+    if fired then
+      add(a, 'targetAdd', M.STATUS.stop, 0.5)
+    else
+      -- Stop cannot land (immune, resistance window, Status Immunity): Stagger a charging foe instead.
+      local c = s.charge
+      if c and int(c.current, 1, 0x7FFFFFFF) and int(c.required, 1, 0x7FFFFFFF)
+          and c.current < c.required and c.last == c.current then
+        a.chargeTo = math.max(1, c.current - math.floor(c.required * M.DETONATE_PUSH))
+        a.detonate = s.foeWindow
+        fired = true
+      end
+    end
+    if fired and L[2] >= 1 then
       for i = 1, (L[2] >= 2 and 2 or 1) do
         local f = s.foes[i]
         if f then
@@ -302,18 +315,27 @@ function M.stopExtend(s)
   return false
 end
 
--- Time Mage III works for the whole party: any member hitting a Stopped foe.
+-- The runtime calls this when a Detonate proc leaves the foe Staggered; the wind-up id ends it when the foe acts.
+function M.noteDetonated(address, window)
+  if address == nil or window == nil then return end
+  mem.detonated = mem.detonated or {}
+  mem.detonated[address] = window
+end
+function M.detonated(address, window)
+  return address ~= nil and window ~= nil and mem.detonated ~= nil and mem.detonated[address] == window
+end
+
+-- Time Mage III works for the whole party: any member hitting a Stopped foe, or one Detonate Staggered.
 local function timeMageAura(s, a)
   local best = 0
   for _, p in ipairs(s.party) do if p.job == M.JOB.timeMage then best = math.max(best, s.L[3]) end end
   if best < 1 or not s.foe then return end
-  if not s.targetStatus.stop then
-    M.observeStop(s.targetId, false)
-    return
-  end
+  local stopped = s.targetStatus.stop
+  if not stopped then M.observeStop(s.targetId, false) end
+  if not stopped and not M.detonated(s.target, s.foeWindow) then return end
   if not s.casterStatus.haste then add(a, 'casterAdd', M.STATUS.haste, (best >= 4 and 0.75 or 0.5)) end
   if best >= 2 then a.damage = (a.damage or 1) * 1.15 end
-  if best >= 3 and s.targetId and M.stopExtend(s) then a.targetExtend = {[M.STATUS.stop] = 0.10} end
+  if stopped and best >= 3 and s.targetId and M.stopExtend(s) then a.targetExtend = {[M.STATUS.stop] = 0.10} end
 end
 
 -- Drain is finalized after all hit bonuses. A foe is drained dry only with a pool (max MP above 0) and nothing left.
@@ -777,18 +799,18 @@ M.GEAR = {
      'Each counter cures one of your ailments and gives you\nProtect, and Haste if not Hasted, both at half duration',
      'Each counter cures two of your ailments and gives you\nProtect, and Haste if not Hasted, both at half duration'}},
   [M.JOB.timeMage] = {line = 'Detonate',
-    {'Hits on a Slowed or Disabled foe may Stop it\nwith a 15% chance per hit, at half duration',
-     'Hits on a Slowed, Disabled or Immobilized foe may Stop it\nwith a 15% chance per hit, at half duration',
-     'Hits on a Slowed, Disabled, Immobilized or Confused foe\nmay Stop it, with a 15% chance per hit, at half duration',
-     'Hits on a Slowed, Disabled, Immobilized or Confused foe\nmay Stop it, with a 25% chance per hit, at half duration'},
-    {'When Detonate Stops a foe, another foe is Slowed',
-     'When Detonate Stops a foe, 2 other foes are Slowed',
-     'When Detonate Stops a foe, 2 other foes are Slowed\nand their charge is pushed back 10%',
-     'When Detonate Stops a foe, 2 other foes are Slowed\nSlow lasts 50% longer, and their charge is pushed back 10%'},
-    {'A party member who hits a Stopped foe gains Haste\nif not already Hasted, at half duration',
-     'Party hits on a Stopped foe deal 15% more damage\nand give the hitter Haste, if not Hasted, at half duration',
-     'Party hits on a Stopped foe deal 15% more damage and\ngive the hitter Haste at half duration and lengthen the Stop',
-     'Party hits on a Stopped foe deal 15% more damage and\ngive the hitter Haste at 3/4 duration, and lengthen the Stop'}},
+    {'Hits on a Slowed or Disabled foe have a 15% chance to Stop\nit for half as long, or to Stagger it if it is immune',
+     'Hits on a Slowed, Disabled or Immobilized foe have a 15%\nchance to Stop it for half as long, or Stagger it if immune',
+     'Hits on a Slowed, Disabled, Immobilized or Confused foe have\na 15% chance of a half-length Stop, or a Stagger if immune',
+     'Hits on a Slowed, Disabled, Immobilized or Confused foe have\na 25% chance of a half-length Stop, or a Stagger if immune'},
+    {'When Detonate Stops or Staggers a foe, another foe is Slowed',
+     'When Detonate Stops or Staggers a foe, 2 other foes\nare Slowed',
+     'When Detonate Stops or Staggers a foe, 2 other foes are\nSlowed and their charge is pushed back 10%',
+     'When Detonate Stops or Staggers a foe, 2 other foes are\nSlowed for 50% longer and their charge is pushed back 10%'},
+    {'Any party weapon hit on a Stopped or Detonate-Staggered foe\ngives the hitter Haste if not Hasted, at half duration',
+     'Party weapon hits on Stopped or Detonate-Staggered foes deal\n15% more damage and give the hitter Haste at half duration',
+     'Party weapon hits on Stopped or Detonate-Staggered foes deal\n15% more damage, give Haste at half duration and extend Stop',
+     'Party weapon hits on Stopped or Detonate-Staggered foes deal\n15% more damage, give Haste at 3/4 duration and extend Stop'}},
   [M.JOB.warrior] = {line = 'Cleave',
     {'Killing a foe gives you Bravery',
      'Killing a foe gives you Bravery\nA greatsword swing that hits a second foe does too',

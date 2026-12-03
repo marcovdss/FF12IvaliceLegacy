@@ -679,23 +679,42 @@ class Layer(unittest.TestCase):
         g = rt.globals()
         page = g.menus[1]
         ids = [row['id'] for row in page['schema'].values()]
-        self.assertEqual(ids, ['crownStoryBosses', 'storyHp', 'foeVariation', 'foeTint', 'kingThreat', 'expShare'])
+        self.assertEqual(ids, ['foeVariation', 'expShare', 'statusResist'])
         self.assertEqual(page['group']['id'], 'IvaliceLegacy')
-        page['schema'][1]['callback']('IvaliceLegacyFoes', 'crownStoryBosses', 0)
-        self.assertEqual(rt.eval('L.settings.crownStoryBosses'), 0)
-        page['save']['callback']('IvaliceLegacyFoes', rt.table_from({'storyHp': 2, 'foeTint': 0}), True)
-        self.assertEqual(rt.eval('saved.storyHp'), 2)
-        self.assertEqual(rt.eval('saved.foeTint'), 0)
+        page['schema'][1]['callback']('IvaliceLegacyFoes', 'foeVariation', 0)
+        self.assertEqual(rt.eval('L.settings.foeVariation'), 0)
+        page['save']['callback']('IvaliceLegacyFoes', rt.table_from({'foeVariation': 0, 'expShare': 0}), True)
+        self.assertEqual((rt.eval('saved.foeVariation'), rt.eval('saved.expShare')), (0, 0))
+        self.assertEqual(sorted(rt.eval('(function() local k = {} for key in pairs(saved) do k[#k + 1] = key end return k end)()').values()),
+                         ['expShare', 'foeVariation'])
+
+    def test_the_status_resistance_switch_drives_the_module_or_its_file(self):
+        rt = runtime()
+        g = rt.globals()
+        page = g.menus[1]
+        row = page['schema'][3]
+        self.assertEqual((row['label'], row['default']), ('Status resistance', 1), 'on without a file')
+        row['callback']('IvaliceLegacyFoes', 'statusResist', 0)
+        self.assertEqual(rt.eval("files['scripts/config/IvaliceLegacy/status_resist.json'].enabled"), 0)
+        self.assertEqual(rt.eval('L.resistEnabled()'), 0)
+        rt.execute("calls = {} flagsSeen = {} event.getFlag = function(n) return flagsSeen[n] end "
+                   "event.setFlag = function(n, v) calls[#calls + 1] = n .. '=' .. v return true end")
+        rt.execute("flagsSeen['IvaliceLegacy.resist.state.enabled'] = 1")
+        self.assertEqual(rt.eval('L.resistEnabled()'), 1, 'the running module wins over the file')
+        row['callback']('IvaliceLegacyFoes', 'statusResist', 0)
+        self.assertEqual(rt.eval('calls[1]'), 'IvaliceLegacy.resist.enabled=0')
 
     def test_stored_settings_are_read(self):
         rt = S.lua()
         g = rt.globals()
-        g.files['scripts/config/IvaliceLegacy/foes.json'] = rt.table_from({'storyHp': 2, 'foeTint': 0, 'crownStoryBosses': 7})
+        g.files['scripts/config/IvaliceLegacy/foes.json'] = rt.table_from(
+            {'storyHp': 2, 'foeTint': 0, 'crownStoryBosses': 0, 'kingThreat': 0, 'foeVariation': 0, 'expShare': 7})
         g.files[DYNAMIC] = rt.table_from(SETTINGS)
         S.set_world(rt)
         rt.execute("L = loadfile('scripts/IvaliceLegacy/foe_layer.lua', 't', _ENV)(); L.register()")
-        self.assertEqual((rt.eval('L.settings.storyHp'), rt.eval('L.settings.foeTint'), rt.eval('L.settings.crownStoryBosses')),
-                         (2, 0, 1))                                      # a bad value falls back to the default
+        self.assertEqual((rt.eval('L.settings.storyHp'), rt.eval('L.settings.foeTint'), rt.eval('L.settings.crownStoryBosses'),
+                          rt.eval('L.settings.kingThreat')), (0, 1, 1, 1), 'the removed keys in an old file are ignored')
+        self.assertEqual((rt.eval('L.settings.foeVariation'), rt.eval('L.settings.expShare')), (0, 1))
 
     def test_world_readers(self):
         rt = runtime(location=57, towns=(57, 58), story=140)
@@ -1383,6 +1402,76 @@ class Layer(unittest.TestCase):
                 S.SCRIPTS / 'IvaliceLegacyFoes.lua', SHIPPED_JSON]:
             raw = path.read_bytes()
             self.assertNotIn(b'\r\n', raw, path)
+
+
+class MpClamp(unittest.TestCase):
+    def test_mp_cap_is_the_engine_and_api_bound(self):
+        rt = runtime()
+        self.assertEqual(rt.eval('L.MP_CAP'), 999)
+        self.assertEqual(rt.eval('L.HP_CAP'), 1000000000)
+        game = os.environ.get('IVALICE_LEGACY_GAME')
+        table = Path(game) / 'x64/scripts/InstancedFoes/tables/attributes.lua' if game else None
+        if table is not None and table.is_file():
+            text = table.read_text(encoding='utf-8')
+            self.assertEqual(int(re.search(r'name = "maxMp".*?maximum = (\d+)', text).group(1)), 999)
+            self.assertEqual(int(re.search(r'name = "maxHp".*?maximum = (\d+)', text).group(1)), 1000000000)
+
+    def test_the_stand_in_clamps_writes_like_the_api(self):
+        rt = runtime()
+        foe = common(rt)
+        foe.defaultStats.maxMp = 51300
+        foe.defaultStats.strength = 200
+        self.assertEqual((foe.defaultStats.maxMp, foe.defaultStats.strength), (999, 99))
+
+    def test_draw_large_pool_lands_on_cap(self):
+        for _ in range(200):
+            rt = runtime()
+            foe = new_foe(rt, name=16448, stats={'maxHp': 1000, 'maxMp': 51300, 'strength': 10, 'magickPower': 10,
+                          'vitality': 0, 'speed': 10, 'defense': 12, 'magickResist': 10, 'attackPower': 10,
+                          'licensePoints': 10}, additive={'maxHp': 100, 'maxMp': 0, 'strength': 0, 'magickPower': 0,
+                          'vitality': 1, 'speed': 0, 'defense': 1, 'magickResist': 0, 'attackPower': 0,
+                          'licensePoints': 0})
+            spawn_and_settle(rt, foe)
+            self.assertEqual(foe.defaultStats.maxMp, 999)
+            self.assertEqual(foe.additiveStats.maxMp, 0)
+        for _ in range(200):
+            rt = runtime()
+            foe = common(rt, stats={'maxHp': 1000, 'maxMp': 600, 'strength': 10, 'magickPower': 10, 'vitality': 10,
+                                    'speed': 10, 'defense': 10, 'magickResist': 10, 'attackPower': 10,
+                                    'licensePoints': 10})
+            spawn_and_settle(rt, foe)
+            self.assertTrue(600 <= foe.defaultStats.maxMp <= 900)
+
+    def test_story_crown_fills_from_keep_maxima(self):
+        rt = runtime()
+        rt.execute('L.rng.uniform = function(low, high) return high end; L.rng.int = function(low, high) return low end')
+        stats = {'maxHp': 20000, 'maxMp': 15000, 'strength': 40, 'magickPower': 20, 'vitality': 30, 'speed': 25,
+                 'defense': 28, 'magickResist': 22, 'attackPower': 35, 'licensePoints': 10}
+        foe = new_foe(rt, name=16402, isBoss=1, stats=stats, level=30, levelFloor=20,
+                      additive={'maxHp': 100, 'maxMp': 5, 'strength': 0, 'magickPower': 0, 'vitality': 1, 'speed': 0,
+                                'defense': 1, 'magickResist': 0, 'attackPower': 0, 'licensePoints': 0})
+        spawn_and_settle(rt, foe)
+        self.assertEqual(foe.keep.maxMp, 999)
+        self.assertEqual(foe.keep.currentMp, 999)
+        self.assertGreater(foe.keep.maxHp, foe.defaultStats.maxHp)
+        self.assertEqual(foe.keep.currentHp, foe.keep.maxHp)
+
+    def test_crown_fill_falls_back_to_the_record_when_the_keep_has_no_maxima(self):
+        rt = runtime()
+        C = rt.eval("L.moduleLoader('foe_crown')")
+        foe = common(rt)
+        foe.keep.currentHp = 0
+        rt.execute('f = ...', foe)
+        rt.execute('rawset(f, "keep", {})')
+        C.fillHealth(foe)
+        self.assertEqual((foe.keep.currentHp, foe.keep.currentMp), (foe.defaultStats.maxHp, foe.defaultStats.maxMp))
+
+    def test_mp_floor_above_the_cap_is_refused(self):
+        rt = runtime(sources={})
+        C = rt.eval("L.moduleLoader('foe_crown')")
+        crown, problems = C.resolveEntry(rt.table_from({'mpFloor': 1200}))
+        self.assertIn('bad mpFloor', list(problems.values()))
+        self.assertNotEqual(crown.mpFloor, 1200)
 
 
 ELEMENTS_ALL = list(S.ELEMENTS)

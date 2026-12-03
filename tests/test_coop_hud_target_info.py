@@ -83,6 +83,7 @@ Want = S('Want', [('handle', u32), ('source', u8), ('native', u8), ('reserved', 
 SIGNATURES = {
     'ILCT_TiSizes': ([P(u32), u32], u32), 'ILCT_TiReset': ([], None), 'ILCT_TiSetImageBase': ([u64], None),
     'ILCT_TiSetEnabled': ([i32], None), 'ILCT_TiSetAttached': ([i32], None), 'ILCT_TiSetLast': ([u64, u64], None),
+    'ILCT_TiNoteComposed': ([u64], None), 'ILCT_OvSetPresented': ([u64], None),
     'ILCT_TiNow': ([], u64), 'ILCT_TiSelect': ([P(Snapshot), P(i32)], i32),
     'ILCT_TiWantSizes': ([P(u32), u32], u32),
     'ILCT_TiWantStep': ([P(WantState), P(WantIn), P(Snapshot), u64, P(Want)], None),
@@ -1019,6 +1020,36 @@ class PassTest(unittest.TestCase):
         c = self.ctx()
         self.d.ILCT_TiHandler(ctypes.byref(c), EPOCH)
         self.assertEqual((c.r8, c.r9), (0x55, 0x00300005), 'no firewall record / FIREWALL_MENUS not live: not owned')
+
+    def test_the_overlay_present_stamp_and_composed_card_close_the_native_ti(self):
+        now = self.d.ILCT_TiNow()
+        self.d.ILCT_TiSetAttached(1)
+        self.d.ILCT_TiSetLast(0, 0)   # no test stamp: TI-01 reads the overlay's present stamp
+
+        def closed():
+            c = self.ctx()
+            self.d.ILCT_TiHandler(ctypes.byref(c), EPOCH)
+            agree = self.d.ILCT_TiGbLiveNow(now)
+            self.assertEqual(agree, 1 if (c.r8, c.r9) == (0, 0xFFFFFFFF) else 0, 'the give-back shares the predicate')
+            return (c.r8, c.r9) == (0, 0xFFFFFFFF)
+
+        try:
+            self.d.ILCT_OvSetPresented(0)
+            self.d.ILCT_TiNoteComposed(now)
+            self.assertFalse(closed(), 'composed but the overlay never presented: stock')
+            self.d.ILCT_OvSetPresented(now)
+            self.assertTrue(closed(), 'the overlay presented a frame that composed our card: closed')
+            self.d.ILCT_OvSetPresented(now - 1000)
+            self.assertFalse(closed(), 'the overlay stopped presenting: stock')
+            self.d.ILCT_OvSetPresented(now)
+            self.d.ILCT_TiSetLast(0, 0)
+            self.assertFalse(closed(), 'presented without our card: stock')
+            self.d.ILCT_TiNoteComposed(now - 1000)
+            self.assertFalse(closed(), 'our card composed too long ago: stock')
+            self.d.ILCT_TiNoteComposed(now)
+            self.assertTrue(closed())
+        finally:
+            self.d.ILCT_OvSetPresented(0)
 
     def test_the_pass_keeps_ours_live(self):
         now = self.d.ILCT_TiNow()

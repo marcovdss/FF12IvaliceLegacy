@@ -454,8 +454,7 @@ class PageTest(unittest.TestCase):
 
     def test_every_row(self):
         env = self.env
-        self.assertEqual(env.sub_ids('hud'), ['hudStatus', 'hudPreset', 'hudTheme', 'hudStatusIcons', 'mainMenu', 'menuBackdrop', 'menuFocus', 'menuAa',
-                                               'vanillaHud',
+        self.assertEqual(env.sub_ids('hud'), ['hudStatus', 'hudPreset', 'hudTheme', 'hudStatusIcons',
                                                'hudElements', 'hudLog',
                                                'colourMode'])
         self.assertEqual(env.sub_ids('hudElements'), ['hud_partyTimers', 'hud_guestCursors', 'hud_seatLines',
@@ -466,7 +465,8 @@ class PageTest(unittest.TestCase):
         for gone in ('hudOn', 'hudIdentify1', 'visionMinimap', 'visionOverheadHp', 'visionCombatLog',
                      'hud_aoeRing', 'hud_partyShrink', 'hudDivider_party'):
             self.assertIsNone(env.row(gone), gone)
-        self.assertIsNotNone(env.row('hudTestDraw'), 'the test draw lives under Advanced > Developer')
+        for gone in ('hudTestDraw', 'mainMenu', 'menuBackdrop', 'menuFocus', 'menuAa', 'vanillaHud'):
+            self.assertIsNone(env.row(gone), gone)
         self.assertIn('hud', list(self.page_mod.SETTINGS_ROWS.values()), 'hidden with the other settings pages')
 
     def test_the_presets_set_the_element_bits(self):
@@ -613,18 +613,6 @@ class PageTest(unittest.TestCase):
         self.assertEqual(self.status(off), 'Not drawing: the HUD could not start')
         self.assertEqual(self.status(off, appliedSubsystems=no_render), 'Not drawing: render is not running')
         self.assertEqual(self.status(off, appliedSubsystems=no_render, coopSwitch=2), 'Not drawing: co-op is switched off')
-        self.store.state.diagnostics.disarm.render = True
-        self.store.state.diagnostics.developer = False
-        self.assertEqual(self.status(off, appliedSubsystems=no_render), 'Not drawing: render is not running',
-                         'the override only counts while Developer options is On')
-        self.store.state.diagnostics.developer = True
-        self.assertEqual(self.status(off, appliedSubsystems=no_render),
-                         'Not drawing: render switched off by developer override')
-        self.P.explainHud()
-        note = self.env.last_note()
-        self.assertIn('switched off by the developer override', note)
-        self.assertIn('Advanced', note)
-        self.assertNotIn('stopped after an error', note)
 
     def test_vision_file_is_only_read(self):
         page = (LUA / 'page.lua').read_text(encoding='utf-8')

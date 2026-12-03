@@ -218,7 +218,7 @@ struct native_in {
     uint8_t p1_owned;          // clear: P1 may be on the stock battle menu, whose target list needs the native window
     uint64_t now;
     uint64_t last_drawn;       // 0 never
-    uint64_t last_stamp;       // 0 never
+    uint64_t last_stamp;       // the overlay presented a frame; 0 never
 };
 bool hide_native(const native_in& in);
 // Live inputs; TI-01 and the native give-back share it.
@@ -232,6 +232,9 @@ bool enabled();
 
 // Game thread.
 void draw(canvas& cv, const driver::pass_input& in);
+// Render thread: an overlay frame that presented composed this element (its live view), as draw() does for the replay
+// layer. TI-01's other stamp is overlay::presented_ms().
+void note_composed(uint64_t now_ms);
 
 int32_t ti01(patch::ctx* c, uint32_t epoch);
 

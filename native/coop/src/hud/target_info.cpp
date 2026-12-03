@@ -11,6 +11,7 @@
 #include "hud/target_info_native.h"
 #include "ilc/bridge_abi.h"
 #include "ilc/seat_input.h"
+#include "overlay/overlay.h"
 #include "patch/patch_engine.h"
 
 namespace ilc::hud::target_info {
@@ -983,8 +984,13 @@ bool native_hidden_now(uint64_t now)
     in.p1_owned = (owned >= 0 ? owned != 0 : firewall::menus_own_p1()) ? 1 : 0;
     in.now = now;
     in.last_drawn = __atomic_load_n(&g_last_drawn, __ATOMIC_ACQUIRE);
-    in.last_stamp = test_stamp != 0 ? test_stamp : driver::stats()->last_stamp_ms;
+    in.last_stamp = test_stamp != 0 ? test_stamp : overlay::presented_ms();
     return hide_native(in);
+}
+
+void note_composed(uint64_t now_ms)
+{
+    __atomic_store_n(&g_last_drawn, now_ms != 0 ? now_ms : uint64_t{1}, __ATOMIC_RELEASE);
 }
 
 int32_t ti01(patch::ctx* c, uint32_t epoch)

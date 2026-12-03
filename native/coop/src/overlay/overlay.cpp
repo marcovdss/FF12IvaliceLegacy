@@ -698,6 +698,7 @@ void report(uint64_t now)
     const isolation::counters* iso = isolation::stats();
     log::line g;
     g.s("input path: fw masked ").u(load(fw->masked)).s(", pulsed ").u(load(fw->pulsed))
+        .s(", D-pad kept left ").u(load(fw->left_masked)).s(" right ").u(load(fw->right_masked))
         .s("; gates refused FG-01/03/05 ").u(load(fw->refused[0])).s("/").u(load(fw->refused[2])).s("/")
         .u(load(fw->refused[4])).s("; iso masked ").u(load(iso->masked))
         .s(", passed ").u(load(iso->passed)).s(", subst ").u(load(iso->substituted))
@@ -1039,6 +1040,9 @@ int32_t frame_hook(patch::ctx* c, uint32_t epoch)
         __atomic_store_n(&g_present_ms, now != 0 ? now : uint64_t{1}, __ATOMIC_RELEASE);   // overlay_live's frame
     }
     if (shown && j.hud != 0) {
+        if ((j.hud & HAVE_TI) != 0) {
+            hud::target_info::note_composed(now);   // TI-01 keeps the native window closed meanwhile
+        }
         // The vanilla pieces our elements replace stay hidden while ours are presented (hide.h).
         const uint32_t drawn = j.hud_out.drawn;
         if ((drawn & (1u << hud_scene::EL_PARTY)) != 0) {

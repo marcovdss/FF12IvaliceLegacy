@@ -158,7 +158,7 @@ class ReactionMemoryTest(unittest.TestCase):
         self.assertIn("s.now = now   -- the \"right after\" memory", RUNTIME)
 
     def test_the_proficiency_version_moved(self):
-        self.assertEqual(self.lua.eval('P.version'), '0.5.12')
+        self.assertEqual(self.lua.eval('P.version'), '0.5.13')
 
 
 if __name__ == '__main__':

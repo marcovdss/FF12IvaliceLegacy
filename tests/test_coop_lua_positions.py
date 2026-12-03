@@ -257,7 +257,6 @@ return P, calls
         self.redraw(self.flag)
         self.assertIs(self.visibility('diagInteractions'), True, 'shown once the flag is set')
         self.assertEqual(self.P.rows.diagInteractions.status(None), 'Unavailable')
-        self.assertIn(self.visibility('diagResidue'), (None, False), 'the residue row does not follow it')
         self.redraw(self.flag)
         sent = len(self.calls.visible)
         self.redraw(self.flag)

@@ -25,8 +25,10 @@ return P, calls, mm
 
 class PageEnv:
 
-    def __init__(self, seed=None, files=None):
+    def __init__(self, seed=None, files=None, pre=None):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
+        if pre is not None:
+            pre(self.lua)
         self.load = self.lua.eval('function(src, name) return assert(load(src, "@" .. name, "t", _ENV))() end')
         schema = self.load((LUA / 'schema_data.lua').read_text(encoding='utf-8'), 'schema_data')
         self.C = self.load((LUA / 'codec.lua').read_text(encoding='utf-8'), 'codec').new(schema)

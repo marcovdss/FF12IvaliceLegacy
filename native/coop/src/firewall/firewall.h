@@ -113,6 +113,10 @@ struct beat_inputs {
     uint32_t act_held[ILC_SEATS];
     uint32_t pad_pressed[ILC_SEATS];  // a P1 edge counts as a pad edge only with one
     menu_report menus;
+    uint8_t ti_element;       // the Target Info element is on
+    uint8_t overlay_live;
+    uint8_t field_open;
+    uint8_t stock_frontend;   // 1 open or unreadable
 };
 fw_record beat(const beat_inputs& in, uint64_t now_ms);  // does not publish
 
@@ -131,6 +135,8 @@ struct counters {
     volatile uint64_t decide_reads;
     volatile uint64_t probe_failed;
     volatile uint64_t refused_battle;  // ids 1 and 4 refused at FG-01, or FG-02 behind it
+    volatile uint64_t left_masked;     // P1 D-pad Left / Right presses kept from the game for the Target Info card
+    volatile uint64_t right_masked;
 };
 const counters* stats();
 

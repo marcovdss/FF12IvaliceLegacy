@@ -597,7 +597,7 @@ class BalanceFollowupRulesTest(unittest.TestCase):
         self.assertEqual(dupes, 0, 'two stages share a trigger and a first effect')
 
     def test_the_proficiency_version_moved(self):
-        self.assertEqual(self.lua.eval('P.version'), '0.5.12')
+        self.assertEqual(self.lua.eval('P.version'), '0.5.13')
 
 
 class ClanPrimerLeechTest(unittest.TestCase):

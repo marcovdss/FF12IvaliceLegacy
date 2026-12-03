@@ -60,6 +60,11 @@ if Accessory then
   local ok = pcall(Accessory.attach, Hybrid, P)
   if not ok then Accessory = nil; R.Accessory = nil end
 end
+-- Missing or broken module means native statuses on every foe.
+local okResist, Resist = pcall(function()
+  return assert(loadfile('scripts/IvaliceLegacy/status_resist.lua', 't', _ENV))()
+end)
+R.Resist = okResist and type(Resist) == 'table' and Resist or nil
 
 -- 0x2FD970 is the key-item owned-bit getter (id, kind 0), 0x2FD420 the setter (id, amount, mode).
 -- Mode 1 sets the amount outright; the setter updates the owned bit and the ordered key-item list (0x325F40) together.
@@ -760,6 +765,7 @@ local function reset()
   end
   P.reset()
   if Accessory then Accessory.reset() end
+  if R.Resist then pcall(R.Resist.reset) end
 end
 
 -- Session logs: the loader rewrites hook.log each launch, so the last five sessions are rotated and hook.log is copied
@@ -846,6 +852,7 @@ function R.register()
     -- Battle identifiers are reused by the next map.
     P.reset()
     if Accessory then Accessory.reset() end
+    if R.Resist then pcall(R.Resist.reset) end
     pendingCharge = {}
     writsKnown = false  -- a key item can come or go between maps
     if campaign and not rankLogged then
@@ -857,6 +864,13 @@ function R.register()
     if campaign and legacyMode() then effective(); refreshWrits(); syncTip() end
   end) == true and ok
   if type(event.executeAfterMs) == 'function' then event.executeAfterMs(GEAR_POLL_MS, gearTick) end
+  if R.Resist then
+    local attached, failure = pcall(R.Resist.attach, R.KINDS, R.KING_FIRST, R.KING_LAST)
+    if not attached then
+      pcall(R.Resist.fail, 'attach', failure)
+      R.Resist = nil
+    end
+  end
   return ok
 end
 
@@ -1032,6 +1046,7 @@ end
 
 -- Forge's end-of-hit step applies statuses outright (checks live in 181/182), so Proficiency's statuses pass the same checks.
 function R.mayAdd(keep, id, flags, helpers)
+  if keep.type == 1 and R.Resist and R.Resist.refuses(keep.address, id) then return false end
   local record = bpack.section15[id]
   if keep.permanentStatusEffectImmunities[id] == 1 or keep.permanentStatusEffects[id] == 1 then return false end
   if keep.temporaryStatusEffects[id] == 1 and record.flags1.isRefreshable == 0 then return false end
@@ -1115,6 +1130,7 @@ end
 R.PUSH_SHARE, R.PUSH_SHARE_TOUGH = 0.25, 0.125
 local okKinds, KINDS = pcall(function() return assert(loadfile('scripts/DynamicFoes/Foes.lua', 't', _ENV))() end)
 if not okKinds or type(KINDS) ~= 'table' then KINDS = {} end
+R.KINDS = KINDS
 local TOUGH = {boss = true, mark = true, rare = true}
 local pushes = {}
 local windows, windowSerial = {}, 0
@@ -1359,6 +1375,10 @@ function R.apply(a, formula, member, classes, helpers, target)
       else
         w.currentChargeTime = a.chargeTo
       end
+      -- Detonate opens its stage III window only on a foe left Staggered, whoever spent the budget.
+      if a.detonate and target and target.address and target.address ~= 0 and R.isStaggered(target.address, w, target) then
+        P.noteDetonated(target.address, a.detonate)
+      end
     end
   end
   if a.casterCharge then R.armCharge(member.address, a.casterCharge, classes, helpers) end
@@ -1388,9 +1408,15 @@ function R.apply(a, formula, member, classes, helpers, target)
       local keep = classes.getBattleUnitKeep(o.unit)
       if R.mayAdd(keep, o.id, keep.temporaryStatusEffects, helpers) then
         local d = R.duration(keep, member.address, o.id, o.scale or 1, helpers)
+        local token
+        if d and R.Resist then
+          local ok, allowed, t = pcall(R.Resist.beforeDirect, member, keep, o.id, d, classes, helpers)
+          if ok then d, token = allowed, t end
+        end
         if d then
           helpers.addStatusEffect(member.address, o.unit, o.id, d, helpers.getStatusEffectTickDuration(o.id))
           landed(keep, o.id, member.address)
+          if token then pcall(R.Resist.afterDirect, token, keep) end
         end
       end
     elseif o.op == 'remove' then helpers.removeStatusEffect(o.unit, o.id)
@@ -2037,6 +2063,14 @@ function R.wrap(n, original)
       for i = 0, 31 do if formula.target.addedStatusEffects[i] == 1 then before[i] = true end end
     end
     original(formula, caster, target, functions, classes, helpers)
+    -- status resistance takes back refused ailments before anything below reads what landed
+    if R.Resist then
+      if n == 181 or n == 182 then
+        R.run('resist' .. n, function() R.Resist.gate(n, formula, caster, target, classes, helpers, before) end)
+      elseif n == 222 then
+        R.run('resist222', function() R.Resist.see(target, classes, helpers); R.Resist.see(caster, classes, helpers) end)
+      end
+    end
     -- a reversed cure's Vitality roll on bosses comes before Proficiency hears what landed
     if n == 181 then
       R.run('reversedCure181', function() R.reversedCure181(formula, caster, target, classes, helpers, before) end)
@@ -2045,6 +2079,19 @@ function R.wrap(n, original)
     -- the wearer's accessories, after the Proficiency hook of the same call
     local worn = R['accessory' .. n]
     if worn then R.run('accessory' .. n, function() worn(formula, caster, target, classes, helpers, before) end) end
+  end
+end
+
+-- Forge 324 commits every queued status; status resistance clamps or refuses before it and counts landings after.
+function R.wrapCommit(original)
+  return function(formula, caster, target, functions, classes, helpers)
+    local pre = nil
+    if R.Resist then
+      local ok, value = pcall(R.Resist.beforeCommit, formula, caster, target, classes, helpers)
+      if ok then pre = value end
+    end
+    original(formula, caster, target, functions, classes, helpers)
+    if pre and R.Resist then pcall(R.Resist.afterCommit, pre, formula, caster, target, classes, helpers) end
   end
 end
 

@@ -37,10 +37,12 @@ BeatInputs = S('BeatInputs', [('epoch', u32), ('generation', u64), ('gates', u32
                               ('tree_active', u8), ('prompt_state', u8), ('driver', u8), ('kbm_seat', u8),
                               ('prompt_foe', u8), ('iso_flags', u32), ('p1_slot', u8), ('guest_devices', u8), ('seat_playing', u8),
                               ('act_pressed', u32 * 4), ('act_held', u32 * 4), ('pad_pressed', u32 * 4),
-                              ('menus', MenuReport)])
+                              ('menus', MenuReport), ('ti_element', u8), ('overlay_live', u8), ('field_open', u8),
+                              ('stock_frontend', u8)])
 COUNTERS = ['published', 'masked', 'pulsed', 'axes_zeroed', 'wheel_consumed', 'look_cleared'] + \
     [f'refused{k}' for k in range(1, 8)] + ['passed', 'pulses_started', 'pulses_p1', 'pulses_dropped',
-                                            'decide_reads', 'probe_failed', 'refused_battle']
+                                            'decide_reads', 'probe_failed', 'refused_battle', 'left_masked',
+                                            'right_masked']
 Counters = S('Counters', [(n, u64) for n in COUNTERS])
 DebugView = S('DebugView', [('pulse_until', u64), ('next_free', u64), ('target_info_next', u64), ('pulse', u16),
                             ('pending', u16 * 4), ('source', u8), ('rr', u8), ('p1_prompt_ready', u8), ('decide', u8),
@@ -56,7 +58,9 @@ Policy = S('Policy', [('p1_mask', u32), ('other_mask', u32), ('flags', u32), ('r
 P1_IN = ('replacement', 'menu_open', 'target_page', 'leader_selector', 'driver', 'confirm_edge', 'cancel_edge',
          'prompt_state', 'target_info', 'target_info_due', 'confirm_native')
 P1Inputs = S('P1Inputs', [(n, u8) for n in P1_IN])
-LAYOUTS = [FwRecord, MenuReport, BeatInputs, Counters, DebugView, PolicyInputs, Contract, Policy, P1Inputs]
+LR_IN = ('active', 'target_info', 'overlay_live', 'field_open', 'menu_closed')
+LrInputs = S('LrInputs', [(n, u8) for n in LR_IN])
+LAYOUTS = [FwRecord, MenuReport, BeatInputs, Counters, DebugView, PolicyInputs, Contract, Policy, P1Inputs, LrInputs]
 Ctx = iso.Ctx
 
 # Semantic ids and mask bits (bit = id - 0x0B).
@@ -77,6 +81,7 @@ QB_COMMAND, QB_CONFIRM, QB_CHAIN = 0x01, 0x02, 0x80
 LEADER_VERTICAL, LEADER_ALL = 0, 1
 P1P_NONE, P1P_CANCEL, P1P_CONFIRM, P1P_TARGET_INFO = range(4)
 PULSE_MS, GAP_MS, STALE_MS, TARGET_INFO_MS = 65, 40, 250, 500
+PAD_DPAD_LEFT, PAD_DPAD_RIGHT = 1 << 12, 1 << 13   # ilc_pad_bit(ILC_PAD_DPAD_LEFT = 13, DPAD_RIGHT = 14)
 # ilc_action bits.
 A_UP, A_DOWN, A_LEFT, A_RIGHT, A_PREV, A_NEXT = 8, 9, 10, 11, 12, 13
 A_QUICKENING, A_CONFIRM, A_CANCEL, A_PARTY, A_PAUSE = 14, 15, 16, 17, 18
@@ -101,6 +106,7 @@ SIGNATURES = {
     'ILCT_FwMasks': ([P(Contract), u32, P(Policy)], None),
     'ILCT_FwCompose': ([P(PolicyInputs), P(Policy)], None),
     'ILCT_FwP1Pulse': ([P(P1Inputs), P(u32)], u32),
+    'ILCT_FwLrOwned': ([P(LrInputs)], i32),
     'ILCT_FwGuestPulse': ([u32, u32, i32], u32),
     'ILCT_FwReset': ([], None), 'ILCT_FwAttach': ([], i32),
     'ILCT_FwPublish': ([P(FwRecord)], None), 'ILCT_FwWithdraw': ([], None), 'ILCT_FwRecord': ([P(FwRecord)], i32),
@@ -400,6 +406,20 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(g(1 << A_UP, held=1 << A_LEFT), UP)
 
 
+@unittest.skipUnless(NATIVE and GAME, 'requires the pinned MSYS2 g++ and IVALICE_LEGACY_GAME (a copy of the exe)')
+class TargetDpadRuleTest(unittest.TestCase):
+    def test_p1_left_right_are_owned_only_when_every_condition_holds(self):
+        d = native_dll()
+
+        def owned(**off):
+            li = LrInputs(*(0 if n in off else 1 for n in LR_IN))
+            return d.ILCT_FwLrOwned(ctypes.byref(li))
+
+        self.assertEqual(owned(), 1)
+        for name in LR_IN:
+            self.assertEqual(owned(**{name: 0}), 0, f'{name} off: D-Left and D-Right stay stock')
+
+
 # ---- one beat --------------------------------------------------------------------------------------------------
 def beat_in(**kw) -> BeatInputs:
     b = BeatInputs()
@@ -436,6 +456,48 @@ class BeatTest(unittest.TestCase):
         v = DebugView()
         self.d.ILCT_FwDebug(ctypes.byref(v))
         return v
+
+    LEFT_ON = dict(ti_element=1, overlay_live=1, field_open=1, stock_frontend=0)
+
+    def test_the_target_info_card_keeps_p1s_d_left_and_right_from_the_game(self):
+        base = self.beat(pad_pressed={1: PAD_DPAD_LEFT}, **dict(self.LEFT_ON, ti_element=0))
+        self.assertEqual(base.p1_mask & HORIZONTAL, 0, 'field, menus closed, element off: stock D-Left / D-Right')
+        r = self.beat(pad_pressed={1: PAD_DPAD_LEFT}, **self.LEFT_ON)
+        self.assertEqual(r.p1_mask, base.p1_mask | HORIZONTAL, "only P1's Left and Right are added")
+        self.assertEqual(r.other_mask, base.other_mask, "a guest pad's Left / Right is not P1's")
+        c = counters(self.d)
+        self.assertEqual((c.left_masked, c.right_masked), (1, 0))
+        self.beat(pad_pressed={1: PAD_DPAD_RIGHT}, **self.LEFT_ON)
+        c = counters(self.d)
+        self.assertEqual((c.left_masked, c.right_masked), (1, 1))
+        self.beat(**self.LEFT_ON)
+        c = counters(self.d)
+        self.assertEqual((c.left_masked, c.right_masked), (1, 1), 'a beat without a press counts nothing')
+
+    def test_each_condition_off_leaves_d_left_and_right_to_the_game(self):
+        cases = {
+            'co-op module off': dict(live=0),
+            'co-op switched off': dict(switched_on=0),
+            'Target Info element off': dict(ti_element=0),
+            'overlay not live': dict(overlay_live=0),
+            'field gate closed': dict(field_open=0),
+            'stock frontend open or unreadable': dict(stock_frontend=1),
+            "P1's seat menu open": dict(menus=dict(p1_open=1)),
+            "P1's selector open": dict(menus=dict(leader_selector=1)),
+            'native menu screen': dict(facts=FACT['CONTROL'] | FACT['MENU']),
+            'native modal': dict(facts=FACT['CONTROL'] | FACT['MODAL']),
+            'pause': dict(paused=1),
+        }
+        for label, off in cases.items():
+            menus = off.pop('menus', {})
+            self.d.ILCT_FwReset()
+            both = PAD_DPAD_LEFT | PAD_DPAD_RIGHT
+            ref = self.beat(pad_pressed={1: both}, menus=dict(menus),
+                            **dict(self.LEFT_ON, ti_element=0, **{k: v for k, v in off.items() if k != 'ti_element'}))
+            r = self.beat(pad_pressed={1: both}, menus=dict(menus), **dict(self.LEFT_ON, **off))
+            self.assertEqual((r.p1_mask, r.other_mask), (ref.p1_mask, ref.other_mask), label)
+            c = counters(self.d)
+            self.assertEqual((c.left_masked, c.right_masked), (0, 0), label)
 
     def test_inactive_states_publish_a_stock_record(self):
         for kw in (dict(live=0), dict(switched_on=0), dict(phase=PHASE['NO_WORLD']), dict(phase=PHASE['STOPPED'])):

@@ -51,6 +51,7 @@ void ILCT_TiSetImageBase(uint64_t base) { ti::test_set_image_base(static_cast<ui
 void ILCT_TiSetEnabled(int32_t on) { ti::set_enabled(on != 0); }
 void ILCT_TiSetAttached(int32_t on) { ti::test_set_attached(on != 0); }
 void ILCT_TiSetLast(uint64_t drawn_ms, uint64_t stamp_ms) { ti::test_set_last(drawn_ms, stamp_ms); }
+void ILCT_TiNoteComposed(uint64_t now_ms) { ti::note_composed(now_ms); }
 void ILCT_TiSetP1Owned(int32_t owned) { ti::test_set_p1_owned(owned); }
 uint64_t ILCT_TiNow(void) { return patch::now_ms(); }
 

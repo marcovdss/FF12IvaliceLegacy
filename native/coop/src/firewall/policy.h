@@ -111,6 +111,20 @@ inline policy compose(const policy_inputs& in)
     return in.active != 0 ? masks(derive(in)) : policy{};
 }
 
+// P1's D-pad Left toggles our Target Info card (target_info::left_press reads the raw pad). Stock, Left and Right open the
+// field target mode (0x253FB3), whose request fades the combat log out (0x2BE1CE) and so stops the HD-01 heartbeat.
+struct lr_inputs {
+    uint8_t active;
+    uint8_t target_info;    // the element is on
+    uint8_t overlay_live;
+    uint8_t field_open;
+    uint8_t menu_closed;    // no seat menu, selector, stock frontend or native screen; unreadable counts as open
+};
+constexpr bool p1_lr_owned(const lr_inputs& in)
+{
+    return in.active != 0 && in.target_info != 0 && in.overlay_live != 0 && in.field_open != 0 && in.menu_closed != 0;
+}
+
 constexpr uint64_t PULSE_MS = 65;              // one ring sample and one frame at least
 constexpr uint64_t PULSE_GAP_MS = 40;          // then low this long (a release edge)
 constexpr uint64_t PULSE_STALE_MS = 250;       // a queued edge not delivered by then is dropped

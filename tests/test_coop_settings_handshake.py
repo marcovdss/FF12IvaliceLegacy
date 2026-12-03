@@ -314,22 +314,30 @@ class SettingsHandshake(unittest.TestCase):
             lua, s = self.store(root)
             s.load()
             self.assertEqual((s.fileStatus, s.state.diagnostics.developer, s.state.diagnostics.hudTestDraw),
-                             ('ok', True, True), 'no second reset')
+                             ('ok', True, False), 'the developer switch stays; the test card is gone')
 
-    def test_a_developer_disarm_round_trips_and_a_newer_file_is_read_only(self):
+    def test_the_removed_developer_switches_are_ignored_and_a_newer_file_is_read_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             lua, s = self.store(root)
             s.load()
             lua.globals().S = s
-            lua.execute("S.change(function(st) st.diagnostics.disarm.render = true; st.play.townView = 'PARTY' end, nil)")
+            lua.execute("S.change(function(st) st.play.townView = 'PARTY' end, nil)")
             out = json.loads((root / PATH).read_text())
-            self.assertIs(out['diagnostics']['disarm']['render'], True)
             self.assertEqual(out['play']['townView'], 'PARTY')
+            out['diagnostics']['disarm']['render'] = True
+            out['diagnostics']['hudTestDraw'] = True
+            out['battleHud'].update({'menuBackdrop': 'BLACK', 'menuFocus': 'SHARP', 'menuAa': 'OFF', 'mainMenu': 'VANILLA',
+                                     'vanillaHud': 'AUTO'})
+            (root / PATH).write_text(json.dumps(out))
             lua, s = self.store(root)
             s.load()
             self.assertEqual(s.fileStatus, 'ok')
-            self.assertIs(s.state.diagnostics.disarm.render, True)
+            self.assertIs(s.state.diagnostics.disarm.render, False, 'an old switch is ignored')
+            self.assertIs(s.state.diagnostics.hudTestDraw, False)
+            self.assertEqual({k: s.state.battleHud[k] for k in ('mainMenu', 'menuBackdrop', 'menuFocus', 'menuAa', 'vanillaHud')},
+                             {'mainMenu': 'DIORAMA', 'menuBackdrop': 'SCENE', 'menuFocus': 'SOFT', 'menuAa': 'GAME',
+                              'vanillaHud': 'FORCED_OFF'})
             doc = json.loads((root / PATH).read_text())
             doc['schema'] = 3
             (root / PATH).write_text(json.dumps(doc))

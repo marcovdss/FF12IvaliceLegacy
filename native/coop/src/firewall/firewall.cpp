@@ -3,10 +3,14 @@
 #include <string.h>
 
 #include "control/control.h"
+#include "hud/target_info.h"
+#include "ilc/seat_input.h"
 #include "input/edge_history.h"
 #include "input/input_service.h"
 #include "interaction/interaction.h"
+#include "interaction/interaction_facts.h"
 #include "isolation/isolation.h"
+#include "overlay/overlay.h"
 #include "runtime/options.h"
 #include "session/reader.h"
 #include "session/session.h"
@@ -227,6 +231,11 @@ beat_inputs gather(uint64_t now)
         in.prompt_state = prompt_state(r);
         in.prompt_foe = g.prompt_foe;
     }
+    in.ti_element = hud::target_info::enabled() ? 1 : 0;
+    in.overlay_live = overlay::live(now) ? 1 : 0;
+    in.field_open = overlay::field_open_now() ? 1 : 0;
+    uint32_t frontend = 1;
+    in.stock_frontend = !r.u32(r.global(interaction::facts::FRONTEND_ACTIVE), &frontend) || frontend == 1 ? 1 : 0;
     const uint32_t driver = interaction::menu_driver();
     in.driver = driver >= 1 && driver < ACTIVE_SEATS ? static_cast<uint8_t>(driver) : 0;
     in.kbm_seat = g.kbm_seat;
@@ -332,6 +341,21 @@ fw_record beat(const beat_inputs& in, uint64_t now)
                                            ? static_cast<uint32_t>(in.prompt_foe != 0 ? PB_FOE : PB_NO_PROMPT)
                                            : 0u);
     rec.p1_mask = p1_prompt_mask(p.p1_mask, c, prompt_ready);
+    lr_inputs li = {};
+    li.active = pi.active;
+    li.target_info = in.ti_element;
+    li.overlay_live = in.overlay_live;
+    li.field_open = in.field_open;
+    li.menu_closed = !native_menu && m.p1_open == 0 && m.leader_selector == 0 && in.stock_frontend == 0 ? 1 : 0;
+    if (p1_lr_owned(li)) {
+        rec.p1_mask |= M_HORIZONTAL;
+        if ((in.pad_pressed[0] & ilc_pad_bit(ILC_PAD_DPAD_LEFT)) != 0) {
+            bump(detail::g_counters.left_masked);
+        }
+        if ((in.pad_pressed[0] & ilc_pad_bit(ILC_PAD_DPAD_RIGHT)) != 0) {
+            bump(detail::g_counters.right_masked);
+        }
+    }
     rec.other_mask = p.other_mask;
     rec.refused = p.refused;
     rec.p1_menus = pi.active != 0 && menus_own(pi) ? 1 : 0;

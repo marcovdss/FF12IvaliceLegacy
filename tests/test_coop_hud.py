@@ -1114,7 +1114,7 @@ class SwitchTest(unittest.TestCase):
 
     def test_mod_menu_row(self):
         page = (LUA / 'page.lua').read_text(encoding='utf-8')
-        self.assertIn("toggle(dev, 'hudTestDraw', 'Overlay test card', {'Off', 'On'},", page)  # Advanced > Developer
+        self.assertNotIn('hudTestDraw', page)
 
     @unittest.skipIf(LuaRuntime is None, 'requires lupa')
     def test_store_round_trip(self):

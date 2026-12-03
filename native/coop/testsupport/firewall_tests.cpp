@@ -32,14 +32,14 @@ constexpr bool same_id(const char* a, const char* b)
 
 extern "C" {
 
-// fw_record, menu_report, beat_inputs, counters, debug_view, policy_inputs, contract, policy, p1_inputs.
+// fw_record, menu_report, beat_inputs, counters, debug_view, policy_inputs, contract, policy, p1_inputs, lr_inputs.
 uint32_t ILCT_FwSizes(uint32_t* out, uint32_t n)
 {
     const uint32_t sizes[] = {sizeof(firewall::fw_record),     sizeof(firewall::menu_report),
                               sizeof(firewall::beat_inputs),   sizeof(firewall::counters),
                               sizeof(firewall::debug_view),    sizeof(firewall::policy_inputs),
                               sizeof(firewall::contract),      sizeof(firewall::policy),
-                              sizeof(firewall::p1_inputs)};
+                              sizeof(firewall::p1_inputs),     sizeof(firewall::lr_inputs)};
     const uint32_t count = sizeof(sizes) / sizeof(sizes[0]);
     for (uint32_t k = 0; k < n && k < count; ++k) {
         out[k] = sizes[k];
@@ -60,6 +60,11 @@ void ILCT_FwMasks(const firewall::contract* c, uint32_t rule, firewall::policy* 
 void ILCT_FwCompose(const firewall::policy_inputs* in, firewall::policy* out)
 {
     *out = firewall::compose(*in);
+}
+
+int32_t ILCT_FwLrOwned(const firewall::lr_inputs* in)
+{
+    return firewall::p1_lr_owned(*in) ? 1 : 0;
 }
 
 uint32_t ILCT_FwP1Pulse(const firewall::p1_inputs* in, uint32_t* kind)

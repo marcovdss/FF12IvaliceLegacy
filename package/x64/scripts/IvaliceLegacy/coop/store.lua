@@ -31,6 +31,8 @@ M.MIGRATIONS = {
   end,
 }
 M.BAD_SLOTS = 10
+-- Fixed menu looks; stored values are ignored.
+M.FIXED_LOOKS = {mainMenu = 'DIORAMA', menuBackdrop = 'SCENE', menuFocus = 'SOFT', menuAa = 'GAME', vanillaHud = 'FORCED_OFF'}
 M.PATH = 'scripts/config/IvaliceLegacy/coop.json'
 M.CHARACTERS = {'VAAN', 'ASHE', 'FRAN', 'BALTHIER', 'BASCH', 'PENELO'}
 M.COLOURS = {'SAPPHIRE', 'RUBY', 'PINK', 'EMERALD', 'GOLD', 'AMETHYST', 'BRONZE'}
@@ -262,6 +264,7 @@ function M.create(opts)
   end
 
   local defaultsState = fromRecord(C.decode('ilc_settings', C.defaults()))
+  for k, v in pairs(M.FIXED_LOOKS) do defaultsState.battleHud[k] = v end
   function T.defaults() return copy(defaultsState) end
 
   -- state -> record table. extras.economy = {major, minor, patch, divisor, cap} when the Legacy MP rule is present.
@@ -273,18 +276,14 @@ function M.create(opts)
     rec[N.settings('colourMode')] = enumVal('colour_mode', st.colours.mode)
     rec[N.settings('logLevel')] = st.logLevel == 'VERBOSE' and 1 or 0
     rec[N.settings('networkMode')] = 0
-    local mask = 0
-    for _, k in ipairs(M.SUBSYSTEMS) do
-      if st.diagnostics.disarm[k] then mask = mask | E.subsystem[M.SUBSYSTEM_BIT[k]] end
-    end
-    rec[N.settings('subsystemsDisarm')] = mask
+    rec[N.settings('subsystemsDisarm')] = 0
     rec[N.settings('sharedCamera')] = st.play.sharedCamera and 1 or 0
     rec[N.settings('guestInteractions')] = st.play.guestInteractions and 1 or 0
     rec[N.settings('townView')] = enumVal('town_view', st.play.townView) or 0
     rec[N.settings('waitPause')] = enumVal('wait_pause', st.play.waitPause) or 0
     rec[N.settings('guestPause')] = st.play.guestPause and 1 or 0
     rec[N.settings('jobGrowth')] = st.play.jobGrowth and 1 or 0
-    rec[N.settings('hudTestDraw')] = st.diagnostics.hudTestDraw and 1 or 0
+    rec[N.settings('hudTestDraw')] = 0
     rec[N.settings('developer')] = st.diagnostics.developer and 1 or 0
     local hud = 0
     for _, k in ipairs(M.HUD_ELEMENTS) do
@@ -301,11 +300,11 @@ function M.create(opts)
     rec[N.settings('logFadeSeconds')] = st.battleHud.log.fadeSeconds
     rec[N.settings('hudTheme')] = M.validThemeId(st.battleHud.theme, schema.const.THEME_ID_MAX) and st.battleHud.theme or ''
     rec[N.settings('hudStatusIcons')] = enumVal('status_icons', st.battleHud.statusIcons) or E.status_icons.IMPROVED
-    rec[N.settings('mainMenu')] = enumVal('main_menu', st.battleHud.mainMenu) or E.main_menu.DIORAMA
-    rec[N.settings('vanillaHud')] = enumVal('vanilla_hud', st.battleHud.vanillaHud) or E.vanilla_hud.FORCED_OFF
-    rec[N.settings('menuBackdrop')] = enumVal('menu_backdrop', st.battleHud.menuBackdrop) or E.menu_backdrop.BLACK
-    rec[N.settings('menuFocus')] = enumVal('menu_focus', st.battleHud.menuFocus) or E.menu_focus.SHARP
-    rec[N.settings('menuAa')] = enumVal('menu_aa', st.battleHud.menuAa) or E.menu_aa.GAME
+    rec[N.settings('mainMenu')] = enumVal('main_menu', M.FIXED_LOOKS.mainMenu)
+    rec[N.settings('vanillaHud')] = enumVal('vanilla_hud', M.FIXED_LOOKS.vanillaHud)
+    rec[N.settings('menuBackdrop')] = enumVal('menu_backdrop', M.FIXED_LOOKS.menuBackdrop)
+    rec[N.settings('menuFocus')] = enumVal('menu_focus', M.FIXED_LOOKS.menuFocus)
+    rec[N.settings('menuAa')] = enumVal('menu_aa', M.FIXED_LOOKS.menuAa)
     local cc = {}
     for i, name in ipairs(M.CHARACTERS) do cc[i] = enumVal('colour', st.colours.characters[name]) end
     rec[N.settings('characterColour')] = cc
@@ -568,6 +567,9 @@ function M.create(opts)
         end
       end
     end
+    st.diagnostics.hudTestDraw = false
+    for _, k in ipairs(M.SUBSYSTEMS) do st.diagnostics.disarm[k] = false end
+    for k, v in pairs(M.FIXED_LOOKS) do st.battleHud[k] = v end
     return st, fixes, repaired
   end
 

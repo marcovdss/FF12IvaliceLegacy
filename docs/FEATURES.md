@@ -240,7 +240,7 @@ holds.
 | Gunner | Suppression | Hits push back the target's next action, more for a slow weapon: hits push the charge back 10% x weapon charge time / 24, at most double, so the gun carries it best |
 | Chemist | Contagion | A status your attack lands has a 35% chance to spread to another foe, and a measure buff it lands spreads to a second ally at the same chance |
 | Green Mage | Mana Leech | Hits leech the foe's MP into the wielder; once the foe has no MP left, the same share heals the wielder's HP instead (see Leech, below) |
-| Time Mage | Detonate | Hits on a Slowed or Disabled foe have a 15% chance to Stop it; from level 3 a Confused foe counts too (Chaos Bombs set it up), and stage I-3 and I-4 name Confused in the gear text |
+| Time Mage | Detonate | Hits on a Slowed or Disabled foe have a 15% chance to Stop it for half as long. An Immobilized foe counts from level 2 and a Confused foe from level 3 (Chaos Bombs set it up), and the chance is 25% at level 4. When Stop cannot land, because the foe is immune, has just shaken a Stop off or has Status Immunity, the same roll Staggers a charging foe instead: its charge is pushed back by what is left of its push-back budget. Stage II Slows other foes on a Stop or a Stagger. Stage III pays on party weapon hits, not spells: Haste and 15% more damage on a Stopped foe, and on a foe Detonate Staggered until that foe acts. Only a real Stop is extended |
 | Mystic | Ki Flow | Counterattacks heal the Mystic; a complete fists Cadence streak counts as one counter |
 | White Mage | Overflow | Healing past full HP becomes Regen |
 | Black Mage | Resonance | Casting the same element twice makes the next action charge faster; another member's hit or spell of that element on the same foe in the last 5 seconds counts as the first cast |
@@ -294,7 +294,8 @@ new item.
   Staggered foe (the floor stays at half), Hyper Wrist fires on a foe an ally Staggered, and three hybrid stages read it
   and no longer push on their own: Chaplain Last Rites I (heals the most hurt ally and adds damage), Artillerist
   Barrage I (returns MP) and Ki Gunner Hex Round I (a counter on a Staggered foe). Engineer Field Kit I does not read it
-  (see "Field Kit pays on any ailment" below).
+  (see "Field Kit pays on any ailment" below). A Time Mage's Detonate writes it too: on a foe Stop cannot land on, a
+  proc Staggers the foe, and the party's stage III payoff holds until that foe acts.
   Any turn a foe takes ends it, whatever the foe did: an attack that hit, missed or was evaded, a status or buff spell,
   a damage spell or a heal. The record belongs to one foe (its maxHp and level), so a later foe at the same memory address does not
   inherit it. An area attack or a multi-hit is one action: every target and every hit of it hears the state the action
@@ -519,8 +520,7 @@ The damage floor means no foe is ever unhurtable and no tank is ever untouchable
 Legacy ships Dynamic Bosses' settings file so that it only crowns ordinary foes, and its layer rolls a kind only when
 Dynamic Bosses does not, so nothing is rolled twice. If you change those settings, Legacy follows them.
 
-**Story-boss crown.** All 29 main-story bosses are crowned every time (Mod Config > Ivalice Legacy > Foes, on by
-default). They get twice their own HP (times the Health option), and their Strength, Magick and Attack rise to 1.25x the
+**Story-boss crown.** All 29 main-story bosses are crowned every time. They get twice their own HP, and their Strength, Magick and Attack rise to 1.25x the
 party's average where that is higher. They also get permanent Bravery and Faith, and their kind's tiered spell in their
 AI. The crown's element never matches a native weakness. Reward: the boss's rarest steal always drops, and LP x3.
 Optional bosses, marks and rare games take the ordinary roll instead. Foes in Trial Mode are left exactly as they are: no roll, crown, size change or tint.
@@ -536,6 +536,17 @@ model already performs.
 | Positioning | 377 | Party members standing close together draw an area or cone attack, with wind-up and recovery |
 | Escalation | 447 | A wounded foe escalates once below 30% HP, then recovers |
 | Boss variety | 190 | Bosses, hunts and Kings switch to another move below 50% HP |
+
+**Status resistance.** Bosses, hunts and Kings build up resistance to the party's control ailments. Each time Stop,
+Sleep, Confuse, Disable, Immobilize, Slow or Berserk lands on one, the next lasts shorter: full, then three quarters,
+half and a quarter, which is the floor. When any of these, or Blind, Silence or Disease, leaves the foe (it wears off,
+is cured, or the foe cleanses itself), the foe is immune to that ailment for 30 seconds of battle time, and a status
+spell shows Immune. Each full minute without that ailment gives one step back. The first one always works. Every party
+source counts the same: spells, weapon riders and bombs, and Proficiency (Detonate's Stop and its Slow on other foes,
+Contagion's spread, reactions). Recasting an ailment that is still on never runs it past the end its
+landing was allowed. Poison, Oil, Sap, Reverse and Doom are unchanged, and so are ordinary foes. The switch is Mod
+Config > Ivalice Legacy > Foes > Status resistance (on by default). Two test options, Observe only and Clock log, sit under Co-op >
+Advanced > Developer and start Off at every launch.
 
 **Monster family signatures.** Families fight in their own way. Rats go for the lowest Defense, and wounded Mimics
 turn on the party member furthest away.
@@ -568,7 +579,8 @@ from behaviour and composition instead.
   lines, and weaknesses and immunities rotate within a region, so one element or one status does not solve the game.
   Every encounter opens at least one shared state (Broken, Staggered, foe fatigue, low MP) and resists at least one.
 - **Bosses** keep their full HP and fight in phases. Each phase brings a new problem, a window and an answer the party
-  has at that point, with warnings before the big moves. Story bosses use an authored crown per boss (28 of them): its
+  has at that point, with warnings before the big moves. A boss, hunt or King that casts magick clears its own
+  ailments once per phase line, with a short wind-up you can see coming, so a status lock never carries a whole fight. Story bosses use an authored crown per boss (28 of them): its
   own element or none, immunities, an offence floor against the party average, an MP floor and twice its HP. Esper,
   optional-boss and superboss HP pools are kept.
 - **Hunts** keep their HP pools, gain phases, and aim for about 20 minutes at most.
@@ -585,6 +597,7 @@ once. After that it follows the game's own conditions (a roll, play time, a chai
 rarely. "Defeated" is the Bestiary's own count, so Kings you defeated before installing Legacy already count.
 
 - Kings are stronger than ordinary foes in both offence and defence.
+- Kings are immune to Doom. Doom is a one-cast win, so a King has to be fought.
 - Hunt Club Kings are there from the start, quest or no quest, and leave once you earn their trophy.
 - Rain Dancer only exists in Giza Plains' rainy season. Aeros appears after Bull Croc falls.
 - Where several spawners hold one King, the first one you trigger takes it, so that King appears as you reach the
@@ -650,14 +663,12 @@ makes reachable get proper names and descriptions.
   still shows), "out of range" and "out of time" cancels, "target too far" and the reserve members' restores.
   Steal, poach and chest lines name every item, Potions included; a steal or poach shows on its action's own line. A party member's name turns red while any foe
   targets them. Each command-menu item, the motes included, shows the name and help of the item it uses.
-- **Main menu** (with co-op on): Mod Menu, HUD page, **Main menu**: Diorama (the default) or Vanilla (the game's own
-  main menu). The Diorama draws the active party as live 3D models on a dark background, with a card for each member:
+- **Main menu** (with co-op on): the Diorama replaces the game's own main menu. It draws the active party as live 3D models on a dark background, with a card for each member:
   seat colour, job or hybrid name, level, HP, MP, LP and statuses. Reserve members get small cards. The footer shows
   gil, steps and play time with the button hints. On the Party page, A picks a member and A on another swaps them,
   X moves an active member to the reserve, and B cancels. A member a foe is targeting shows in red with a lock and
-  cannot be moved. Status, Equip and Licenses return to the member list.
-- **Vanilla HUD** (Mod Menu, HUD page): Always off (the default) keeps the game's own party list, battle log and target
-  window hidden while ours are on. Auto gives them back whenever the co-op HUD is not sure it can draw.
+  cannot be moved. Status, Equip and Licenses return to the member list. The game's own party list, battle log and
+  target window stay hidden while ours are on.
 
 
 ## Separate saves and settings
@@ -678,7 +689,7 @@ names show only once you have obtained them) and Chain Benefits (see Chain rewar
 **Safety page.** Mod Config > Ivalice Legacy > Co-op > Safety warns when another mod's option breaks co-op: Vision's No
 Combat Log removes the call the co-op HUD is drawn from, and Manifesto's No Auto Pause changes the part of the game that
 co-op reads controllers from. While either is on, a warning row also appears on the first co-op page. **Restore Legacy
-settings** (press it twice to confirm) switches off any developer override for co-op, and puts the Legacy values back
+settings** (press it twice to confirm) switches Developer options off, and puts the Legacy values back
 in the settings files of Vision, Manifesto, Companions and Hunter's Insight. Whether co-op is on, and your seats,
 controls and HUD choices, are not changed, and the other mods' files apply when you restart the game. Nothing here opens a window.
 

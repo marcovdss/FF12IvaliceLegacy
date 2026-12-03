@@ -90,17 +90,50 @@ function foes.isPresent(id) return foes.present[id] == true end
 function foes.reserve(name, bytes) foes.reserved = foes.reserved + 1 return foes.noReserve and -1 or 16 end
 require = function(name) assert(name == 'scripts.InstancedFoes.Helper') return foes end
 
+local MAXIMA = {maxHp = 1000000000, maxMp = 999, strength = 99, magickPower = 99, vitality = 99, speed = 99, defense = 99,
+                magickResist = 99, attackPower = 99}
+local function clamped(raw)
+  return setmetatable({}, {
+    __index = raw,
+    __newindex = function(_, k, v)
+      local top = MAXIMA[k]
+      if top and type(v) == 'number' then v = math.max(0, math.min(v, top)) end
+      raw[k] = v
+    end,
+    __pairs = function() return pairs(raw) end,
+  })
+end
+local function s16(v) v = v & 0xFFFF if v >= 0x8000 then v = v - 0x10000 end return v end
+local function native(f)
+  local d, a, k = f.rawDefault, f.rawAdditive, f.rawKeep
+  local steps = (k.level or 0) - (k.levelFloor or 0)
+  local mp = math.max(0, math.min(s16(d.maxMp) + s16(a.maxMp) * steps, 999))
+  local hp = math.max(0, math.min(d.maxHp + a.maxHp * steps, 1000000000))
+  k.maxHp, k.maxMp = hp, mp
+end
+
 function makeFoe(o)
   o = o or {}
   local f = {lifeId = o.lifeId or 1, foeId = -1, buw = o.buw or 0x50000000}
   f.unit = {name = o.name or 16447, isBoss = o.isBoss or 0, unitType7 = o.hunt or 0, sizeX = o.size or 100, sizeY = o.size or 100,
             sizeZ = o.size or 100, drops = o.drops or {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF},
             steals = o.steals or {0x2001, 0x2002, 0x2003}, battleLogicIdentifiers = o.links or {0, 0, 0, 0}}
-  f.defaultStats = o.stats or {maxHp = 1000, maxMp = 50, strength = 10, magickPower = 10, vitality = 10, speed = 10,
+  f.rawDefault = o.stats or {maxHp = 1000, maxMp = 50, strength = 10, magickPower = 10, vitality = 10, speed = 10,
                                defense = 10, magickResist = 10, attackPower = 10, licensePoints = 10}
-  f.additiveStats = o.additive or {maxHp = 100, maxMp = 10, strength = 0, magickPower = 0, vitality = 1, speed = 0,
+  f.rawAdditive = o.additive or {maxHp = 100, maxMp = 10, strength = 0, magickPower = 0, vitality = 1, speed = 0,
                                    defense = 1, magickResist = 0, attackPower = 0, licensePoints = 0}
-  f.keep = {isFoe = o.isFoe == nil and 1 or o.isFoe, currentHp = 0, currentMp = 0}
+  f.defaultStats, f.additiveStats = clamped(f.rawDefault), clamped(f.rawAdditive)
+  f.rawKeep = {isFoe = o.isFoe == nil and 1 or o.isFoe, currentHp = 0, currentMp = 0, level = o.level or 0,
+               levelFloor = o.levelFloor or 0}
+  native(f)
+  local writable = {currentHp = true, currentMp = true}
+  f.keep = setmetatable({}, {
+    __index = f.rawKeep,
+    __newindex = function(_, k, v)
+      assert(writable[k], 'keep.' .. tostring(k) .. ' is read-only')
+      f.rawKeep[k] = v
+    end,
+  })
   f.class = {affinityWeak = newElements(o.weak), affinityAbsorb = newElements(o.absorb)}
   f.abilities = {statuses = newStatuses(o.statuses), immunities = newStatuses(), alwaysDrops = newDrops()}
   f.battleLogicSlots = {slots = o.slots or {0, 0, 0, 0}}
@@ -109,7 +142,7 @@ function makeFoe(o)
   f.names = {}
   function f.setName(n) f.names[#f.names + 1] = n end
   function f.claim(at) if claimed[f.lifeId] then return false end claimed[f.lifeId] = true return true end
-  function f.refresh() refreshes = refreshes + 1 return 1 end
+  function f.refresh() refreshes = refreshes + 1 native(f) return 1 end
   foeList[#foeList + 1] = f
   foes.present[f.lifeId] = true
   return f

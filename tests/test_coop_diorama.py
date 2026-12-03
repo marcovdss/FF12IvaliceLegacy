@@ -1211,60 +1211,18 @@ class TwinTest(unittest.TestCase):
 
 @unittest.skipIf(LuaRuntime is None, 'requires lupa')
 class LuaRowTest(unittest.TestCase):
-    def test_the_mod_menu_row_and_its_record_field(self):
+    def test_the_menu_looks_have_no_rows_and_are_sent_fixed(self):
         env = PageEnv()
         st = env.store
-        self.assertEqual(st.state.battleHud.mainMenu, 'DIORAMA', 'the default (native defaults)')
-        decode = env.lua.eval("""function(C, T) return C.decode('ilc_settings', T.encode(T.state, 1)).main_menu end""")
-        seen = []
-        for v in (1, 0):
-            env.P.onChange('IvaliceLegacyCoop', 'mainMenu', v)
-            seen.append((st.state.battleHud.mainMenu, decode(env.C, st)))
-        self.assertEqual(seen, [('VANILLA', 1), ('DIORAMA', 0)])
-        row = env.row('mainMenu')
-        self.assertIn('Vanilla', row.help)
-
-    def test_the_menu_backdrop_row_and_its_record_field(self):
-        env = PageEnv()
-        st = env.store
-        self.assertEqual(st.state.battleHud.menuBackdrop, 'BLACK', 'the default (native defaults)')
-        decode = env.lua.eval("""function(C, T) return C.decode('ilc_settings', T.encode(T.state, 1)).menu_backdrop end""")
-        seen = []
-        for v in (1, 2, 0):
-            env.P.onChange('IvaliceLegacyCoop', 'menuBackdrop', v)
-            seen.append((st.state.battleHud.menuBackdrop, decode(env.C, st)))
-        self.assertEqual(seen, [('PATTERN', 1), ('SCENE', 2), ('BLACK', 0)])
-        self.assertIn('Test card', env.row('menuBackdrop').help)
-        self.assertIn('Area scene', env.row('menuBackdrop').help)
-
-    def test_the_menu_focus_row_and_its_record_field(self):
-        env = PageEnv()
-        st = env.store
-        self.assertEqual(st.state.battleHud.menuFocus, 'SHARP', 'the default (native defaults)')
-        decode = env.lua.eval("""function(C, T) return C.decode('ilc_settings', T.encode(T.state, 1)).menu_backdrop_focus end""")
-        seen = []
-        for v in (1, 0):
-            env.P.onChange('IvaliceLegacyCoop', 'menuFocus', v)
-            seen.append((st.state.battleHud.menuFocus, decode(env.C, st)))
-        self.assertEqual(seen, [('SOFT', 1), ('SHARP', 0)])
-        row = env.row('menuFocus')
-        self.assertEqual(row.label, 'Menu backdrop focus')
-        self.assertIn('Soft', row.help)
-        self.assertIn('stays sharp', row.help)
-
-    def test_the_menu_aa_row_and_its_record_field(self):
-        env = PageEnv()
-        st = env.store
-        self.assertEqual(st.state.battleHud.menuAa, 'GAME', 'the default (native defaults)')
-        decode = env.lua.eval("""function(C, T) return C.decode('ilc_settings', T.encode(T.state, 1)).menu_aa end""")
-        seen = []
-        for v in (0, 1):
-            env.P.onChange('IvaliceLegacyCoop', 'menuAa', v)
-            seen.append((st.state.battleHud.menuAa, decode(env.C, st)))
-        self.assertEqual(seen, [('OFF', 0), ('GAME', 1)])
-        row = env.row('menuAa')
-        self.assertEqual(row.label, 'Menu anti-aliasing')
-        self.assertIn('colour grading', row.help)
+        for row in ('mainMenu', 'menuBackdrop', 'menuFocus', 'menuAa', 'vanillaHud'):
+            self.assertIsNone(env.P.rows[row], row)
+        decode = env.lua.eval("""function(C, T)
+            local r = C.decode('ilc_settings', T.encode(T.state, 1))
+            return r.main_menu, r.menu_backdrop, r.menu_backdrop_focus, r.menu_aa, r.vanilla_hud end""")
+        self.assertEqual(tuple(decode(env.C, st)), (0, 2, 1, 1, 0), 'Diorama, Area scene, Soft, Game, Always off')
+        self.assertEqual({k: st.state.battleHud[k] for k in ('mainMenu', 'menuBackdrop', 'menuFocus', 'menuAa', 'vanillaHud')},
+                         {'mainMenu': 'DIORAMA', 'menuBackdrop': 'SCENE', 'menuFocus': 'SOFT', 'menuAa': 'GAME',
+                          'vanillaHud': 'FORCED_OFF'})
 
 
 # ---- the party stage (overlay/diorama_stage) ----------------------------------------------------------------------

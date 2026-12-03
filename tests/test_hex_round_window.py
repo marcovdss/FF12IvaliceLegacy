@@ -152,7 +152,7 @@ class HexRoundWindowRules(unittest.TestCase):
 
     def test_hit_path_passes_the_window_and_the_version_moved(self):
         self.assertIn('s.foeWindow = R.foeWindow(target.address, work, target)', RUNTIME)
-        self.assertEqual(self.lua.eval('P.version'), '0.5.12')
+        self.assertEqual(self.lua.eval('P.version'), '0.5.13')
 
 
 @unittest.skipIf(LuaRuntime is None, 'requires Lupa Lua5.5')

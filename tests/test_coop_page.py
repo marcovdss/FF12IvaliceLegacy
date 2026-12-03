@@ -38,11 +38,6 @@ TREE = [
         ('hudPreset', 'carousel'),
         ('hudTheme', 'statusButton'),
         ('hudStatusIcons', 'carousel'),
-        ('mainMenu', 'carousel'),
-        ('menuBackdrop', 'carousel'),
-        ('menuFocus', 'carousel'),
-        ('menuAa', 'carousel'),
-        ('vanillaHud', 'carousel'),
         ('hudElements', 'submenu', [('hud_partyTimers', 'toggle'), ('hud_guestCursors', 'toggle'),
                                     ('hud_seatLines', 'toggle'), ('hud_circlesOff', 'toggle'),
                                     ('hud_seatDiamonds', 'toggle'), ('hud_battleLog', 'toggle'),
@@ -55,13 +50,12 @@ TREE = [
     ('safety', 'submenu', [('safetyVision', 'statusButton'), ('safetyManifesto', 'statusButton'),
                            ('safetyRestore', 'button'), ('safetyResult', 'statusButton')]),
     ('advanced', 'submenu', [
-        ('keepRunning', 'toggle'), ('moduleOn', 'toggle'), ('diagResidue', 'statusButton'),
+        ('keepRunning', 'toggle'), ('moduleOn', 'toggle'),
         ('diagInteractions', 'statusButton'), ('devMode', 'toggle'),
         ('devOptions', 'submenu', [
             ('diagModule', 'statusButton'), ('statusArmed', 'statusButton'), ('diagFile', 'statusButton'),
-            ('logPath', 'statusButton'), ('logLevel', 'toggle'), ('hudTestDraw', 'toggle'),
-            ('subsystems', 'submenu', [(f'arm_{k}', 'toggle') for k in SUBSYSTEMS]),
-            ('diagCounters', 'button'), ('diagStall', 'button')])]),
+            ('logPath', 'statusButton'), ('logLevel', 'toggle'),
+            ('resistObserve', 'toggle'), ('resistClockLog', 'toggle')])]),
 ]
 
 # The player-facing value rows: id -> (label, options, default index). The shipped defaults are the native defaults.
@@ -83,11 +77,6 @@ VALUE_ROWS = {
     'jobGrowth': ('Job growth', ['Off', 'On'], 1),
     'hudPreset': ('Battle HUD', ['Off', 'Light', 'Standard', 'Full', 'Custom'], 2),
     'hudStatusIcons': ('Status icons', ['Our icons', 'Vanilla', 'Improved vanilla'], 2),
-    'mainMenu': ('Main menu', ['Diorama', 'Vanilla'], 0),
-    'menuBackdrop': ('Menu backdrop', ['Black', 'Test card', 'Area scene'], 0),
-    'menuFocus': ('Menu backdrop focus', ['Sharp', 'Soft'], 0),
-    'menuAa': ('Menu anti-aliasing', ['Off', 'Game'], 1),
-    'vanillaHud': ('Vanilla HUD', ['Always off', 'Auto'], 0),
     'hud_partyTimers': ('Party timers', ['Off', 'On'], 0),
     'hud_guestCursors': ('Guest cursors', ['Off', 'On'], 1),
     'hud_seatLines': ('Target lines', ['Off', 'On'], 1),
@@ -109,10 +98,9 @@ VALUE_ROWS = {
     'moduleOn': ('Start co-op with the game', ['Off', 'On'], 1),
     'devMode': ('Developer options', ['Off', 'On'], 0),
     'logLevel': ('Log detail', ['Normal', 'Verbose'], 0),
-    'hudTestDraw': ('Overlay test card', ['Off', 'On'], 0),
+    'resistObserve': ('Status resistance: observe only', ['Off', 'On'], 0),
+    'resistClockLog': ('Status resistance: clock log', ['Off', 'On'], 0),
 }
-VALUE_ROWS.update({f'arm_{k}': (label, ['Disarmed', 'Armed'], 1) for k, label in zip(SUBSYSTEMS, [
-    'Input isolation', 'Movement', 'Party', 'Camera', 'Firewall menus', 'Wait', 'Render', 'Targets cards'])})
 
 
 def walk(rows):
@@ -140,10 +128,10 @@ class TreeTest(unittest.TestCase):
 
         first_level = (leaves(tree) + leaves(top['players'][2]) + leaves(top['play'][2]) + leaves(top['hud'][2]) +
                        [x for r in top['players'][2] if r[1] == 'submenu' for x in leaves(r[2])])
-        self.assertEqual(len(first_level), 2 + 1 + 1 + 11 + 6 + 10 + 3, 'status, co-op, the hidden settings warning; keyboard; P1 two rows and 3 x 3 player rows; 6 rules; 10 HUD rows (status, preset, theme, status icons, main menu, menu backdrop, menu backdrop focus, menu anti-aliasing, vanilla HUD, colours); 3 guest checks')
+        self.assertEqual(len(first_level), 2 + 1 + 1 + 11 + 6 + 5 + 3, 'status, co-op, the hidden settings warning; keyboard; P1 two rows and 3 x 3 player rows; 6 rules; 5 HUD rows (status, preset, theme, status icons, colours); 3 guest checks')
         player_facing = [r for r in walk([x for x in tree if x[0] not in ('controls', 'advanced')])
                          if r[1] not in ('submenu', 'button')]
-        self.assertEqual(len(player_facing), 2 + 1 + 1 + 11 + 6 + 10 + 7 + 6 + 3 + 3,
+        self.assertEqual(len(player_facing), 2 + 1 + 1 + 11 + 6 + 5 + 7 + 6 + 3 + 3,
                          'with the Elements and Battle log pages and the Safety page (three status rows, no button)')
         for page_id in ('players', 'play', 'hud', 'controls', 'safety', 'advanced'):
             for r in walk(top[page_id][2]):
@@ -213,7 +201,7 @@ class TreeTest(unittest.TestCase):
         self.assertIn('no restart', texts['coop'])
         self.assertIn('F8', texts['coop'])
         self.assertIn('hook.log', texts['logPath'])
-        self.assertIn('only while Developer options is On', texts['arm_render'])
+        self.assertIn('Off at each launch', texts['resistObserve'])
         self.assertIn('Seat diamonds is Off', texts['bind1_IDENTIFY'])
         self.assertIn('Seat diamonds is Off', texts['bind2_IDENTIFY'])
         self.assertIn('does the same during play', texts['seatPark2'])
@@ -248,7 +236,7 @@ class MenuRulesTest(unittest.TestCase):
     def test_set_active_only_on_value_rows(self):
         self.mm.setActive('IvaliceLegacyCoop', 'coop', True)                 # a toggle: fine
         self.mm.setActive('IvaliceLegacyCoop', 'hudPreset', False)           # a carousel: fine
-        for row in ('status', 'seatPad2', 'bind2_CONFIRM', 'killSwitch', 'opCancel', 'players', 'diagCounters'):
+        for row in ('status', 'seatPad2', 'bind2_CONFIRM', 'killSwitch', 'opCancel', 'players', 'devOptions'):
             text = self.refused(self.mm.setActive, row, True)
             self.assertIn('it is not an owned value row', text, row)
             self.assertIn(f"IvaliceLegacyCoop.{row}", text)
@@ -540,13 +528,10 @@ class RowBehaviourTest(unittest.TestCase):
 
     def test_developer_rows(self):
         self.change('devMode', 1)
-        self.change('arm_render', 0)
         self.change('logLevel', 1)
-        self.change('hudTestDraw', 1)
         d = self.st.state.diagnostics
-        self.assertEqual((d.developer, d.disarm.render, d.hudTestDraw, self.st.state.logLevel),
-                         (True, True, True, 'VERBOSE'))
-        self.assertIs(d.disarm.camera, False)
+        self.assertEqual((d.developer, self.st.state.logLevel), (True, 'VERBOSE'))
+        self.assertEqual((d.hudTestDraw, d.disarm.render, d.disarm.camera), (False, False, False))
 
     def test_the_controls_pages_use_proper_pad_names(self):
         env = self.env
@@ -598,7 +583,7 @@ class RowBehaviourTest(unittest.TestCase):
         self.assertIn('Ready, 2 players', note)
         self.assertIn('Player 1: Host, playing as Vaan', note)
         self.assertIn('Player 2: Playing as Basch', note)
-        self.assertIn('Parts off: Render (developer override).', note)
+        self.assertIn('Parts off: Render (co-op switched off).', note)
         self.assertNotIn('Settings are waiting', note)
 
     def test_the_dry_armed_status_is_not_called_ready_without_saying_why(self):
@@ -909,19 +894,15 @@ class SafetyPageTest(unittest.TestCase):
         self.assertEqual(env.P.manifestoText(), 'On until restart', 'the file is fixed but the running game is not')
         self.assertEqual(env.P.warnText(), 'Manifesto No Auto Pause is on')
 
-    def test_the_restore_clears_the_developer_override_and_nothing_else(self):
+    def test_the_restore_clears_developer_options_and_nothing_else(self):
         env = self.make()
         env.store.change(env.lua.eval(
             'function(st) st.module.enabledAtStart = false; st.diagnostics.developer = true; '
-            'st.diagnostics.hudTestDraw = true; st.diagnostics.disarm.render = true; st.diagnostics.disarm.camera = true; '
             'st.play.sharedCamera = false; st.keepRunning = false end'), None)
         self.restore(env)
         st = env.store.state
         self.assertIs(st.module.enabledAtStart, False, 'whether co-op is on is the player\'s choice')
         self.assertIs(st.diagnostics.developer, False)
-        self.assertIs(st.diagnostics.hudTestDraw, False)
-        self.assertIs(st.diagnostics.disarm.render, False)
-        self.assertIs(st.diagnostics.disarm.camera, False)
         self.assertIs(st.play.sharedCamera, False, 'player choices are not part of the restore')
         self.assertIs(st.keepRunning, False)
 

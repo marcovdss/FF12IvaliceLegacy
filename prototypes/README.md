@@ -19,6 +19,7 @@ runs it first, and only then hands the result to a Legacy module. They do nothin
 | `damage_formula.lua`, `forge_damage_126.lua` | Damage formula: attack minus defence, never below a quarter of the attack (half for foes hitting the party). 126 covers formula 23 (axe, hammer, hand-bomb) |
 | `mp_economy.lua` | MP costs by caster strength, and the cap on MP returned per cast |
 | `accessory_effects.lua`, `forge_accessory_*` | Accessory effects |
+| `status_resist.lua`, `forge_resist_324.lua` | Status resistance on bosses, hunts and Kings; 324 is `config/TheInsurgentsForgeConfig/functions/324.lua` |
 | `forge_guard_41..43.lua` | Guard fatigue: each avoid in a row lowers the next evade |
 | `attack_area_filter.lua`, `forge_filter_228.lua` | Attack hits bystanders only for party greatswords |
 | `clan_rank.lua` | Reads the Clan rank the way the game computes it (see below) |

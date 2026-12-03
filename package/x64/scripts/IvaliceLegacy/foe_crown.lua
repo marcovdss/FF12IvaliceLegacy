@@ -422,8 +422,9 @@ end
 -- A new maximum keeps the foe's share of it, so the crown's extra HP is filled in once the stats have been refreshed.
 function C.fillHealth(foe)
   if foe.keep then
-    foe.keep.currentHp = foe.defaultStats.maxHp
-    foe.keep.currentMp = foe.defaultStats.maxMp
+    local keep = foe.keep
+    keep.currentHp = (keep.maxHp or 0) > 0 and keep.maxHp or foe.defaultStats.maxHp
+    keep.currentMp = (keep.maxMp or 0) > 0 and keep.maxMp or foe.defaultStats.maxMp
   end
 end
 

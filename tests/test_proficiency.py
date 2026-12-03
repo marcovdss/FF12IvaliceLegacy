@@ -188,9 +188,12 @@ class ProficiencyRulesTest(unittest.TestCase):
           P.reset()
           P.decide('hit', S({job=10, targetId=1, kill=true, casterStatus={haste=true}}), 11)
           assert(P.decide('hit', S({job=10, targetId=2}), 11).damage == 1.20)             -- level 3: no carry, the boost only
-          -- A status the foe refuses gives no reward.
+          -- A status the foe refuses gives no reward, except Detonate's Stagger below.
+          -- Detonate on a foe Stop cannot land on Staggers a charging foe instead, and only then Slows the others.
           local a = P.decide('hit', S({job=6, targetStatus={slow=true}, canLand=no}), 7)
-          assert(a.targetAdd[3] and not a.others, 'an immune foe: no Slow on the others')
+          assert(not (a.targetAdd and a.targetAdd[3]) and a.chargeTo == 12500 and a.others, 'an immune foe: Staggered')
+          a = P.decide('hit', S({job=6, targetStatus={slow=true}, canLand=no, charge={current=20000, required=30000, last=19000}}), 7)
+          assert(a == nil, 'an immune foe that is not charging: no Slow on the others')
           P.reset()
           a = P.decide('hit', S({job=2, charge={current=25000, required=30000, last=25000}, canLand=no}), 8)
           assert(a.targetAdd[9] and not op(a, 'add', 22), 'no Faith without the Silence')
