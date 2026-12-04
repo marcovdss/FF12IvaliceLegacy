@@ -1,7 +1,7 @@
 # Ivalice Legacy
 
 ![Game](https://img.shields.io/badge/FINAL%20FANTASY%20XII-The%20Zodiac%20Age%20(PC)-1f4e79)
-![Version](https://img.shields.io/badge/version-0.1.95-2e7d32)
+![Version](https://img.shields.io/badge/version-0.1.96-2e7d32)
 ![Players](https://img.shields.io/badge/players-1--4%20couch%20co--op-6a1b9a)
 ![Status](https://img.shields.io/badge/status-early%20development-c77c02)
 
@@ -45,6 +45,8 @@ The full list, system by system, is in the [feature guide](docs/FEATURES.md). Sh
   party, change tactics mid-fight and drop their rarest steal with triple LP. Boss HP was never cut to shorten fights. Bosses, hunts and Kings fight
   in phases, clear their own ailments once per phase, and build up resistance to control ailments, so the first Stop
   or Sleep always lands and each one after it lasts shorter.
+  Ordinary foes from the middle of the game on get a fitting weakness or a half resistance, and some casters pause
+  and telegraph a single move once they fall below half HP.
 - **Kings.** Every rare game is the King of its zone. It stays until you beat it once and rarely comes back after.
 - **World.** Rabanastre sells a wider starting kit, shops restock as the story moves on, and weapons that used to be
   findable far too early now turn up later.
@@ -167,7 +169,7 @@ tests. The Lua tests need [Lupa](https://pypi.org/project/lupa/).
 - A unique fight and reward for each King, and a reworked Clan Centurio
 - Job armour lines and more gear with real trade-offs
 - A signature command for each hybrid
-- The quality pass on ordinary foes and group roles
+- Monster family signatures for every family
 - Espers, exploration and the Bazaar
 
 ## Credits

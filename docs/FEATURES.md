@@ -578,6 +578,9 @@ from behaviour and composition instead.
 - **Ordinary foes.** Each pack has one threat, one complication and a clear first target. Families fight in their own
   lines, and weaknesses and immunities rotate within a region, so one element or one status does not solve the game.
   Every encounter opens at least one shared state (Broken, Staggered, foe fatigue, low MP) and resists at least one.
+  Some foes gain a fitting weakness (Crystalbug to Lightning, Magick Pot to Wind), a few gain a half resistance to one
+  element while keeping their weakness, and only on foes that never fill a whole pack. Nightmare and Undin Entite pause
+  for two seconds and use a single Dark or Fear once below half HP; Dark is never cast into Reflect.
 - **Bosses** keep their full HP and fight in phases. Each phase brings a new problem, a window and an answer the party
   has at that point, with warnings before the big moves. A boss, hunt or King that casts magick clears its own
   ailments once per phase line, with a short wind-up you can see coming, so a status lock never carries a whole fight. Story bosses use an authored crown per boss (28 of them): its
